@@ -1834,8 +1834,8 @@ and case 1 of Definition 5 for every block with a silent cycle (R, below). P-ske
 nested reduction: (i) reads Lemma 6 through the inner canonical form, and (ii), with case 2
 of Definition 5, applies "the same argument one level down", which is not written.
 P-sketch also for case 3 (`obs = ∅`): the proof's (iii) is the step-by-step argument of A10
-for `monotone_vars`, but the code's `R` there has one class for all input bytes, and its
-reading as the reduced cone of the partition by input bytes is not written (below). M: `proofs/lean/RdraIsh/Fairness.lean::a15` proves the theorem in Lean for the
+for `monotone_vars`, and the code's `R` there has one class for all input bytes, which is not
+the partition of Theorem A8 but is argued on its own (below). M: `proofs/lean/RdraIsh/Fairness.lean::a15` proves the theorem in Lean for the
 flat case, from Lemma 5 (a)(b), Lemma 6 both ways, the shape of `X` and (B1)–(B3) as
 hypotheses (as `Reduction.lean::a8_dbsb` does), finitely many reachable states of `X` and `R`, and the
 hypothesis that every block whose silent edges between different states contain a cycle can
@@ -1850,8 +1850,14 @@ finitely often along every behaviour
 follows one along the silent edges, no block of any partition has a silent cycle, so `a15`
 holds with no class marked, which is case 3 with `s_cycles` false (`Monotone.lean::no_silentCycle`,
 `Monotone.lean::a15_monotone`). The code's unobserved `S` is one class for all input bytes,
-which is not (B1); the reading of its `R` as the reduced cone of the partition by input bytes
-is not written.
+which is not (B1), and needs no partition: `R` holds `S` at one initial value `ρ` and has the
+`T_a` steps alone (`Reduction::rises` is false, and the class has no moves). With `obs = ∅` no
+`T_a` action reads `S`, and no `S_a` action writes `T_v` (Lemma 5 (a)). So the map
+`(t, s) ↦ (t, ρ)` takes a `T_a` step of `C` to the same step of `R` and an `S_a` step to no
+step, and a path of `R` is a path of `C` as it is, which is how it lifts
+(`reduce/lift.rs::lift_unobserved`). The proof of A15 reads (B1) on the inputs nowhere else: a
+behavior whose image stands still takes `S_a` steps forever, which is (iii), or stops, where
+`R` has no move either.
 `proofs/lean/RdraIsh/FairnessExample.lean::ExampleFair.eventually_flag` discharges every hypothesis on a cone whose one block holds a
 silent cycle. R: every build checks that hypothesis, case 1, on each explored run of `X`
 (`reduce/hypotheses.rs::loop_faults`): it peels the silent edges between different states

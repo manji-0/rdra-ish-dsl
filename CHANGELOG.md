@@ -270,6 +270,10 @@
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its
   free columns alone.
+- `verify` no longer ends with an internal error on some models where an entity waits for a value of
+  another and no check of the cone reads that entity. It happened when the value changed or could
+  start at several, and the message was "a reduced state holds a representative" or "a T step's rise
+  is a rise of the extended sub-lifecycle".
 - `check --code=run` runs a model whose primary key is a `Date`, a `DateTime` or a decimal with few digits
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
   gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always

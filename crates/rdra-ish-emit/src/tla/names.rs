@@ -236,7 +236,7 @@ impl TlaNames {
         let mut succ = vec![None; actions.len()];
         let rise = ts
             .reduction()
-            .filter(|r| !r.inputs().is_empty() || !r.bits().is_empty())
+            .filter(|r| r.rises())
             .map(|_| taken.claim("Rise"));
         if let Some(r) = ts.reduction() {
             for &v in r.obs() {
@@ -598,8 +598,7 @@ impl TlaNames {
             ),
             (
                 "the `Rise` table",
-                self.rise.is_some()
-                    == r.is_some_and(|r| !r.inputs().is_empty() || !r.bits().is_empty()),
+                self.rise.is_some() == r.is_some_and(|r| r.rises()),
             ),
             (
                 "an `<E>_vars` tuple",

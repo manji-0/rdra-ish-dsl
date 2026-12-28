@@ -10,7 +10,7 @@ use std::path::Path;
 use super::cone::load;
 use super::*;
 use crate::lifecycle::explore::Checks;
-use crate::lifecycle::reduce::lemma6::{check, StepCheck};
+use crate::lifecycle::reduce::lemma6::{check, check_table, StepCheck};
 use crate::lifecycle::{ComponentRun, Cone, Seed};
 use crate::load_project;
 
@@ -291,6 +291,55 @@ fn the_dropped_key_cases_step_as_their_cones_step() {
             "the class level runs on every reduction: {seen:?}"
         );
     }
+}
+
+/// `B` is a sub-lifecycle over `A`, which nothing observes and which reads `B`: the one class of
+/// `A` holds its states under every value of `B`.
+const UNOBSERVED_INNER: &str = r#"
+variation Kd "Kd" { k1 "1" k2 "2" }
+entity A "A" { id: Int @pk  status: Enum(open, mid, done) @default(open)  f: Bool @default(false) }
+entity B "B" { id: Int @pk  st: Enum(x, y, z) @default(x)  ok: Bool @default(false)  kd: Kd }
+entity C "C" { id: Int @pk  st: Enum(p, q, r) @default(p)  kc: Kd }
+relate(B, A, 1:1).optional().on_delete(set_null)
+relate(B, C, 1:1).on_delete(cascade)
+usecase T0 "T0"
+condition C1 "c"
+holds(C1, B.kd == k1)
+transitions(T0, A.status, open -> mid).when(C1)
+condition C2 "c"
+holds(C2, B.st != x)
+transitions(T0, A.status, mid -> done).when(C2)
+usecase T1 "T1"
+condition C3 "c"
+holds(C3, B.ok == true, B.ok == true)
+transitions(T1, A.status, open -> mid).when(C3)
+condition C4 "c"
+holds(C4, A.status != done).none(B.ok == true)
+applies_to(C4, T1)
+usecase DelA "DelA"
+deletes(DelA, A)
+condition C5 "c"
+holds(C5, A.status == done)
+applies_to(C5, DelA)
+usecase F0 "F0"
+condition C6 "c"
+holds(C6, C.kc == k1)
+transitions(F0, B.st, y -> z).when(C6)
+usecase F1 "F1"
+transitions(F1, B.st, x -> y)
+property Prop0 "p"
+  always(not (C.st == p) or C.st == q)
+"#;
+
+/// The class table of a reduction whose inner one is unobserved pairs an inner state only with
+/// the inputs it occurs with. It once listed each pair the run never reaches, and repeats.
+#[test]
+fn the_class_table_over_an_unobserved_inner_reduction_lists_what_the_run_reaches() {
+    let one = Bounds::uniform(NonZeroU8::MIN, 2);
+    let model = model_from(UNOBSERVED_INNER);
+    let seen =
+        check_model_with(&model, one, &Scope::ALL, check_table).unwrap_or_else(|e| panic!("{e}"));
+    assert!(seen.nested > 0, "{seen:?}");
 }
 
 /// A class move removed from a flat reduction's tables is caught at the class level: the

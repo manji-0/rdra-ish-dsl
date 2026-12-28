@@ -337,7 +337,8 @@ impl Quotient {
 }
 
 impl Classes {
-    /// The one class of an unobserved S (`Quotient::of`).
+    /// The one class of an unobserved S (`Quotient::of`), under any value of its inputs: it
+    /// has no rises, and `Reduction::class` reads the S part alone.
     fn unobserved(ext: &Extended) -> Self {
         let initial = ext.system.initial_states();
         let rep = initial.first().expect("an initial state").0.clone();

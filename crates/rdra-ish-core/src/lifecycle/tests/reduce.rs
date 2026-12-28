@@ -1152,6 +1152,79 @@ fn a_class_move_of_a_folded_action_binds_the_cones_params() {
     }
 }
 
+/// Deleting a finished plan needs the plan's step at `x`, and the 1:1 key of the step reads
+/// nothing of the plan: the plan is a sub-lifecycle that nothing observes, with the step its
+/// input. `{STEP}` is the step's columns and `{USE}` what changes them.
+const UNOBSERVED_WITH_INPUT: &str = r#"
+variation Kind "種別" { k1 "一" k2 "二" }
+entity Plan "計画" { id: Int @pk  status: Enum(open, mid, done) @default(open) }
+entity Step "手順" { {STEP} }
+relate(Step, Plan, 1:1).on_delete(cascade)
+usecase Finish "完了"
+condition AtX "手順がx"
+holds(AtX, Step.st == x)
+transitions(Finish, Plan.status, mid -> done).when(AtX)
+usecase Discard "破棄"
+deletes(Discard, Plan)
+condition Done "完了している"
+holds(Done, Plan.status == done)
+applies_to(Done, Discard)
+{USE}
+"#;
+
+/// A sub-lifecycle that nothing observes is one class under any value of its inputs. A cone
+/// whose inputs change (`Flip`), or start at several values (`kind`), once panicked at the first
+/// state with another value than the class's representative. It reduces, decides what the cone
+/// decides, and each path of it lifts to one of the cone.
+#[test]
+fn an_unobserved_sub_lifecycle_is_one_class_under_any_inputs() {
+    let flips = (
+        "st: Enum(x, y) @default(x)",
+        "usecase Flip \"反転\"\ntransitions(Flip, Step.st, x -> y)",
+    );
+    let starts = (
+        "st: Enum(x, y) @default(y)  kind: Kind",
+        "condition OfK1 \"k1\"\nholds(OfK1, Step.kind == k1)\napplies_to(OfK1, Finish)",
+    );
+    for (step, uses) in [flips, starts] {
+        let src = UNOBSERVED_WITH_INPUT
+            .replace("{STEP}", step)
+            .replace("{USE}", uses);
+        let ts = TransitionSystem::build(&model_from(&src), Bounds::VERIFY, &Scope::ALL).ts;
+        let targets = ts.targets();
+        let caps = Caps::for_instances(2);
+        let plain = ts.explore_targets(&targets, caps);
+        let reduced = ts.explore_targets_reduced(&targets, caps);
+        assert_eq!(diag_names(&plain), diag_names(&reduced), "{step}");
+        let mut seen = 0;
+        for &target in &targets {
+            let cone = reduced.cone_of(target);
+            let Some(red) = cone.run.system.reduction() else {
+                continue;
+            };
+            if !red.obs().is_empty() || red.inputs().is_empty() {
+                continue;
+            }
+            assert_eq!(red.classes(), 1);
+            // The engine decides the cone without a run, whose paths the lift is held to.
+            let run = cone.run.system.clone().run(caps);
+            let inputs: BTreeSet<Vec<u8>> = (run.states.iter())
+                .map(|s| red.input_bytes(&run.system, &s))
+                .collect();
+            let unreduced = ts.restrict_to(&cone.cone.vars, &cone.cone.keep);
+            for at in 0..run.states.len() as u32 {
+                let (start, steps) = lifted_path(&run, at);
+                assert_real_path(&unreduced, &start, &steps);
+            }
+            seen += usize::from(inputs.len() > 1);
+        }
+        assert!(
+            seen > 0,
+            "{step}: no cone has an unobserved S whose inputs vary"
+        );
+    }
+}
+
 /// A job starts only at an open gate. Crack raises `EvCracked` and Swing, which the event
 /// triggers, opens the gate; `{EDGE}` is `.counted(1)` or nothing (the latch). The job's view
 /// observes the gate's status only, so under the latch the gate is the job cone's independent
