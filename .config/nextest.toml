@@ -22,8 +22,8 @@ slow-timeout = "10s"
 # shard took well under 8 s, except shard 0 of the random path models, whose seeds are the
 # heavy ones (11.7 to 18.1 s on the runner, 4.0 s here against 1.4 to 1.8 s for the others), shard 1
 # of the random given-value models (25.2 s on the runner) and shards 2 and 4 of the random split
-# models (8.8 and 9.9 s, or 16.7 s on a slow runner). Its floors over all its inputs, which a shard cannot hold without
-# breaking when a case is added, are checked on main by its `_on_the_whole_corpus` test, listed
+# models (8.8 and 9.9 s, or 16.7 s on a slow runner), and shard 1 of the property reader (10.9 s).
+# Its floors over all its inputs, which a shard cannot hold without breaking when a case is added, are checked on main by its `_on_the_whole_corpus` test, listed
 # here. Of reference::the_builder_agrees_with_the_reference_on_the_corpus, the two runs of one
 # case at two instances (`MAIN_ONLY`) took about 8 s each, so they run only in that test.
 #
@@ -55,6 +55,7 @@ not (
       | test(=printed_code_writes_null_to_nullable_enum_and_bool_columns)
       | test(=printed_code_agrees_on_the_use_case_vocabulary)
       | test(=printed_code_adds_to_a_column)
+      | test(=printed_code_compares_keys)
       | test(=printed_code_writes_the_values_the_caller_gives)))
   | (binary_id(rdra-ish-cli::codegen_builds) & (test(=go_builds) | test(=rust_builds) | test(=typescript_builds) | test(=rust_probes_name_every_contract) | test(=typescript_probes_name_every_contract)))
   | (binary_id(rdra-ish-cli::codegen_behaviour) & (test(=go_behaves) | test(=go_states_are_not_built_outside) | test(=rust_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=typescript_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=go_visitor_fails_to_compile_on_a_new_state) | test(=go_a_use_case_takes_the_capability_of_an_actor_that_performs_it)))
@@ -186,6 +187,8 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::vouch::no_counterexample_certificate_fires_on_the_samples))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::every_quotient_passes_the_checks_of_its_hypotheses))
   | (binary_id(rdra-ish-core) & test(=lifecycle::reduce::whole::tests::a_cone_is_decided_unreduced_only_where_reducing_it_costs_too_much))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::reduce::whole::tests::an_s_the_engine_gave_up_on_is_partitioned_by_bfs_where_its_states_fit))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_property_reader_decides_what_explicit_bfs_does_shard_1))
   | (binary_id(rdra-ish-syntax::roundtrip_generated) & test(=every_generated_ast_prints_to_text_that_parses_back_to_it))
 )
 """
