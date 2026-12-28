@@ -125,7 +125,7 @@ comparison   ← operand ( cmpop operand offset? / membership )    comparison
 offset       ← ("+" / "-") ( INT / IDENT "." PATHWORD )
 membership   ← "not"? 'in' "(" ((PATHWORD / INT) ("," (PATHWORD / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
-operand      ← "now" / INT / IDENT "." PATHWORD / PATHWORD       operand
+operand      ← "now" / INT / 'given' "(" IDENT "." PATHWORD ")" / IDENT "." PATHWORD / PATHWORD   operand
 ```
 
 `removed` is an identifier that names a removed keyword (`removed.rs::migration_hint`, for example
@@ -147,7 +147,8 @@ each is safe:
   needs `:`, and a mark needs `.in_run(` or `.raised(`. A plain reference is tried only after all
   four fail, and `INT` last, so `1:N` is a card and `1 -> 2` is no argument at all.
 - `operand`: `IDENT "." PATHWORD` before `PATHWORD`, so `Order.status` is one qualified column,
-  not a column followed by a stray `.`.
+  not a column followed by a stray `.`. `'given' "("` comes before both: no operand is followed
+  by `(`, so a column or an entity named `given` still reads as one.
 - `colexpr`: `arithop` before `logical`; an arithmetic expression has `+`, `-` or `*` after its
   first operand, which no comparison does.
 - `annotation`'s `@default`: `call` before `PATHWORD`, so `@default(uuid())` is a call; a call needs
@@ -177,8 +178,8 @@ The parser rejects some inputs the grammar above admits, with an error that name
 is reported even when more of the file follows
 (`tests/grammar_conformance.rs::a_side_condition_names_its_rule_when_more_input_follows`
 holds eight cases of these checks to their own message); a `try_map` fails the parse, and a
-later token's "unexpected" error can then stand in its place. The checks of `membership`, `offset` and
-`predicate` run over the parsed items after the parse, and the cut of deep parentheses before
+later token's "unexpected" error can then stand in its place. The checks of `membership`, `offset`,
+`given` and `predicate` run over the parsed items after the parse, and the cut of deep parentheses before
 it.
 
 | Where | Rejected | Code |
@@ -193,19 +194,22 @@ it.
 | `predicate` | a `kwname` outside `index`, `unique`, `no_overlap` and `chooses` | `parser.rs::predicate_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
 | `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |
+| `operand` | a `given(...)` anywhere but in a comparison that is itself an argument of `holds(...)` | `parser.rs::misplaced_givens` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |
 
-`empty_sets` and `misplaced_offsets` read a property's formula and the arguments of its chain
-calls, so an empty `in ()` or an `offset` written there, as in
+`empty_sets`, `misplaced_offsets` and `misplaced_givens` read every comparison
+(`parser.rs::each_comparison`), those of a property's formula and of the arguments of its chain
+calls included, so an empty `in ()`, an `offset` or a `given(...)` written there, as in
 `property P eventually(...).global(E.c == E.c + 1)`, is a parse error
-(`parser/tests.rs::an_empty_set_names_the_missing_values`, `::an_offset_outside_sets_is_an_error`).
+(`parser/tests.rs::an_empty_set_names_the_missing_values`, `::an_offset_outside_sets_is_an_error`,
+`::a_given_outside_a_holds_comparison_is_an_error`).
 The grammar conformance test asks for a side-condition error only of an input the parser
-rejects, so these unit tests, not it, hold the two side conditions, on an input or more for each of these places:
+rejects, so these unit tests, not it, hold the three side conditions, on an input or more for each of these places:
 a predicate's arguments and chain arguments, a property's formula and its `.global(...)`, and
-`@check(...)`. Neither has an input for `@derived(...)` or for another chain call of a
-property, which the two functions read as well.
+`@check(...)`. None has an input for `@derived(...)` or for another chain call of a
+property, which the walk reads as well.
 
 ## Claims S1 to S6
 
@@ -611,10 +615,11 @@ transition (a printed transition that no longer parses). `tests/fmt_samples.rs::
 (main only) checks the same property, with comments, bare metadata values and idempotence, on
 every sample and skill file. The generator draws a third of its identifiers at random
 (`[A-Za-z_][A-Za-z0-9_]{0,7}`, none of the words with a role of their own). It draws no
-`offset`: every comparison it builds has none. The printed form of an offset is checked by
+`offset` and no `given(...)`: no comparison it builds has one. The printed form of an offset is checked by
 `parser/tests.rs::sets_reads_an_offset_after_its_right_operand`, where `format_source` returns
 `sets(Visit, Counter.n == Counter.n + 1)` and `sets(Visit, Counter.n == Counter.n - 12)` as
-written.
+written, and that of a `given(...)` by
+`::given_reads_the_value_a_caller_gives_and_given_stays_a_name`.
 
 `tests/roundtrip_generated.rs::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5` add
 what `format_ast` never writes from a generated AST: they print 1,500 generated programs, unquote
@@ -644,10 +649,11 @@ corpus file the parser accepts, the grammar accepts.
 duplication or an insertion, about half of the insertions punctuation); on each, the parser accepts only what the
 grammar accepts, and an input the grammar accepts either parses with no error or has an error
 that is a side condition (`Simple::custom`). Every production is used by an input both accept,
-in each shard. Each shard also judges two written inputs: `holds(C, A.x in (1, 2)).along(S, G,
+in each shard. Each shard also judges written inputs, among them `holds(C, A.x in (1, 2)).along(S, G,
 {A, B}).role(r)`, since no generated chain call is named `along` and a generated membership
-seldom parses, and `sets(U, A.x == A.x - 1)`, since no generated predicate is named `sets`, the
-one call whose second argument keeps an `offset`.
+seldom parses, and `sets(U, A.x == A.x - 1)` and `holds(C, given(A.x) > A.x)`, since no generated
+predicate is named `sets` or `holds`, the one call whose second argument keeps an `offset` and
+the one whose comparisons read `given(...)`.
 A planted fault, a trailing comma allowed in `in (...)`, is caught. Points of the grammar the
 test holds this document to: a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits

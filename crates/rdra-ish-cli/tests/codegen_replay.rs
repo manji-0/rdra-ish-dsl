@@ -185,6 +185,7 @@ fn the_generators_own_traces_replay_to_the_service() {
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("sum_columns", fixtures().join("sum_columns.rdra")),
         ("created_copies", fixtures().join("created_copies.rdra")),
+        ("given_values", fixtures().join("given_values.rdra")),
         ("nullable_inputs", fixtures().join("nullable_inputs.rdra")),
         ("quorum", fixtures().join("quorum")),
         ("compare_keys", fixtures().join("compare_keys")),

@@ -319,6 +319,10 @@ is not checked either: a row written before the condition was added still loads.
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
 
+A condition that compares `given(Listing.price)` compares the parameter: a call that breaks it returns
+`Rejected` with the name of the condition
+([The value a caller gives](language-reference.md#the-value-a-caller-gives-given)).
+
 A use case that lists the values the caller picks from (`chooses(RejectOrder, Order.reason, sold_out)`
 and `chooses(RejectOrder, Order.reason, too_busy)`) returns `Rejected` for any other value of the type
 (`Choice_<E>_<col>`). Where it lists one value, the function writes it and takes no input.

@@ -250,6 +250,7 @@ fn lower_formula(
                 let col = QualifiedModelColumnRef {
                     entity,
                     column: column.clone(),
+                    given: false,
                 };
                 if !cols.contains(&col) {
                     cols.push(col);
@@ -392,7 +393,7 @@ fn lower_atom(model: &SemanticModel, cmp: &Comparison) -> Result<TemporalAtom, L
                 .map_err(|_| format!("invalid integer literal `{n}`"))?;
             TemporalRhs::IntLit(parsed)
         }
-        Operand::QualifiedColumn(q) => {
+        Operand::QualifiedColumn(q) | Operand::Given(q) => {
             let (rk, _) = owner(model, q.entity.parts.last().map(String::as_str), &q.column)?;
             TemporalRhs::Column {
                 entity: rk,

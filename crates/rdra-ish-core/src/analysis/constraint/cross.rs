@@ -31,6 +31,7 @@ fn resolve_cross_operand_column(
                 QualifiedModelColumnRef {
                     entity,
                     column: column.clone(),
+                    given: false,
                 },
                 model_col,
             ))
@@ -47,7 +48,7 @@ fn resolve_cross_operand_column(
             );
             None
         }
-        Operand::QualifiedColumn(qcol) => {
+        Operand::QualifiedColumn(qcol) | Operand::Given(qcol) => {
             let entity = resolve_entity_qref(model, pred, &qcol.entity, ctx, diags)?;
             let model_col =
                 find_entity_column(model, entity, &qcol.column, qcol.span.clone(), ctx, diags)?;
@@ -55,6 +56,7 @@ fn resolve_cross_operand_column(
                 QualifiedModelColumnRef {
                     entity,
                     column: qcol.column.clone(),
+                    given: matches!(operand, Operand::Given(_)),
                 },
                 model_col,
             ))
@@ -135,7 +137,7 @@ fn resolve_cross_comparison(
     }
 
     let rhs = match &cmp.rhs {
-        Operand::Column(_) | Operand::QualifiedColumn(_) => {
+        Operand::Column(_) | Operand::QualifiedColumn(_) | Operand::Given(_) => {
             let (rhs_ref, rhs_col) = resolve_cross_operand_column(
                 model,
                 scope,

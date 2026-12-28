@@ -256,7 +256,8 @@ impl SemanticModel {
                 let scoped = equal.len();
                 for cond in &b.body.conds {
                     if let CrossEntityCondition::Equals { column, .. } = cond {
-                        if column.entity == ek && !equal.contains(&column.column) {
+                        // A value the caller gives looks no row up.
+                        if column.entity == ek && !column.given && !equal.contains(&column.column) {
                             equal.push(column.column.clone());
                         }
                     }

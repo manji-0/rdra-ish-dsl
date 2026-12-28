@@ -351,7 +351,8 @@ or the first step of a split use case. `applies_to(Cond, Api)` guards the step t
 through that API, or the first step when the use case writes nothing through it, in every use case that invokes it. The body's atoms read rows as follows:
 
 - an atom on an entity the step writes reads that parameter, in the pre-state for an
-  updated row and in the post-state for a created row;
+  updated row and in the post-state for a created row; `given(E.c)` reads it in the
+  post-state for either, which holds the value a `chooses` gave;
 - an atom on a parent the step only reads follows the join key;
 - an atom on any other entity reads one existing row per entity, linked to the step's rows
   by a direct `relate` when there is one and independent otherwise. A row that no chain of
@@ -409,7 +410,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
-| `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row |
+| `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row, but for a `given(E.d)`, read on the post-state |
 | `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
 | `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `c` on a row the step does not create) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step and `d[q]` read as a copy reads it |
 | `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`) | The rows `q` of `A` and `r` of `B` are found as a copy's; `x[q] + y[r] ≤ m` for `+`, `y[r] ≤ x[q]` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |

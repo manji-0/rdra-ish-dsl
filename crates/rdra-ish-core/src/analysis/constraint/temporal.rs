@@ -33,11 +33,12 @@ pub(super) fn temporal_equals_from_comparison(
                 QualifiedModelColumnRef {
                     entity,
                     column: column.clone(),
+                    given: false,
                 },
                 model_col,
             )
         }
-        Operand::QualifiedColumn(qcol) => {
+        Operand::QualifiedColumn(qcol) | Operand::Given(qcol) => {
             let entity = resolve_entity_qref(model, pred, &qcol.entity, ctx, diags).ok_or(())?;
             let model_col =
                 find_entity_column(model, entity, &qcol.column, qcol.span.clone(), ctx, diags)
@@ -46,6 +47,7 @@ pub(super) fn temporal_equals_from_comparison(
                 QualifiedModelColumnRef {
                     entity,
                     column: qcol.column.clone(),
+                    given: matches!(&cmp.lhs, Operand::Given(_)),
                 },
                 model_col,
             )
@@ -69,7 +71,7 @@ pub(super) fn temporal_equals_from_comparison(
         }
         Operand::IntLit(value) => value.clone(),
         Operand::Now => "now".to_string(),
-        Operand::QualifiedColumn(_) | Operand::Values(_) => return Ok(None),
+        Operand::QualifiedColumn(_) | Operand::Given(_) | Operand::Values(_) => return Ok(None),
     };
     match parse_effect_value(&model.variations, &model_col, &value_lit) {
         Ok(value) => Ok(Some(CrossEntityCondition::Equals { column, value })),
