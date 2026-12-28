@@ -310,7 +310,7 @@ fn a_sum_is_one_equation_at_every_range() {
     crate::lifecycle::prove::same_up_to_bound(&a, &b).expect_err("a case is missing");
 }
 
-/// A row the step creates has nothing to take from, and one amount per column.
+/// A row the step creates has nothing to take from without a `@default`, and one amount per column.
 #[test]
 fn a_sum_on_a_created_row_or_beside_another_write_is_refused() {
     let on_created = SHELF.replace(
@@ -318,6 +318,7 @@ fn a_sum_on_a_created_row_or_beside_another_write_is_refused() {
         "sets(Take, Pick.qty == Pick.qty - Bin.held)",
     );
     let on_created = on_created.replace("chooses(Take, Pick.qty)\n", "");
+    let on_created = on_created.replace("qty: Int @default(1)", "qty: Int");
     let diags = build_diags(&on_created);
     assert!(
         diags.iter().any(|d| matches!(d,
@@ -429,4 +430,25 @@ fn a_created_row_adds_nothing_to_its_own_column() {
         "Bill.net == Bill.tax - Bill.net",
     );
     assert!(build_diags(&src).is_empty());
+}
+
+/// With a `@default` the created row has a value to add to: the column starts there.
+#[test]
+fn a_created_row_adds_to_its_default() {
+    let shelf = SHELF
+        .replace(
+            "sets(Take, Bin.held == Bin.held - Pick.qty)",
+            "sets(Take, Pick.qty == Pick.qty + Bin.held)",
+        )
+        .replace("chooses(Take, Pick.qty)\n", "")
+        .replace("updates(Take, Bin)\n", "")
+        .replace("held: Int @default(3)", "held: Int @default(1)");
+    let without = shelf.replace("qty: Int @default(1)", "qty: Int");
+    let refused = |src: &str| {
+        (build_diags(src).iter()).any(|d| matches!(d, StateDiag::OffsetOnCreatedRow { .. }))
+    };
+    assert!(refused(&without));
+    assert!(!refused(&shelf), "{:?}", build_diags(&shelf));
+    let rules = "forbidden(Pick, qty == 1)\nforbidden(Pick, qty == 2)\n";
+    assert_eq!(violated(&format!("{shelf}{rules}")), ["Forbidden_Pick_1"]);
 }

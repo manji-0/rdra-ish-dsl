@@ -1,0 +1,35 @@
+// Fixture of tests/codegen_skeletons.rs: a value of each line is added to a column of the order the
+// same call creates (`sets` beside `creates(..).many()`). The total starts at its `@default`, and
+// a line that takes it past the credit of the order's customer refuses the whole call.
+entity Customer "C" {
+  id: Int @pk
+  credit: Int @default(0)
+}
+entity Order "O" {
+  id: Int @pk
+  status: Enum(placed, paid) @default(placed)
+  total: Int @default(1)
+}
+entity Line "L" {
+  id: Int @pk
+  amount: Int
+}
+relate(Order, Customer, N:1)
+relate(Line, Order, N:1)
+usecase Join "Join"
+usecase Place "Place"
+usecase Pay "Pay"
+creates(Join, Customer)
+chooses(Join, Customer.credit)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.amount)
+sets(Place, Order.total == Order.total + Line.amount)
+condition WithinCredit "The total is within the customer's credit"
+holds(WithinCredit, Order.total <= Customer.credit)
+applies_to(WithinCredit, Place)
+condition Costs "A line costs something"
+holds(Costs, Line.amount >= 1)
+applies_to(Costs, Place)
+transitions(Pay, Order.status, placed -> paid)
+forbidden(Order, Customer, Order.total > Customer.credit).along(Order, Customer)

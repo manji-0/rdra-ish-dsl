@@ -1231,6 +1231,14 @@ chooses(PlaceOrder, OrderLine.quantity)
   and a line the stock does not cover refuses the whole call. An order that is cancelled gives its
   stock back in a use case of its own, one line per call
   (`samples/formal-verification/order_stock.rdra`).
+- A value of each line can be added to a column of the parent, which starts at its `@default`:
+  `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)`. The order the call returns and
+  stores holds the sum of all its lines. The value may be on another parent of the line, such as
+  `Product.price`; one of the order itself or of its customer is added once per call. A condition can limit that total from above, as in
+  `holds(WithinCredit, Order.total <= Customer.credit)`: the line that passes the limit refuses the
+  whole call. A condition that only the last line can meet, such as `Order.total >= 100`, is the error
+  `UnsupportedMany`: check it in the use case that comes next. For a column that the lines take from
+  (`- OrderLine.amount`) it is the lower limit that can be checked.
 - Rows of one list differ on a `@unique` set, or a primary key, that names the parent and a value
   the caller gives: `@unique(order_id, product_id)` makes the call refuse two lines of one
   product.
@@ -2108,6 +2116,21 @@ Both columns are then an `Int` without `@null`, and the row of the amount is fou
 An amount on a row the use case creates is the value the row gets, such as the quantity the caller
 gives.
 
+On a row the use case creates, a column with a `@default` starts there, and the amount is added to it:
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  total: Int @default(0)
+}
+sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)
+```
+
+With `creates(PlaceOrder, OrderLine).many()` each line adds its own
+([Several rows in one call](#several-rows-in-one-call-many)). A column without `@default` has no value
+to add to, and a number written in the model needs no addition there: both are the error
+`OffsetOnCreatedRow`.
+
 One column plus or minus another can go to a third, also on a row the use case creates:
 
 ```rdra
@@ -2150,7 +2173,7 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
 | Diagnostic | When |
 |---|---|
 | `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null` or is `@derived`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
-| `OffsetOnCreatedRow` (error) | The use case creates the row and the column itself is on the right, as either of the two: it has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
+| `OffsetOnCreatedRow` (error) | The use case creates the row and adds to its own column, which has no `@default` to start from; or it adds a number there, or takes the column from another. Give the column a `@default` and add a column to it, or write the value with a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
 | A parse error | `+` or `-` anywhere but the second argument of `sets`. |
 

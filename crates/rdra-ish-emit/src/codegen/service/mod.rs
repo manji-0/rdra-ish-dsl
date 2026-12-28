@@ -16,8 +16,9 @@ pub(super) mod ts;
 use rdra_ish_core::model::TypeDetail;
 
 use super::ir::{
-    AddedRow, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field, FieldType, FnDecl,
-    InputType, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar, SumDecl, VariantDecl,
+    AddedRow, ArgCheck, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field,
+    FieldType, FnDecl, InputType, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar,
+    SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -212,6 +213,17 @@ pub(super) struct ActionPlan<'d> {
 #[derive(Clone, Copy)]
 pub(super) struct MoreRows {
     pub plan: usize,
+    /// The place of the call's own action.
+    pub of: usize,
+}
+
+/// The parent row of a call, which each further row adds to: the call returns it as the last
+/// row leaves it.
+pub(super) struct Total<'d> {
+    /// The field of the call's result, snake_case.
+    pub field: &'d str,
+    /// Per function of the step, the field of its result.
+    pub from: Vec<(&'d FnDecl, &'d str)>,
 }
 
 impl MoreRows {
@@ -234,11 +246,12 @@ impl MoreRows {
         name(domain, &format!("{}Row", self.step(service).method.name))
     }
 
-    /// The rows the step loads but the parent, by their place among its rows.
+    /// The rows the step loads but the parent and the rows the parent belongs to, by their place
+    /// among its rows.
     pub fn given_rows(&self, service: &Service<'_>) -> Vec<usize> {
         let at = self.row(service).at;
         (0..self.step(service).method.rows.len())
-            .filter(|r| *r != at)
+            .filter(|r| *r != at && self.of_call(service, *r).is_none())
             .collect()
     }
 
@@ -261,6 +274,66 @@ impl MoreRows {
             }
         }
         out
+    }
+
+    /// The row of the call's own action that the step's row `r` is: one the parent has a key to,
+    /// such as the customer whose credit limits an order's total.
+    pub fn of_call(&self, service: &Service<'_>, r: usize) -> Option<usize> {
+        let at = self.row(service).at;
+        let step = self.step(service).fns[0];
+        let key = step.checks.iter().find_map(|c| match c {
+            ArgCheck::Link {
+                child,
+                child_field,
+                parent,
+                ..
+            } if (*child, *parent) == (at, r) => Some(&child_field.wire),
+            _ => None,
+        })?;
+        let call = service.actions[self.of].fns[0];
+        (call.outputs.iter())
+            .filter_map(|o| match &o.kind {
+                OutKind::Row { fields, .. } => Some(fields),
+                OutKind::Deleted { .. } => None,
+            })
+            .flatten()
+            .find_map(|(f, a)| match a {
+                Assigned::ParentId { row, .. }
+                    if f.wire == *key && call.rows[*row].entity == step.rows[r].entity =>
+                {
+                    Some(*row)
+                }
+                _ => None,
+            })
+    }
+
+    /// Where the step writes the parent row, which it does to add to it. `None` too where the
+    /// call can leave the parent in one of several state types.
+    pub fn total<'d>(&self, service: &Service<'d>) -> Option<Total<'d>> {
+        let (step, at) = (self.step(service), self.row(service).at);
+        let written = |f: &'d FnDecl, param: Option<usize>| {
+            (f.outputs.iter()).find_map(|o| match &o.kind {
+                OutKind::Row { ty, .. } if Some(o.param) == param => Some((o.name.as_str(), ty)),
+                _ => None,
+            })
+        };
+        let from: Vec<(&FnDecl, &str, &String)> = (step.fns.iter())
+            .map(|f| written(f, f.rows[at].param).map(|(name, ty)| (*f, name, ty)))
+            .collect::<Option<_>>()?;
+        let [call] = service.actions[self.of].fns[..] else {
+            return None;
+        };
+        let ty = from.first()?.2;
+        let (field, _) = (call.outputs.iter())
+            .filter(|o| call.expected(o) == Expected::Absent)
+            .find_map(|o| match &o.kind {
+                OutKind::Row { ty: t, .. } if t == ty => Some((o.name.as_str(), t)),
+                _ => None,
+            })?;
+        (from.iter().all(|(.., t)| *t == ty)).then(|| Total {
+            field,
+            from: from.into_iter().map(|(f, name, _)| (f, name)).collect(),
+        })
     }
 
     pub fn doc(&self, service: &Service<'_>) -> String {
@@ -637,7 +710,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 more: (port.methods.iter().enumerate())
                     .filter(|(_, m)| m.adds.is_some() && m.usecase == method.usecase)
                     .filter(|_| method.adds.is_none())
-                    .map(|(plan, _)| MoreRows { plan })
+                    .map(|(plan, _)| MoreRows { plan, of: i })
                     .collect(),
                 fns,
             }
