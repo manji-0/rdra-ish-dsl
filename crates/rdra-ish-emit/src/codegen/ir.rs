@@ -1,7 +1,7 @@
 //! The language-neutral domain model the printers print. Every choice (a name, a type, an
 //! obligation) is made here once, so the three languages agree.
 
-use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
+use rdra_ish_core::model::{DerivedExpr, Sensitivity, TextFormat, TypeDetail, ULID_LENGTH};
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::limit::{email_domain, LARGEST_INT};
@@ -123,8 +123,8 @@ pub struct IdDecl {
     pub parts: Vec<Field>,
 }
 
-/// The characters of a UUID as text.
-pub const UUID_LENGTH: usize = 36;
+/// The rest of a UUID whose first eight digits are a number.
+pub const UUID_AFTER_A_NUMBER: &str = "-0000-4000-8000-000000000000";
 
 /// The ids a store gives new rows: `first`, or one more than the highest before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +133,22 @@ pub struct Numbering {
     pub first: i64,
     /// The fewest characters of a text key, which zeros in front of the number fill: 1 or more.
     pub width: usize,
+    /// What follows the number in a text key: the rest of a UUID.
+    pub suffix: &'static str,
+    /// What a database gives in place of the number.
+    pub issue: Issue,
+}
+
+/// What a store on a database makes a new id of. A store in memory numbers the rows, in the
+/// spelling of the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issue {
+    /// The next number, or a random UUID as the text of a key with room for one.
+    Number,
+    /// A random UUID.
+    Uuid,
+    /// A ULID: the time in milliseconds, then 80 random bits.
+    Ulid,
 }
 
 /// How a row names itself: its id type and the columns that hold the id.
@@ -2128,7 +2144,7 @@ impl PortEntity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spelling {
     /// Its digits, with zeros in front to `width` and with `suffix` behind: what makes an email
-    /// address of it where the column holds those.
+    /// address or a UUID of it where the column holds those.
     Digits { width: usize, suffix: &'static str },
     /// A day in a year from 2100 on for each hundred, past the dates that stand for the marks of the
     /// model's clock: the last two digits plus ten are a month and the day after the tenth. The last
@@ -2251,13 +2267,29 @@ impl RowIds {
             }
             Some(Limit::Text { min, max, format }) => {
                 let digits = |first: i64| (first + LAST_ROW).to_string().len();
-                let shortest = if format.is_some() { "@b".len() } else { 0 };
-                let long = max.is_some_and(|max| digits(band) + shortest > max as usize);
+                let (min, max) = (*min as usize, max.map(|max| max as usize));
+                // The digits that the longest text has room for.
+                let room = match format {
+                    None => max,
+                    Some(TextFormat::Email) => max.map(|max| max.saturating_sub("@b".len())),
+                    Some(TextFormat::Uuid | TextFormat::Guid) => Some(8),
+                    Some(TextFormat::Ulid) => Some(ULID_LENGTH),
+                    Some(TextFormat::Base64) => max.map(|max| max / 4 * 4),
+                };
+                let long = room.is_some_and(|room| digits(band) > room);
                 let first = if long { 1 } else { band };
-                let suffix = format.map_or("", |_| email_domain(*max, digits(first)));
-                let width = (*min as usize)
-                    .saturating_sub(suffix.len())
-                    .clamp(1, WIDEST);
+                let (width, suffix) = match format {
+                    None => (min, ""),
+                    Some(TextFormat::Email) => {
+                        let suffix = email_domain(max, digits(first));
+                        (min.saturating_sub(suffix.len()), suffix)
+                    }
+                    Some(TextFormat::Uuid | TextFormat::Guid) => (8, UUID_AFTER_A_NUMBER),
+                    Some(TextFormat::Ulid) => (ULID_LENGTH, ""),
+                    // Digits alone are base64 where there are four for each three bytes.
+                    Some(TextFormat::Base64) => (min.max(digits(first)).next_multiple_of(4), ""),
+                };
+                let width = width.clamp(1, WIDEST);
                 (first, Spelling::Digits { width, suffix })
             }
         };

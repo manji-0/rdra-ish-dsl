@@ -33,6 +33,14 @@ fn wider<T: Ord>(own: (Option<T>, Option<T>), inherited: (Option<T>, Option<T>))
         || past(own.1, inherited.1, std::cmp::Ordering::Greater)
 }
 
+/// The format of the texts that meet both; the error where none does.
+fn both_formats(a: Option<TextFormat>, b: Option<TextFormat>) -> Result<Option<TextFormat>, ()> {
+    match (a, b) {
+        (Some(a), Some(b)) => a.and(b).map(Some).ok_or(()),
+        (a, b) => Ok(a.or(b)),
+    }
+}
+
 impl ModelColumn {
     /// Whether some value beside null meets the conditions of both columns, which are of one type.
     pub fn shares_a_value_with(&self, other: &ModelColumn) -> bool {
@@ -49,7 +57,9 @@ impl ModelColumn {
         };
         let long_enough = both.length.is_none_or(|max| Some(max) >= both.min_length);
         let mut formats = self.format.into_iter().chain(other.format);
-        long_enough && formats.all(|format| format.admits(both))
+        long_enough
+            && both_formats(self.format, other.format).is_ok()
+            && formats.all(|format| format.admits(both))
     }
 
     /// The conditions of the column as the model writes them, `String(4..8) @format(email)`.
@@ -76,7 +86,7 @@ impl SemanticModel {
             if fit == ConditionFit::OtherType {
                 continue;
             }
-            field.format = field.format.or(column.format);
+            field.format = both_formats(field.format, column.format).unwrap_or(field.format);
             if let Some(range) = &column.range {
                 field.range = Some(field.range.take().unwrap_or_default().and(range));
             }
@@ -135,12 +145,19 @@ impl SemanticModel {
             if let Some(format) = column.format {
                 let fit = if field.col_type != ColumnType::String {
                     ConditionFit::OtherType
-                } else if !format.admits(field.detail) {
+                } else if !format.admits(field.detail)
+                    || both_formats(field.format, Some(format)).is_err()
+                {
                     ConditionFit::Unmeetable
                 } else {
                     ConditionFit::Held
                 };
-                add(format.display(), field.detail.length_display(), fit);
+                let own = (field
+                    .format
+                    .filter(|own| *own != format)
+                    .map(TextFormat::display))
+                .or_else(|| field.detail.length_display());
+                add(format.display(), own, fit);
             }
         }
         out

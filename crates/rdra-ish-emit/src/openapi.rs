@@ -1,6 +1,6 @@
 use crate::{EmitError, Emitter, View};
 use rdra_ish_core::model::{
-    ApiKey, ColumnType, DtoKey, DtoList, NodeRef, Number, RelKind, SemanticModel,
+    ApiKey, ColumnType, DtoKey, DtoList, NodeRef, Number, RelKind, SemanticModel, TextFormat,
 };
 use serde_json::{json, Map, Value};
 
@@ -309,7 +309,13 @@ pub(crate) fn value_conditions(
     let mut add = |name, value: Option<Value>| out.extend(value.map(|v| (name, v)));
     add("minLength", col.detail.min_length.map(|n| json!(n)));
     add("maxLength", col.detail.length.map(|n| json!(n)));
-    add("format", col.format.map(|format| json!(format.as_str())));
+    // The other names are no formats of JSON Schema, and a strict reader refuses one it does not know.
+    match col.format {
+        Some(format @ (TextFormat::Email | TextFormat::Uuid)) => {
+            add("format", Some(json!(format.as_str())));
+        }
+        format => add("pattern", format.map(|format| json!(format.pattern()))),
+    }
     if let Some(range) = &col.range {
         let bound = |n: &Option<Number>| {
             n.as_ref().map(|n| match n.as_i64() {
@@ -563,6 +569,22 @@ response(CreateOrder, AcceptedResponse)
                 .unwrap_or("")
                 .contains("oneOf")
         );
+    }
+
+    /// A reader refuses a `format` it does not know, so one that JSON Schema has none for is a
+    /// `pattern`.
+    #[test]
+    fn a_text_format_is_a_format_or_a_pattern() {
+        for format in TextFormat::ALL {
+            let name = format.as_str();
+            let model = model_from(&format!("entity E \"E\" {{ x: String @format({name}) }}\n"));
+            let column = &model.entities.values().next().unwrap().columns[0];
+            let want = match name {
+                "email" | "uuid" => ("format", json!(name)),
+                _ => ("pattern", json!(format.pattern())),
+            };
+            assert_eq!(value_conditions(column), [want]);
+        }
     }
 
     #[test]

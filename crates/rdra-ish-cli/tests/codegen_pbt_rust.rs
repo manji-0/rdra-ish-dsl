@@ -688,6 +688,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("given-values", "given_values.rdra"),
         ("value-limits", "value_limits.rdra"),
         ("value-formats", "value_formats.rdra"),
+        ("id-formats", "id_formats.rdra"),
         ("nullable-inputs", "nullable_inputs.rdra"),
         ("derived-values", "derived_values.rdra"),
         ("caller-values", "caller_values.rdra"),

@@ -3420,6 +3420,12 @@ fn row_ids_fit_the_type_and_the_range_of_the_key() {
         ("Date", "2100-01-11"),
         ("DateTime", "2100-01-11T00:00:00Z"),
         ("String(4..9)", "0001"),
+        (
+            "String @format(uuid)",
+            "00000001-0000-4000-8000-000000000000",
+        ),
+        ("String @format(ulid)", "00000000000000000000000001"),
+        ("String(5..9) @format(base64)", "00000001"),
     ] {
         assert_eq!(first(key), id, "{key}");
     }

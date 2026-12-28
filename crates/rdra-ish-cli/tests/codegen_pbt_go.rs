@@ -784,6 +784,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         ("given-values", fixtures().join("given_values.rdra")),
         ("value-limits", fixtures().join("value_limits.rdra")),
         ("value-formats", fixtures().join("value_formats.rdra")),
+        ("id-formats", fixtures().join("id_formats.rdra")),
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("quorum", fixtures().join("quorum")),
         ("compare_keys", fixtures().join("compare_keys")),

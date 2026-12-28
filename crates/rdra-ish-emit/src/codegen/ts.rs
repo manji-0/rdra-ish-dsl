@@ -8,7 +8,7 @@ use super::ir::{
     RecordDecl, RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
-use super::{header_lines, obligation_lines, one_line, string_literal, Options};
+use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
 use rdra_ish_core::model::{SetValue, TextFormat};
 
 /// What the printers below read of the model.
@@ -357,10 +357,14 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 pub(super) fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 16] = [
+    const HELPERS: [&str; 20] = [
         "isDate",
         "isDateTime",
         "isEmail",
+        "isUuid",
+        "isGuid",
+        "isUlid",
+        "isBase64",
         "compareDateTimes",
         "compareDecimals",
         "invalidValue",
@@ -570,23 +574,6 @@ function $decimal(text: string): readonly [number, string, string] {
 
 "#;
 
-/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
-pub(super) const IS_EMAIL: &str = r#"/** Whether `text` is an email address as the HTML standard defines one for `<input type="email">`. */
-function $isEmail(text: string): boolean {
-  const at = text.indexOf("@");
-  const label = (part: string): boolean => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(part);
-  if (at < 1 || /[^a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]/.test(text.slice(0, at))) return false;
-  // One label at a time: a text of millions of dots makes no array of them.
-  let from = at + 1;
-  for (let dot = text.indexOf(".", from); dot >= 0; dot = text.indexOf(".", from)) {
-    if (!label(text.slice(from, dot))) return false;
-    from = dot + 1;
-  }
-  return label(text.slice(from));
-}
-
-"#;
-
 /// A `@derived` number, calculated on the digits: a binary fraction holds no cent exactly.
 const CALCULATE: &str = r#"/** `a` `op` `b`, rounded half away from zero to `scale` digits after the point, as a database rounds: undefined where it does not fit in `precision` digits, or a number in it has more than 38. A null is none declared. */
 function $calculate(a: string, op: "+" | "-" | "*", b: string, precision: number | null, scale: number | null): string | undefined {
@@ -658,10 +645,9 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 15] = [
+    const HELPERS: [(&str, &str); 14] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
-        ("$isEmail", IS_EMAIL),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
@@ -703,7 +689,9 @@ fn helpers(body: &str) -> String {
         "$truth",
     ];
     let mut out = String::new();
-    for (name, text) in HELPERS {
+    let formats = TextFormat::ALL.map(text_format::ts);
+    let formats = formats.map(|c| (c.name, c.code)).into_iter();
+    for (name, text) in HELPERS.into_iter().chain(formats) {
         // `$isDate` is also used by `$isDateTime`, and `$invalidValue` by the helpers that read
         // a column.
         let used = names(body, name)
@@ -2255,9 +2243,12 @@ fn expr(
             };
             let bounds = match &column.limit {
                 Limit::Text {
-                    format: Some(TextFormat::Email),
+                    format: Some(format),
                     ..
-                } => [Some(format!("$isEmail({x})")), None],
+                } => [
+                    Some(format!("{}({x})", text_format::ts(*format).name)),
+                    None,
+                ],
                 Limit::Text { min, max, .. } => {
                     // The characters, as the DTO and the database count them.
                     let count = format!("[...{x}].length");

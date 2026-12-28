@@ -8,9 +8,9 @@ use super::super::api_ir::{
     ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, PathParam, Test,
 };
 use super::super::ir::{FieldType, ListDecl, Scalar};
-use super::super::rust::{doc, fn_ident, ident, list_doc, list_type, COMPARE_DECIMALS, IS_EMAIL};
+use super::super::rust::{doc, fn_ident, ident, list_doc, list_type, COMPARE_DECIMALS};
 use super::super::string_literal as quoted;
-use super::super::{snake, CodegenError, Lang, Names};
+use super::super::{snake, text_format, CodegenError, Lang, Names};
 use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
 
 const STRING: &str = "::std::string::String";
@@ -60,7 +60,10 @@ pub(super) fn print(
     if body.contains("DtoError") {
         out.push_str(ERROR);
     }
-    out.push_str(&called(HELPERS, &body));
+    let formats = TextFormat::ALL.map(text_format::rust);
+    let mut helpers = HELPERS.to_vec();
+    helpers.extend(formats.map(|c| (c.name, c.code)));
+    out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
 }
@@ -376,10 +379,10 @@ fn rdra_order<T: ?Sized>(
 "#,
     ),
     (
-        "rdra_email(",
-        r#"/// `text`, when it is an email address.
-fn rdra_email(text: ::std::string::String, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
-    if rdra_is_email(&text) {
+        "rdra_spelled(",
+        r#"/// `text`, when it has the format that `is` checks.
+fn rdra_spelled(text: ::std::string::String, is: fn(&str) -> bool, error: DtoError) -> ::core::result::Result<::std::string::String, DtoError> {
+    if is(&text) {
         ::core::result::Result::Ok(text)
     } else {
         ::core::result::Result::Err(error)
@@ -389,7 +392,6 @@ fn rdra_email(text: ::std::string::String, error: DtoError) -> ::core::result::R
 "#,
     ),
     ("rdra_compare_decimals", COMPARE_DECIMALS),
-    ("rdra_is_email", IS_EMAIL),
 ];
 
 /// `test` over the fields of `wire`, whose texts need not be of their types yet: it panics on none.
@@ -758,9 +760,10 @@ fn read_from(f: &DtoField, domain: &str, at: String) -> String {
         (_, Scalar::String) => {
             let size = span(f.detail.min_length.as_ref(), f.detail.length.as_ref());
             let mut text = format!("rdra_text({{v}}, {size}, {})", error());
-            if let Some(TextFormat::Email) = f.format {
-                let error = because(&not_spelled(TextFormat::Email));
-                text += &format!(".and_then(|text| rdra_email(text, {error}))");
+            if let Some(format) = f.format {
+                let error = because(&not_spelled(format));
+                let is = text_format::rust(format).name;
+                text += &format!(".and_then(|text| rdra_spelled(text, {is}, {error}))");
             }
             (text, true)
         }

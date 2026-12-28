@@ -1,7 +1,7 @@
 //! The condition a column sets on its own values, `@range`, or the length and the `@format`
 //! of its text, as the domain functions check it and as the tests pick values that meet it.
 
-use rdra_ish_core::model::{ModelColumn, Number, TextFormat, TypeDetail, ValueRange};
+use rdra_ish_core::model::{ModelColumn, Number, TextFormat, TypeDetail, ValueRange, ULID_LENGTH};
 
 use super::ir::{FieldType, Scalar};
 
@@ -71,7 +71,11 @@ impl Limit {
                     (Some(a), Some(b)) => Some(*a.min(b)),
                     (a, b) => a.or(*b),
                 },
-                format: format.or(*f),
+                format: match (*format, *f) {
+                    // Of two that no text has, one is enough to refuse it.
+                    (Some(a), Some(b)) => Some(a.and(b).unwrap_or(a)),
+                    (a, b) => a.or(b),
+                },
             },
             _ => self.clone(),
         }
@@ -164,7 +168,7 @@ impl Limit {
                 },
                 FieldType::Scalar(Scalar::String),
             ) => {
-                let domain = email_domain(*max, text.chars().count());
+                let domain = email_domain(max.map(|n| n as usize), text.chars().count());
                 let end = u32::try_from(domain.len()).unwrap_or(0);
                 let local = |c: &char| TextFormat::Email.takes(&format!("{c}@b"));
                 let kept: String = text.chars().filter(local).collect();
@@ -175,6 +179,14 @@ impl Limit {
                 };
                 of_length.fit(ty, kept, k) + domain
             }
+            (
+                Limit::Text {
+                    min,
+                    max,
+                    format: Some(format),
+                },
+                FieldType::Scalar(Scalar::String),
+            ) => sample(*format, &text, *min as usize, max.map(|n| n as usize)),
             (Limit::Text { min, max, .. }, FieldType::Scalar(Scalar::String)) => {
                 let count = text.chars().count();
                 let (min, max) = (*min as usize, max.map(|n| n as usize));
@@ -221,7 +233,7 @@ impl Limit {
     }
 
     /// The values of type `ty` just outside the limit, one for each end that has one, and for a
-    /// format one with no `@` and one cut short: for calls it refuses.
+    /// format two of the right length that it refuses: for calls it refuses.
     pub fn misses(&self, ty: &FieldType) -> Vec<String> {
         match (self, ty) {
             (Limit::Range(range), FieldType::Scalar(s)) if s.is_number() => {
@@ -259,7 +271,11 @@ impl Limit {
                     let fits = text.len() <= max.map_or(1000, |max| max.min(1000) as usize);
                     fits.then_some(text)
                 };
-                let unlike = format.map(|TextFormat::Email| ["", "@"].map(unlike));
+                let unlike = format.map(|format| match format {
+                    TextFormat::Email => ["", "@"].map(unlike),
+                    _ => near_misses(format, &self.fit(ty, "x".to_string(), 0))
+                        .map(|text| Some(text).filter(|text| text.len() <= 1000)),
+                });
                 (short.into_iter().chain(long).filter(printed))
                     .map(of_length)
                     .chain(unlike.into_iter().flatten().flatten())
@@ -286,12 +302,60 @@ impl Limit {
     }
 }
 
+/// `text` as a value of `format` from `min` to `max` characters long, which `admits` says there
+/// is one of: another for another end of `text`, and in the order of the texts for those of one
+/// length and case.
+fn sample(format: TextFormat, text: &str, min: usize, max: Option<usize>) -> String {
+    let last = |text: &str, n: usize| -> String {
+        let cut = text.chars().count().saturating_sub(n);
+        text.chars().skip(cut).collect()
+    };
+    match format {
+        TextFormat::Email => text.to_string(),
+        // The bytes in the digits that say neither version nor variant.
+        TextFormat::Uuid | TextFormat::Guid => {
+            let bytes = text.as_bytes();
+            let kept = &bytes[bytes.len().saturating_sub(12)..];
+            let hex: String = kept.iter().map(|b| format!("{b:02x}")).collect();
+            let hex = format!("{hex:0>24}");
+            format!("{}-{}-4000-8000-{}", &hex[..8], &hex[8..12], &hex[12..])
+        }
+        TextFormat::Ulid => {
+            let one = |c: &char| TextFormat::Ulid.takes(&format!("{c:0>ULID_LENGTH$}"));
+            let kept: String = text.chars().filter(one).collect();
+            let digits = last(&kept.to_uppercase(), ULID_LENGTH - 1);
+            format!("{digits:0>ULID_LENGTH$}")
+        }
+        // Letters and digits, four for each three bytes.
+        TextFormat::Base64 => {
+            let kept: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
+            let kept = last(&kept, max.map_or(usize::MAX, |max| max / 4 * 4));
+            let width = kept.len().max(min).max(1).next_multiple_of(4);
+            format!("{kept:x>width$}")
+        }
+    }
+}
+
+/// Two texts as long as `text`, a value of `format`, that are none.
+fn near_misses(format: TextFormat, text: &str) -> [String; 2] {
+    let but_last = &text[..text.len() - 1];
+    let other = match format {
+        // The version is none.
+        TextFormat::Uuid => format!("{}0{}", &text[..14], &text[15..]),
+        TextFormat::Guid => text.replace('-', "0"),
+        // More than 128 bits.
+        TextFormat::Ulid => format!("8{}", &text[1..]),
+        // A bit past the last byte is set.
+        TextFormat::Base64 => format!("{}xx==", &text[..text.len() - 4]),
+        TextFormat::Email => but_last.to_string(),
+    };
+    [format!("{but_last}-"), other]
+}
+
 /// The end of a sample email address with `local` characters before it: the longest of these that
 /// `max` characters leave room for.
-pub fn email_domain(max: Option<u32>, local: usize) -> &'static str {
-    let room = max.map_or(usize::MAX, |max| {
-        (max as usize).saturating_sub(local.max(1))
-    });
+pub fn email_domain(max: Option<usize>, local: usize) -> &'static str {
+    let room = max.map_or(usize::MAX, |max| max.saturating_sub(local.max(1)));
     (["@example.com", "@b.c"].into_iter())
         .find(|domain| domain.len() <= room)
         .unwrap_or("@b")
@@ -427,6 +491,57 @@ mod tests {
         assert_eq!(text(email(16, Some(20)), "s1"), "xxs1@example.com");
         assert_eq!(text(email(0, Some(6)), "s1"), "s1@b.c");
         assert_eq!(text(email(0, Some(3)), "s12"), "2@b");
+    }
+
+    #[test]
+    fn a_sample_of_a_format_has_it_and_a_miss_of_it_alone_has_the_length() {
+        for (format, min, max) in [
+            (TextFormat::Uuid, 0, None),
+            (TextFormat::Guid, 1, Some(40)),
+            (TextFormat::Ulid, 26, Some(26)),
+            (TextFormat::Base64, 0, None),
+            (TextFormat::Base64, 5, Some(11)),
+            (TextFormat::Base64, 0, Some(4)),
+        ] {
+            let limit = Limit::Text {
+                min,
+                max,
+                format: Some(format),
+            };
+            let samples: Vec<String> = ([
+                "s008",
+                "s009",
+                "s010",
+                "s1",
+                "",
+                "é😀",
+                "a-long-er_sample.text.18",
+            ]
+            .iter())
+            .map(|text| limit.fit(&TEXT, text.to_string(), 0))
+            .collect();
+            assert!(
+                samples.iter().all(|s| limit.takes(s)),
+                "{format:?} {samples:?}"
+            );
+            assert!(
+                samples[..3].is_sorted_by(|a, b| a < b),
+                "{format:?} {samples:?}"
+            );
+            let misses = limit.misses(&TEXT);
+            assert!(
+                misses.iter().all(|s| !limit.takes(s)),
+                "{format:?} {misses:?}"
+            );
+            let of_length = |s: &&String| {
+                let n = s.len() as u32;
+                n >= min && max.is_none_or(|max| n <= max)
+            };
+            assert!(
+                misses.iter().filter(of_length).count() >= 2,
+                "{format:?} {misses:?}"
+            );
+        }
     }
 
     #[test]
