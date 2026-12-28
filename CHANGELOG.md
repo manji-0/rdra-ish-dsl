@@ -39,6 +39,8 @@
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
+- In a model with a `@personal` or `@secret` column, `source()` of the Rust `StoreFailed` returns `None`, since the error
+  below it can print the row. Read the `cause` field where your code looks for the database's error.
 
 ### Added
 
@@ -233,6 +235,10 @@
 
 ### Fixed
 
+- A `StoreFailed` that is logged holds no `@personal` or `@secret` value. PostgreSQL puts the row it refused in the
+  `detail` of its error, so `console.log` in TypeScript, `{:?}` in Rust and `encoding/json` in Go wrote an email or an
+  address to the log. The code, the constraint and the message are still there, and a model with no mark keeps the
+  whole error ([Personal data and secrets](docs/codegen.md#personal-data-and-secrets)).
 - `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
   `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
   256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its

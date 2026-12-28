@@ -189,6 +189,12 @@ things the wrapper does not hide:
   any two of them equal. Compare what `expose()` returns.
 - In Rust and Go the `InvalidValue` of a parser holds the text it refused: a mistyped
   `birth_date` is in the error of `Date`'s parser.
+- An error of the database can hold the row it refused, as the `detail` of PostgreSQL does
+  (`Key (email)=(..) already exists.`). In a model with a mark, a `StoreFailed` keeps it out of what is
+  printed: the TypeScript stores of `stores = "postgres"` and `"reylo"` write `[REDACTED]` over `detail` and
+  `where`; `Debug` in Rust, and `%#v` and `encoding/json` in Go, give the text of the error alone, and
+  `source()` in Rust returns nothing (the text of a `postgres::Error` is `db error` alone). The `cause` field in Rust and Go still holds the whole error, so match
+  on its code and do not log it. Stores you write in TypeScript have to redact their own errors.
 
 A primary key and a state are never marked (`check` refuses it), so the other errors,
 the events and the run marks hold no marked value. The conformance traces and the property tests

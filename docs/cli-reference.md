@@ -3277,7 +3277,8 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
   `InvalidArgument` to 400, and `StoreFailed` to 500. Rust returns
   `Result<_, <UseCase>Error>` (`NotEnabled`, `NotFound`, `Rejected`, `InvalidArgument`,
   `StoreFailed`, each `std::error::Error`; `StoreFailed::new(usecase, cause)` takes any error
-  that converts into `Box<dyn Error + Send + Sync>`, and `source()` returns it); TypeScript
+  that converts into `Box<dyn Error + Send + Sync>`, and `source()` returns it, unless the model has a
+  [marked column](./codegen.md#personal-data-and-secrets)); TypeScript
   `Result<<Name>Result, <UseCase>Error>` (`StoreFailed.cause` is `unknown`); Go
   `(<Result>, error)` with a `*<UseCase>Error` whose `Kind` is `<UseCase>ErrorNotEnabled`,
   `...NotFound`, `...Rejected`, `...InvalidArgument`, or `...StoreFailed`, reachable by

@@ -4,6 +4,20 @@
 mod domain;
 use domain::*;
 
+/// An error of a database, as those of `sqlx` and `postgres` are: a field holds the row.
+#[derive(Debug)]
+struct Refused {
+    detail: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("duplicate key")
+    }
+}
+
+impl std::error::Error for Refused {}
+
 fn show(name: &str, v: &dyn std::fmt::Debug) {
     println!("{name} {v:?} {v:#?}");
 }
@@ -47,6 +61,20 @@ fn main() {
             nickname: None,
         },
     );
+
+    let detail = "Key (email)=(LEAK-email) already exists.".to_string();
+    let failed = StoreFailed::new("Join", Refused { detail });
+    let call = JoinError::from(failed.clone());
+    show("store failed", &failed);
+    show("error of the call", &call);
+    // What a reporter that walks the chain prints.
+    let mut next: Option<&dyn std::error::Error> = Some(&call);
+    while let Some(e) = next {
+        println!("caused by {e} {e:?}");
+        next = e.source();
+    }
+    let cause = failed.cause.downcast_ref::<Refused>().expect("the cause");
+    assert!(cause.detail.contains("LEAK-email"));
 
     assert!(member.into_row() == row);
     assert_eq!(memo.body.expose(), "LEAK-body");

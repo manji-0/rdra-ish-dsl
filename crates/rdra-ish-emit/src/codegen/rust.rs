@@ -1270,6 +1270,46 @@ pub(super) fn allow_arguments(count: usize, indent: &str) -> String {
 
 /// The error types every use case shares, and one `<UseCase>Error` per use case.
 fn print_errors(domain: &DomainModel, out: &mut String) {
+    // A database's error can hold the values of the row it refused: PostgreSQL's does in its
+    // detail, which its `Debug` prints, and in some libraries the `Display` of its source.
+    let marked = domain.has_marks();
+    let store_derive = if marked {
+        "#[derive(Clone)]"
+    } else {
+        "#[derive(Debug, Clone)]"
+    };
+    let store_cause = if marked {
+        "    /// The store's error. It can hold the values of a row, `@personal` and `@secret` ones too, so\n    /// `Debug` prints its text alone and `source` does not return it: do not log it whole."
+    } else {
+        "    /// The store's error, which `source` returns."
+    };
+    let store_debug = if marked {
+        format!(
+            r#"
+impl {FMT}::Debug for StoreFailed {{
+    fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{
+        f.debug_struct("StoreFailed")
+            .field("usecase", &self.usecase)
+            .field("cause", &::core::format_args!("{{}}", self.cause))
+            .finish()
+    }}
+}}
+"#
+        )
+    } else {
+        String::new()
+    };
+    let store_error = if marked {
+        "impl ::std::error::Error for StoreFailed {}".to_string()
+    } else {
+        format!(
+            r#"impl ::std::error::Error for StoreFailed {{
+    fn source(&self) -> {OPTION}<&(dyn ::std::error::Error + 'static)> {{
+        {OPTION}::Some(&*self.cause)
+    }}
+}}"#
+        )
+    };
     out.push_str(&format!(
         r#"/// The rows are in states the use case does not run from, or a store found a row it writes
 /// no longer what the result expects when it committed.
@@ -1310,11 +1350,11 @@ impl ::std::error::Error for NotFound {{}}
 /// The store failed: a lost connection, a constraint the model does not know. It is no answer
 /// of the use case, and the generated functions never return it. Two are equal when they
 /// carry the same cause.
-#[derive(Debug, Clone)]
+{store_derive}
 pub struct StoreFailed {{
     /// The use case.
     pub usecase: &'static str,
-    /// The store's error, which `source` returns.
+{store_cause}
     pub cause: ::std::sync::Arc<dyn ::std::error::Error + ::core::marker::Send + ::core::marker::Sync + 'static>,
 }}
 
@@ -1338,18 +1378,14 @@ impl ::core::cmp::PartialEq for StoreFailed {{
 }}
 
 impl ::core::cmp::Eq for StoreFailed {{}}
-
+{store_debug}
 impl {FMT}::Display for StoreFailed {{
     fn fmt(&self, f: &mut {FMT}::Formatter<'_>) -> {FMT}::Result {{
         write!(f, "{{}}: the store failed: {{}}", self.usecase, self.cause)
     }}
 }}
 
-impl ::std::error::Error for StoreFailed {{
-    fn source(&self) -> {OPTION}<&(dyn ::std::error::Error + 'static)> {{
-        {OPTION}::Some(&*self.cause)
-    }}
-}}
+{store_error}
 
 /// A condition applied to the use case does not hold: the use case does not run.
 #[derive(Debug, Clone, PartialEq, Eq)]

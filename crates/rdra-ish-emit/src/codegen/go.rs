@@ -131,7 +131,7 @@ pub(super) fn print(
     print_enums(domain, &mut out);
     print_records(domain, &mut out);
     if errors {
-        print_error_details(&mut out);
+        print_error_details(domain.has_marks(), &mut out);
     }
     for sum in &domain.sums {
         print_sum(domain, sum, &mut out);
@@ -1247,7 +1247,7 @@ fn use_case_error(domain: &DomainModel, usecase: &str, case: &str, detail: &str)
 }
 
 /// The detail types every `<UseCase>Error` shares, and `Match<Entity>` returns.
-fn print_error_details(out: &mut String) {
+fn print_error_details(marked: bool, out: &mut String) {
     out.push_str("// ── Errors ──\n\n");
     let detail = |out: &mut String,
                   name: &str,
@@ -1320,6 +1320,10 @@ fn print_error_details(out: &mut String) {
     out.push_str("// Error says what happened.\nfunc (e *StoreFailed) Error() string {\n\tif e.Cause == nil {\n\t\treturn \"the use case \" + e.UseCase + \": the store failed\"\n\t}\n\treturn \"the use case \" + e.UseCase + \": the store failed: \" + e.Cause.Error()\n}\n\n");
     out.push_str("// Is reports whether target is ErrStoreFailed.\nfunc (e *StoreFailed) Is(target error) bool {\n\treturn target == ErrStoreFailed\n}\n\n");
     out.push_str("// Unwrap returns the store's error.\nfunc (e *StoreFailed) Unwrap() error {\n\treturn e.Cause\n}\n\n");
+    if marked {
+        out.push_str("// MarshalText is what encoding/json writes: the text of the error alone. The fields of Cause can\n// hold the values of a row, `@personal` and `@secret` ones too, as the Detail of a PostgreSQL\n// error does.\nfunc (e *StoreFailed) MarshalText() ([]byte, error) {\n\treturn []byte(e.Error()), nil\n}\n\n");
+        out.push_str("// GoString is what %#v prints: the text of the error alone.\nfunc (e *StoreFailed) GoString() string {\n\treturn e.Error()\n}\n\n");
+    }
 }
 
 fn print_errors(domain: &DomainModel, out: &mut String) {
