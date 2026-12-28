@@ -11,8 +11,11 @@ use crate::lifecycle::distinct::{Answers, Distinct};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::plan::Masks;
+use super::plan::{read_after_step, Masks};
 use super::Scan;
+
+#[cfg(feature = "shadow")]
+mod reference;
 
 pub(crate) enum FailedAction<'a> {
     Unbound(Vec<usize>),
@@ -386,15 +389,9 @@ impl TransitionSystem {
                 }
             }
             if passes {
-                for next in self.successors(act, &binding, s) {
-                    let mut env = Env {
-                        next: Some(&next),
-                        ..Env::new(&binding)
-                    };
-                    for guard in action.guards.iter().filter(|g| g.reads_successor()) {
-                        if !self.eval(&guard.pred, s, &mut env) {
-                            guards.push((guard, binding.clone()));
-                        }
+                for guard in action.guards.iter().filter(|g| g.reads_successor()) {
+                    if self.some_successor(act, &binding, s, guard, false) {
+                        guards.push((guard, binding.clone()));
                     }
                 }
             }
@@ -404,6 +401,45 @@ impl TransitionSystem {
         } else {
             FailedAction::Guards(guards)
         }
+    }
+
+    /// Whether `guard`, read on its own, gives `holds` in some successor of `s` under `act` bound
+    /// to `params`. A choice of a var the guard does not read keeps its first value: the others
+    /// give the guard's answer again, and their product with the rest can be too many to list.
+    fn some_successor(
+        &self,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+        guard: &Guard,
+        holds: bool,
+    ) -> bool {
+        let read = read_after_step(&guard.pred);
+        let mut action = self.actions[act.index()].clone();
+        for eff in &mut action.effects {
+            match eff {
+                Effect::Choose { var, values, .. } if !read.contains(var) => values.truncate(1),
+                Effect::Transition { var, arms, .. } if !read.contains(var) => {
+                    let mut from = Vec::new();
+                    arms.retain(|arm| {
+                        let first = !from.contains(&arm.from);
+                        from.push(arm.from);
+                        first
+                    });
+                }
+                _ => {}
+            }
+        }
+        let some = (self.successors_by(&action, act, params, s).iter()).any(|next| {
+            let mut env = Env {
+                next: Some(next),
+                ..Env::new(params)
+            };
+            self.eval(&guard.pred, s, &mut env) == holds
+        });
+        #[cfg(feature = "shadow")]
+        reference::check_some(self, act, params, s, guard, holds, some);
+        some
     }
 
     /// Which of `act`'s checks in `moves` hold in no state of `states`. With `pin = (p, k)`,
@@ -454,13 +490,7 @@ impl TransitionSystem {
                         continue;
                     }
                     held[g] = if guard.reads_successor() {
-                        self.successors(act, &params, s).iter().any(|next| {
-                            let mut env = Env {
-                                next: Some(next),
-                                ..Env::new(&params)
-                            };
-                            self.eval(&guard.pred, s, &mut env)
-                        })
+                        self.some_successor(act, &params, s, guard, true)
                     } else {
                         self.eval(&guard.pred, s, &mut Env::new(&params))
                     };

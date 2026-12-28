@@ -2225,8 +2225,9 @@ sample's script loads into SQLite and PostgreSQL 16.
   `INTEGER` primary key is the rowid). `@version` is `DEFAULT 1` with a comment.
   `@generated(uuid)` and `@default(uuid())` are `DEFAULT gen_random_uuid()::text` in PostgreSQL.
   What a dialect cannot compute (a UUID in SQLite, a ULID, `@on_update(now())`) is a comment.
-- **Columns.** No `@null` is `NOT NULL`. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED
-  ALWAYS AS (...)` (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
+- **Columns.** No `@null` is `NOT NULL`, except on a `@derived` column whose expression is null where
+  a column it reads is. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED ALWAYS AS (...)`
+  (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
   to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
@@ -3254,9 +3255,9 @@ created row, is one parameter of the entity's type. It takes the rows it reads, 
 `sets` makes `present`, a chosen variation value, a created row's column no var holds, a date
 `sets` gives as a mark of the clock), then the current time when a condition compares a column
 with `now` ([The current time](./codegen.md#the-current-time)). A
-logical `@derived` column of a written row is computed from the new values; one it cannot
-compute (arithmetic, two columns, `now`, a nullable operand, an input) is an input, and the
-doc says why. It returns `<Name>Result` with the rows written or created, the id of each
+`@derived` column of a written row is computed from the new values, as a database computes it
+([Derived columns](./codegen.md#derived-columns)); one it cannot compute, such as one that reads
+`now`, is an input, and the doc says why. It returns `<Name>Result` with the rows written or created, the id of each
 deleted row, the raised events, and per written row the source it must still have at commit
 (`order_expected`: `Absent`, `In { column, value }`, or `Present`); the obligations ask for one
 transaction per call and a guarded write (`UPDATE .. WHERE id = ? AND status = ?`), a write that

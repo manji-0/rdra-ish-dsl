@@ -924,7 +924,10 @@ enters with these two groups.
   them. So the reference never lists them for a check: `RefModel::initial_count` counts them,
   the probe holds each of the system's initial states to D4 by membership
   (`RefModel::admits_initial`) and compares the counts, and it compares nothing past 1,024
-  (`PROBE_INITIAL`), since listing the system's own costs what the run does not. `explore`
+  (`PROBE_INITIAL`), since listing the system's own costs what the run does not. Nor does it
+  compare a system one of whose steps chooses from more than 2^20 combinations of values
+  (`PROBE_FORKS`): the proof builds the system at `--int-range-max 255`, where three columns the
+  caller picks give 256^3, and both sides would list them. `explore`
   gives up past its cap before listing them, and C20 tests a printed trace's first state by
   membership. Measured on a model of pre-existing shops and items whose rule reads no owner
   (`verify --no-prove`, max RSS, main 10.2–10.4 MB): before the cap, 6 instances (46,656

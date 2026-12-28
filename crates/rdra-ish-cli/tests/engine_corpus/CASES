@@ -75,6 +75,7 @@ safety_self_key
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check
+safety_two_column_sums
 safety_unique_filtered
 safety_unique_live_rows
 safety_unique_sets
@@ -110,4 +111,5 @@ z3_needs_exists_global
 z3_needs_run_mark
 z3_now_past_the_top
 z3_offset_at_the_top
+z3_three_free_columns
 z3_two_ok_three_fails

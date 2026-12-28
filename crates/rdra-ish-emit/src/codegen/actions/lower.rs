@@ -8,8 +8,8 @@ use rdra_ish_core::model::{ColumnChoice, LinkKind};
 
 use super::*;
 use crate::codegen::ir::{
-    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, MarkDecl, MarkIn, MarkOut, MarkSource,
-    RaisedEvent, RowKey,
+    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
+    MarkSource, RaisedEvent, RowKey,
 };
 
 /// What every combination of one action shares.
@@ -79,8 +79,9 @@ pub(super) fn function(
     let mut checks: Vec<ArgCheck> = Vec::new();
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
-    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks, &mut doc)?;
+    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks)?;
     f.resolve_amounts(&mut outputs)?;
+    let locals = f.derive(&mut outputs, &mut inputs, &mut doc);
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     let (mut conditions, elems) = f.conditions(&targets, &mut inputs, &mut checks)?;
@@ -105,11 +106,29 @@ pub(super) fn function(
         inputs,
         checks,
         conditions,
+        locals,
         outputs,
         raises: raised,
         event_in,
         result: format!("{name}Result"),
     })
+}
+
+/// Whether a row of `outputs`, or one of `locals`, reads the local `name`.
+fn read_local(name: &str, outputs: &[RowOut], locals: &[Local]) -> bool {
+    let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
+    let rows = outputs.iter().flat_map(|o| match &o.kind {
+        OutKind::Row { fields, .. } => fields.as_slice(),
+        OutKind::Deleted { .. } => &[],
+    });
+    locals.iter().any(|l| is(&l.left) || is(&l.right))
+        || rows.into_iter().any(|(_, a)| match a {
+            Assigned::Local { name: n, .. } => n == name,
+            Assigned::Derived { expr, fails, .. } => {
+                expr.reads_local(name) || fails.as_ref().is_some_and(|e| e.reads_local(name))
+            }
+            _ => false,
+        })
 }
 
 /// Why a use case that raises or handles a counted event is not printed: a pending count is
@@ -364,6 +383,22 @@ impl ActionCx<'_> {
         })
     }
 
+    /// What the names of the numbers a function calculates begin with. No row, input or event of
+    /// any function begins with it, since those are named after the names of the model.
+    fn local_prefix(&self) -> String {
+        let entities = self.model.entities.values();
+        let columns = (entities.clone()).flat_map(|e| e.columns.iter().map(|c| c.name.as_str()));
+        let names: Vec<String> = (entities.map(|e| e.id.as_str()))
+            .chain(self.model.events.values().map(|e| e.id.as_str()))
+            .chain(columns)
+            .map(|name| type_ident(name).to_lowercase())
+            .collect();
+        std::iter::once("written".to_string())
+            .chain((2..).map(|n| format!("written{n}")))
+            .find(|prefix| !names.iter().any(|name| name.starts_with(prefix)))
+            .expect("the numbers do not end")
+    }
+
     /// Says what each input takes: what every column it is written to does.
     fn limit_inputs(&self, outputs: &[RowOut], inputs: &mut [FnInput]) {
         for (limit, _, assigned, _) in self.limited(outputs) {
@@ -442,19 +477,19 @@ impl ActionCx<'_> {
                     field: field.clone(),
                 }),
                 Assigned::Sum { row, field, k } => Expr::SumTaken {
-                    row: *row,
-                    field: field.clone(),
+                    base: Amount::Field {
+                        row: *row,
+                        field: field.clone(),
+                    },
                     add: Addend::Number(*k),
                     column: column.clone(),
                 },
                 Assigned::SumOf {
-                    row,
-                    field,
+                    base,
                     amount,
                     minus,
                 } => Expr::SumTaken {
-                    row: *row,
-                    field: field.clone(),
+                    base: base.clone(),
                     add: Addend::Amount {
                         amount: amount.clone(),
                         minus: *minus,
@@ -798,25 +833,34 @@ impl ActionCx<'_> {
         // of the choice the effect forks.
         for guard in &self.action.guards {
             if let Some(sum) = guard.sum() {
-                let ends = (&sum.after, &sum.amount);
-                let (Term::Slot { var, at }, Term::Slot { var: by, at: from }) = ends else {
-                    return Err(unsupported("a sum of a term that is not a column"));
-                };
-                let kinds = (&ts.var(*var).kind, &ts.var(*by).kind);
-                let (VarKind::Column { column: to, .. }, VarKind::Column { column, .. }) = kinds
-                else {
-                    return Err(unsupported("a sum of a var that is not a column"));
-                };
-                let (At::Next(p), At::Param(q) | At::Next(q)) = (at, from) else {
-                    return Err(unsupported("a sum over rows the step does not bind"));
+                let column = |term: &Term| {
+                    let Term::Slot { var, at } = term else {
+                        return Err(unsupported("a sum of a term that is not a column"));
+                    };
+                    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+                        return Err(unsupported("a sum of a var that is not a column"));
+                    };
+                    match at {
+                        At::Next(p) => Ok((usize::from(*p), column.clone(), true)),
+                        At::Param(p) => Ok((usize::from(*p), column.clone(), false)),
+                        _ => Err(unsupported("a sum over rows the step does not bind")),
+                    }
                 };
                 // `Written` names the row either way until `assign` finds the argument.
-                let amount = Amount::Written {
-                    param: usize::from(*q),
-                    column: column.clone(),
+                let side = |term: &Term| {
+                    column(term).map(|(param, column, _)| Amount::Written { param, column })
                 };
-                let write = Write::AddOf(amount, sum.minus);
-                writes.insert((usize::from(*p), to.clone()), write);
+                let (p, to, _) = column(&sum.after)?;
+                let own = column(&sum.before)? == (p, to.clone(), false);
+                let write = Write::AddOf {
+                    base: match own {
+                        true => None,
+                        false => Some(Box::new(side(&sum.before)?)),
+                    },
+                    amount: Box::new(side(&sum.amount)?),
+                    minus: sum.minus,
+                };
+                writes.insert((p, to), write);
                 continue;
             }
             if guard.why != GuardWhy::Copy {
@@ -1298,7 +1342,6 @@ impl Frame<'_> {
         effects: &Effects,
         inputs: &mut Vec<FnInput>,
         checks: &mut Vec<ArgCheck>,
-        doc: &mut Vec<String>,
     ) -> Result<Vec<RowOut>, Skip> {
         let mut outputs: Vec<RowOut> = Vec::new();
         for (p, param) in self.cx.action.params.iter().enumerate() {
@@ -1321,66 +1364,15 @@ impl Frame<'_> {
                 continue;
             }
             let target = self.target(p, param, &effects.writes)?;
-            let entity_key = self.cx.ts.entity(self.cx.action.params[p].entity).key;
-            let columns = &self.cx.model.entities[entity_key].columns;
-            // A derived column the effects do not write: computed below, from what the
-            // other fields hold.
-            let derived = |wire: &str| {
-                columns.iter().find(|c| {
-                    c.name == wire
-                        && c.derived_expr.is_some()
-                        && !effects.writes.contains_key(&(p, wire.to_string()))
-                })
-            };
             let mut fields = Vec::new();
             for field in &target.fields {
-                let assigned = if derived(&field.wire).is_some() {
+                // `derive` gives a derived column its value, from what the others hold.
+                let assigned = if field.derived.is_some() {
                     Assigned::Null
                 } else {
                     self.assign(p, param, &entity, field, &effects.writes, inputs)?
                 };
                 fields.push((field.clone(), assigned));
-            }
-            for i in 0..fields.len() {
-                let field = fields[i].0.clone();
-                let Some(column) = derived(&field.wire) else {
-                    continue;
-                };
-                let values = derived::RowValues {
-                    model: self.cx.model,
-                    entity: entity_key,
-                    columns,
-                    fields: &fields,
-                    tag: target.tag.as_ref(),
-                    null: &target.null,
-                };
-                fields[i].1 = match derived::derived_value(&values, column) {
-                    Ok(assigned) => assigned,
-                    Err(why) => {
-                        let name = self.input_name(&entity, &field.wire);
-                        let k = input_index(
-                            inputs,
-                            name.clone(),
-                            InputType::Value(field.ty.clone()),
-                            format!("{entity}.{} of the written row.", field.wire),
-                        );
-                        inputs[k].nullable = field.nullable;
-                        inputs[k].wrapped = field.wrapped;
-                        doc.push(format!(
-                            "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
-                            field.wire,
-                            column
-                                .derived_expr
-                                .as_ref()
-                                .map(|e| e.display())
-                                .unwrap_or_default()
-                        ));
-                        Assigned::Input {
-                            input: k,
-                            wrap: false,
-                        }
-                    }
-                };
             }
             self.check_null(p, param, &entity, &target.null, &effects.writes, checks)?;
             // Every effect on this param lands on a field of the target type.
@@ -1405,6 +1397,77 @@ impl Frame<'_> {
             });
         }
         Ok(outputs)
+    }
+
+    /// Gives each `@derived` column of the rows its value, computed from what the function writes
+    /// to the others, or an input where it cannot be. Returns the numbers it calculates for them.
+    fn derive(
+        &self,
+        outputs: &mut [RowOut],
+        inputs: &mut Vec<FnInput>,
+        doc: &mut Vec<String>,
+    ) -> Vec<Local> {
+        let mut locals = Vec::new();
+        let prefix = self.cx.local_prefix();
+        for o in outputs.iter_mut() {
+            let OutKind::Row {
+                tag,
+                fields,
+                always_null,
+                ..
+            } = &mut o.kind
+            else {
+                continue;
+            };
+            let entity = self.cx.entity_id(o.param);
+            let key = self.cx.ts.entity(self.cx.action.params[o.param].entity).key;
+            let columns = &self.cx.model.entities[key].columns;
+            for i in 0..fields.len() {
+                let field = fields[i].0.clone();
+                let Some(expr) = &field.derived else { continue };
+                let column = (columns.iter())
+                    .find(|c| c.name == field.wire)
+                    .expect("a field has a column");
+                let mut values = derived::RowValues {
+                    model: self.cx.model,
+                    domain: self.cx.domain,
+                    key,
+                    row: &o.name,
+                    prefix: &prefix,
+                    fields,
+                    tag: tag.as_ref(),
+                    null: always_null,
+                    inputs,
+                    locals: std::mem::take(&mut locals),
+                };
+                let value = values.value(column);
+                locals = values.locals;
+                fields[i].1 = value.unwrap_or_else(|why| {
+                    let name = self.input_name(&entity, &field.wire);
+                    let input = input_index(
+                        inputs,
+                        name.clone(),
+                        InputType::Value(field.ty.clone()),
+                        format!("{entity}.{} of the written row.", field.wire),
+                    );
+                    inputs[input].nullable = field.nullable;
+                    inputs[input].wrapped = field.wrapped;
+                    doc.push(format!(
+                        "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
+                        field.wire,
+                        expr.display()
+                    ));
+                    Assigned::Input { input, wrap: false }
+                });
+            }
+        }
+        // A test may have folded without one it was to read.
+        while let Some(unread) =
+            (locals.iter()).position(|l| !read_local(&l.name, outputs, &locals))
+        {
+            locals.remove(unread);
+        }
+        locals
     }
 
     /// The state and type row `p` ends in.
@@ -1487,7 +1550,7 @@ impl Frame<'_> {
         Ok((r, source))
     }
 
-    /// Says where each sum's amount comes from: the argument row's field, or for a row the step
+    /// Says where each side of a sum comes from: the argument row's field, or for a row the step
     /// creates what the function writes to the column, a literal among them.
     fn resolve_amounts(&self, outputs: &mut [RowOut]) -> Result<(), Skip> {
         let params = &self.cx.action.params;
@@ -1501,53 +1564,75 @@ impl Frame<'_> {
                 .map(|(f, a)| (o.param, f.clone(), a.clone()))
             })
             .collect();
-        for (_, assigned) in outputs.iter_mut().flat_map(|o| match &mut o.kind {
+        for (target, assigned) in outputs.iter_mut().flat_map(|o| match &mut o.kind {
             OutKind::Row { fields, .. } => fields.as_mut_slice(),
             OutKind::Deleted { .. } => &mut [],
         }) {
             let Assigned::SumOf {
-                row,
-                field,
+                base,
                 amount,
                 minus,
             } = assigned
             else {
                 continue;
             };
-            let Amount::Written { param, column } = &*amount else {
-                continue;
-            };
-            let found = if params[*param].role == ParamRole::New {
-                (written.iter())
-                    .find(|(p, f, _)| p == param && f.wire == *column)
-                    .map(|(_, _, a)| a.clone())
-            } else {
-                self.row_of.get(param).and_then(|r| {
-                    Some(Assigned::From {
-                        row: *r,
-                        field: self.field(*r, column)?.clone(),
-                        adapt: Adapt::Same,
+            let resolved = |side: &Amount| {
+                let Amount::Written { param, column } = side else {
+                    return Ok(side.clone());
+                };
+                let found = if params[*param].role == ParamRole::New {
+                    (written.iter())
+                        .find(|(p, f, _)| p == param && f.wire == *column)
+                        .filter(|(_, f, _)| f.ty == FieldType::Scalar(Scalar::Int))
+                        .map(|(_, _, a)| a.clone())
+                } else {
+                    self.row_of.get(param).and_then(|r| {
+                        Some(Assigned::From {
+                            row: *r,
+                            field: self.field(*r, column)?.clone(),
+                            adapt: Adapt::Same,
+                        })
                     })
-                })
-            };
-            let resolved = match found {
-                Some(Assigned::Input { input, .. }) => Amount::Input(input),
-                Some(Assigned::From { row, field, .. }) if !field.nullable => {
-                    Amount::Field { row, field }
+                };
+                match found {
+                    Some(Assigned::Input { input, .. }) => Ok(Amount::Input(input)),
+                    Some(Assigned::From { row, field, .. })
+                        if !field.nullable && field.ty == FieldType::Scalar(Scalar::Int) =>
+                    {
+                        Ok(Amount::Field { row, field })
+                    }
+                    Some(Assigned::Lit {
+                        lit: Lit::Int(n), ..
+                    }) => Ok(Amount::Number(n)),
+                    _ => Err(unsupported("a sum of a column the function does not hold as a number: a key, or a sum of the same step")),
                 }
-                Some(Assigned::Lit {
-                    lit: Lit::Int(n), ..
-                }) => {
-                    *assigned = Assigned::Sum {
-                        row: *row,
-                        field: field.clone(),
-                        k: if *minus { -n } else { n },
-                    };
-                    continue;
-                }
-                _ => return Err(unsupported("a sum whose amount the function does not hold")),
             };
-            *amount = resolved;
+            let (base, amount, minus) = (resolved(base)?, resolved(amount)?, *minus);
+            let signed = |n: i64| if minus { -n } else { n };
+            *assigned = match (base, amount) {
+                // Past the checked range, or on a column with a limit of its own, it stays a sum,
+                // which `sum_conditions` or `limit_conditions` holds to what the column takes.
+                (Amount::Number(a), Amount::Number(b))
+                    if target.limit.is_none()
+                        && (0..=i64::from(self.cx.ts.bounds.int_max))
+                            .contains(&(a + signed(b))) =>
+                {
+                    Assigned::Lit {
+                        lit: Lit::Int(a + signed(b)),
+                        wrap: target.nullable,
+                    }
+                }
+                (Amount::Field { row, field }, Amount::Number(n)) => Assigned::Sum {
+                    row,
+                    field,
+                    k: signed(n),
+                },
+                (base, amount) => Assigned::SumOf {
+                    base,
+                    amount,
+                    minus,
+                },
+            };
         }
         Ok(())
     }
@@ -1587,15 +1672,10 @@ impl Frame<'_> {
                 set: None,
             });
             let expr = match (assigned, ceiling) {
-                (
-                    Some(Assigned::SumOf {
-                        row, field, amount, ..
-                    }),
-                    ceiling,
-                ) => Expr::Amount {
+                (Some(Assigned::SumOf { base, amount, .. }), ceiling) => Expr::Amount {
+                    base_signed: signed(&base, inputs),
+                    base,
                     signed: signed(&amount, inputs),
-                    row,
-                    field,
                     amount,
                     ceiling,
                 },
@@ -1697,12 +1777,24 @@ impl Frame<'_> {
                 let (row, field) = self.added_to(p, target)?;
                 Assigned::Sum { row, field, k: *k }
             }
-            Some(Write::AddOf(amount, minus)) => {
-                let (row, field) = self.added_to(p, target)?;
+            Some(Write::AddOf {
+                base,
+                amount,
+                minus,
+            }) => {
+                let base = match base {
+                    Some(_) if target.ty != FieldType::Scalar(Scalar::Int) => {
+                        return Err(unsupported("a sum in a column that is a key"));
+                    }
+                    Some(base) => base.as_ref().clone(),
+                    None => {
+                        let (row, field) = self.added_to(p, target)?;
+                        Amount::Field { row, field }
+                    }
+                };
                 Assigned::SumOf {
-                    row,
-                    field,
-                    amount: amount.clone(),
+                    base,
+                    amount: amount.as_ref().clone(),
                     minus: *minus,
                 }
             }
@@ -2444,11 +2536,12 @@ impl Frame<'_> {
     }
 }
 
-/// Whether an amount may be below 0: one its column's `@range` lets be.
+/// Whether a side of a sum may be below 0: one its column's `@range` lets be.
 fn signed(amount: &Amount, inputs: &[FnInput]) -> bool {
     let limit = match amount {
         Amount::Field { field, .. } => &field.limit,
         Amount::Input(input) => &inputs[*input].limit,
+        Amount::Number(n) => return *n < 0,
         Amount::Written { .. } => return false,
     };
     limit.as_ref().is_some_and(Limit::takes_negatives)

@@ -779,6 +779,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
     };
     for (name, model) in [
         ("offsets", fixtures().join("offsets.rdra")),
+        ("sum-columns", fixtures().join("sum_columns.rdra")),
         ("value-limits", fixtures().join("value_limits.rdra")),
         ("value-formats", fixtures().join("value_formats.rdra")),
         ("deadlines", fixtures().join("deadlines.rdra")),
@@ -801,6 +802,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         ),
         ("nullable-inputs", fixtures().join("nullable_inputs.rdra")),
         ("caller-values", fixtures().join("caller_values.rdra")),
+        ("derived-values", fixtures().join("derived_values.rdra")),
         // A use case with no function, whose contract asks for an entry point.
         (
             "composite-foreign-key",

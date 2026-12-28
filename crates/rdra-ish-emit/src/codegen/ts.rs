@@ -4,8 +4,8 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
-    RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
+    RecordDecl, RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
@@ -357,7 +357,7 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 pub(super) fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 13] = [
+    const HELPERS: [&str; 16] = [
         "isDate",
         "isDateTime",
         "isEmail",
@@ -371,6 +371,9 @@ pub(super) fn column_var(wire: &str) -> String {
         "nullable",
         "column",
         "written",
+        "calculate",
+        "whole",
+        "truth",
     ];
     if HELPERS.contains(&wire) {
         format!("${wire}_")
@@ -574,6 +577,56 @@ function $isEmail(text: string): boolean {
 
 "#;
 
+/// A `@derived` number, calculated on the digits: a binary fraction holds no cent exactly.
+const CALCULATE: &str = r#"/** `a` `op` `b`, rounded half away from zero to `scale` digits after the point, as a database rounds: undefined where it does not fit in `precision` digits, or a number in it has more than 38. A null is none declared. */
+function $calculate(a: string, op: "+" | "-" | "*", b: string, precision: number | null, scale: number | null): string | undefined {
+  const power = (n: number): bigint => globalThis.BigInt("1" + "0".repeat(n));
+  const zero = globalThis.BigInt(0);
+  const size = (n: bigint): bigint => (n < zero ? -n : n);
+  const units = (text: string): readonly [bigint, number] => {
+    const [whole = "", fraction = ""] = text.split(".");
+    return [globalThis.BigInt(whole + fraction), fraction.length];
+  };
+  const [[x, xScale], [y, yScale]] = [units(a), units(b)];
+  const digits = op === "*" ? xScale + yScale : xScale > yScale ? xScale : yScale;
+  if (xScale > 38 || yScale > 38) {
+    return undefined;
+  }
+  const left = op === "*" ? x : x * power(digits - xScale);
+  const right = op === "*" ? y : y * power(digits - yScale);
+  const exact = op === "+" ? left + right : op === "-" ? left - right : left * right;
+  if ([left, right, exact].some((n) => size(n) >= power(38))) {
+    return undefined;
+  }
+  const kept = scale === null || scale > digits ? digits : scale;
+  const unit = power(digits - kept);
+  const rounded = (size(exact) + unit / globalThis.BigInt(2)) / unit;
+  const text = globalThis.String(rounded).padStart(kept + 1, "0");
+  const whole = text.slice(0, text.length - kept);
+  const fraction = text.slice(text.length - kept).padEnd(scale ?? 0, "0");
+  if (precision !== null && whole !== "0" && whole.length > precision - (scale ?? 0)) {
+    return undefined;
+  }
+  return (exact < zero && rounded > zero ? "-" : "") + whole + (fraction === "" ? "" : `.${fraction}`);
+}
+
+"#;
+
+const WHOLE: &str = r#"/** `n` as an Int, or undefined where it is past what an Int holds exactly. */
+function $whole(n: number): number | undefined {
+  return globalThis.Number.isSafeInteger(n) ? n + 0 : undefined;
+}
+
+"#;
+
+/// Two arguments, since TypeScript refuses the second test where the first one narrowed its type.
+const TRUTH: &str = r#"/** What a comparison gives: null where a null operand makes it neither true nor false. */
+function $truth(holds: boolean, fails: boolean): boolean | null {
+  return holds ? true : fails ? false : null;
+}
+
+"#;
+
 /// A number the model writes to an id, or to a Money or Decimal column. `type.parse` gives
 /// the brand, so there is no type assertion or type predicate, and 0 ends the other branch, so
 /// there is no throw.
@@ -595,13 +648,16 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 12] = [
+    const HELPERS: [(&str, &str); 15] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
         ("$isEmail", IS_EMAIL),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
+        ("$calculate", CALCULATE),
+        ("$whole", WHOLE),
+        ("$truth", TRUTH),
         (
             "$invalidValue",
             "function $invalidValue(type: string, reason: string): Result<never, InvalidValue> {\n  return { ok: false, error: { kind: \"InvalidValue\", type, reason } };\n}\n\n",
@@ -628,7 +684,14 @@ fn helpers(body: &str) -> String {
         ),
     ];
     // Only ever called: the service layer holds the row of an entity `Written` by `$written`.
-    const CALLED: [&str; 3] = ["$written", "$nullable", "$column"];
+    const CALLED: [&str; 6] = [
+        "$written",
+        "$nullable",
+        "$column",
+        "$calculate",
+        "$whole",
+        "$truth",
+    ];
     let mut out = String::new();
     for (name, text) in HELPERS {
         // `$isDate` is also used by `$isDateTime`, and `$invalidValue` by the helpers that read
@@ -1520,6 +1583,60 @@ pub(super) fn dispatcher_params(d: &super::ir::DispatchDecl) -> Vec<(String, Str
         .collect()
 }
 
+/// The number `l`, by the name the result and the locals after it read, and its refusal where it
+/// does not fit: a safe integer for an `Int`, and else a decimal text.
+fn print_local(
+    l: &Local,
+    // The place of a row's column.
+    place: &dyn Fn(usize, &Field) -> String,
+    // An input's name, and whether it is wrapped.
+    input: &dyn Fn(usize) -> (String, bool),
+    out: &mut String,
+) {
+    // A literal past the safe integers is no number of TypeScript's.
+    let safe = |o: &Operand| !matches!(o, Operand::Number { n, .. } if !(-LARGEST_INT..=LARGEST_INT).contains(n));
+    let whole = l.is_whole() && safe(&l.left) && safe(&l.right);
+    let mut nulls = Vec::new();
+    let mut side = |o: &Operand| {
+        let (at, wrapped) = match o {
+            Operand::Field { row, field } => (place(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (local(name), false),
+            Operand::Number { n, .. } if whole => return n.to_string(),
+            Operand::Number { n, .. } => return format!("\"{n}\""),
+        };
+        if o.nullable() {
+            nulls.push(format!("{at} === null"));
+        }
+        let read = value(&at, false, wrapped);
+        match o.scalar() {
+            Some(Scalar::Int) if !whole => format!("globalThis.String({read})"),
+            _ => read,
+        }
+    };
+    let (left, op, right) = (side(&l.left), l.op.as_str(), side(&l.right));
+    let digits = |n: Option<u32>| n.map_or("null".to_string(), |n| n.to_string());
+    let calculated = format!(
+        "$calculate({left}, \"{op}\", {right}, {}, {})",
+        digits(l.precision),
+        digits(l.scale)
+    );
+    let value = match l.ty {
+        _ if whole => format!("$whole({left} {op} {right})"),
+        Scalar::Int => format!("$whole(globalThis.Number({calculated}))"),
+        _ => calculated,
+    };
+    let value = match nulls.is_empty() {
+        true => value,
+        false => format!("{} ? null : {value}", nulls.join(" || ")),
+    };
+    let name = local(&l.name);
+    out.push_str(&format!(
+        "  const {name} = {value};\n  if ({name} === undefined) {{\n{}  }}\n",
+        invalid_argument("    ", &l.message)
+    ));
+}
+
 /// The function `f`: its checks, conditions, and the result it builds.
 fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
@@ -1635,6 +1752,9 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             )
         ));
     }
+    for l in &f.locals {
+        print_local(l, &read, &compared_input, out);
+    }
     // What the verified model keeps of a written column, checked before the result is
     // built from it: a nullable source it keeps present, a second lifecycle column in a
     // state some arm moves it from.
@@ -1745,18 +1865,18 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             target.wrapped,
                         ),
                         Assigned::SumOf {
-                            row: r,
-                            field,
+                            base,
                             amount,
                             minus,
                         } => {
-                            let by = match amount {
+                            let by = |amount: &Amount| match amount {
                                 Amount::Field { row, field } => compared(*row, field),
                                 Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
+                                Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let op = if *minus { '-' } else { '+' };
-                            let v = format!("{} {op} {by}", compared(*r, field));
+                            let v = format!("{} {op} {}", by(base), by(amount));
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::Switch {
@@ -1789,9 +1909,35 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                             format!("{}.id", local(&f.marks_in[*mark].name))
                         }
                         Assigned::Null => "null".to_string(),
-                        Assigned::Derived { expr: e, .. } => {
-                            let v = expr(cx.domain, e, &row, &compared_input);
-                            rewrap(v, false, false, target.wrapped)
+                        Assigned::Derived { expr: e, fails, .. } => {
+                            let test = |e| expr(cx.domain, e, &row, &compared_input);
+                            match fails {
+                                // Each value has its own wrapper, since only a name narrows.
+                                Some(fails) if target.wrapped => format!(
+                                    "{} ? {SENSITIVE}.of<boolean>(true) : {} ? {SENSITIVE}.of<boolean>(false) : null",
+                                    test(e),
+                                    test(fails)
+                                ),
+                                Some(fails) => format!("$truth({}, {})", test(e), test(fails)),
+                                None => rewrap(test(e), false, false, target.wrapped),
+                            }
+                        }
+                        Assigned::Local { name, nullable, .. } => {
+                            let name = local(name);
+                            let v = match domain.scalar(&target.ty) {
+                                Some(ty @ (Scalar::Money | Scalar::Decimal)) => {
+                                    format!("$written({}, {name})", ty.name())
+                                }
+                                _ => name.clone(),
+                            };
+                            match (*nullable, v == name && !target.wrapped) {
+                                (_, true) => v,
+                                (false, _) => rewrap(v, false, false, target.wrapped),
+                                (true, _) => format!(
+                                    "{name} === null ? null : {}",
+                                    rewrap(v, false, false, target.wrapped)
+                                ),
+                            }
                         }
                     };
                     out.push_str(&format!("        {}: {v},\n", dprop(target)));
@@ -1979,21 +2125,21 @@ fn expr(
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
         Expr::Amount {
-            row: r,
-            field,
+            base,
+            base_signed,
             amount,
             signed,
             ceiling,
         } => {
-            let by = match amount {
+            let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i, false),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
             super::ir::amount_fits(
-                &by,
-                &read(*r, field),
-                *signed,
+                (&by(amount), *signed),
+                (&by(base), *base_signed),
                 ceiling,
                 super::Lang::TypeScript,
             )
@@ -2056,6 +2202,7 @@ fn expr(
                     };
                     (text.clone(), text)
                 }
+                Operand::Local { name, .. } => (local(name), local(name)),
             };
             let ((l, l_value), (r, r_value)) = (at(left), at(right));
             let holds = match left.compared(domain) {
@@ -2090,7 +2237,9 @@ fn expr(
                     (at, x)
                 }
                 Operand::Input { input: i, .. } => (input(*i).0, given(*i, false)),
-                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+                Operand::Number { .. } | Operand::Local { .. } => {
+                    unreachable!("a condition is on a column's value")
+                }
             };
             let bounds = match &column.limit {
                 Limit::Text {
@@ -2126,20 +2275,17 @@ fn expr(
                 (true, _) => format!("{at} === null || ({})", within.join(" && ")),
             }
         }
-        Expr::SumTaken {
-            row: r,
-            field,
-            add,
-            column,
-        } => {
+        Expr::SumTaken { base, add, column } => {
             let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i, false),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::TypeScript)
+            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::TypeScript)
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
+        Expr::LocalIsNull { name } => format!("{} === null", local(name)),
         Expr::InputEnumEq {
             input: i,
             nullable,

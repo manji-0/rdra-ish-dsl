@@ -9,8 +9,8 @@ use rdra_ish_core::model::{SetValue, TextFormat};
 use std::collections::BTreeSet;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, RecordDecl,
-    RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
+    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
+    RecordDecl, RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
@@ -95,6 +95,13 @@ pub(super) fn print(
     if service.contains("strconv.")
         || (domain.fns.iter()).any(|f| f.conditions.iter().any(text_ceiling))
     {
+        imports.insert("strconv");
+    }
+    let locals = || domain.fns.iter().flat_map(|f| &f.locals);
+    if locals().next().is_some() {
+        imports.insert("math/big");
+    }
+    if locals().any(reads_int_text) {
         imports.insert("strconv");
     }
     if !imports.is_empty() {
@@ -379,7 +386,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const TAKEN: [&str; 47] = [
+    const TAKEN: [&str; 53] = [
         "break",
         "case",
         "chan",
@@ -424,7 +431,13 @@ pub(super) fn local(snake_name: &str) -> String {
         "append",
         "compareDateTimes",
         "compareDecimals",
+        "big",
+        "calculate",
+        "calculateInt",
+        "intOf",
         "isEmailText",
+        "ptrTo",
+        "truth",
         "regexp",
         "strconv",
         "utf8",
@@ -1689,6 +1702,9 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             )
         ));
     }
+    for l in &f.locals {
+        print_local(l, &acc, &compared_input, &invalid(&l.message, "\t"), out);
+    }
     // Values read before the result: a nullable column the model keeps present, and a
     // second lifecycle column's next value.
     let mut temps = 0usize;
@@ -1749,21 +1765,25 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             rewrap(v, false, false, target.wrapped)
                         }
                         Assigned::SumOf {
-                            row: r,
-                            field,
+                            base,
                             amount,
                             minus,
                         } => {
-                            let read = value(&acc(*r, field), field.wrapped);
-                            let by = match amount {
+                            let by = |amount: &Amount| match amount {
                                 Amount::Field { row, field } => {
                                     value(&acc(*row, field), field.wrapped)
                                 }
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
+                                Amount::Number(n) => n.to_string(),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let op = if *minus { '-' } else { '+' };
-                            rewrap(format!("{read} {op} {by}"), false, false, target.wrapped)
+                            rewrap(
+                                format!("{} {op} {}", by(base), by(amount)),
+                                false,
+                                false,
+                                target.wrapped,
+                            )
                         }
                         Assigned::ParentId {
                             row: r,
@@ -1823,10 +1843,25 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             *w,
                         ),
                         Assigned::Null => "nil".to_string(),
-                        Assigned::Derived { expr: e, wrap: w } => {
-                            let v = expr(domain, e, &row, &row_ty, &acc, &compared_input, 3);
-                            wrap(rewrap(v, false, false, target.wrapped), *w)
+                        Assigned::Derived {
+                            expr: e,
+                            fails,
+                            wrap: w,
+                        } => {
+                            let test = |e| expr(domain, e, &row, &row_ty, &acc, &compared_input, 3);
+                            match fails {
+                                Some(fails) => {
+                                    let v = format!("truth({}, {})", test(e), test(fails));
+                                    rewrap(v, true, false, target.wrapped)
+                                }
+                                None => wrap(rewrap(test(e), false, false, target.wrapped), *w),
+                            }
                         }
+                        Assigned::Local {
+                            name,
+                            nullable,
+                            wrap: w,
+                        } => wrap(rewrap(local(name), *nullable, false, target.wrapped), *w),
                     };
                     let key = if is_variant(domain, ty) {
                         state_field(target)
@@ -1913,6 +1948,74 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         f.result,
         parts.join(", ")
     ));
+}
+
+/// Whether the statement of `l` turns an int64 into its text, or a text into an int64.
+fn reads_int_text(l: &Local) -> bool {
+    let int = |o: &Operand| !matches!(o, Operand::Number { .. }) && o.scalar() == Some(Scalar::Int);
+    !l.is_whole() && (l.ty == Scalar::Int || int(&l.left) || int(&l.right))
+}
+
+/// The number `l`, and its refusal (`invalid`, two tabs in) where it does not fit.
+fn print_local(
+    l: &Local,
+    // A row's column.
+    acc: &dyn Fn(usize, &Field) -> String,
+    // An input's name, and whether it is wrapped.
+    input: &dyn Fn(usize) -> (String, bool),
+    invalid: &str,
+    out: &mut String,
+) {
+    let whole = l.is_whole();
+    let mut present = Vec::new();
+    let mut side = |o: &Operand| {
+        let (at, wrapped) = match o {
+            Operand::Field { row, field } => (acc(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (local(name), false),
+            Operand::Number { n, .. } if whole => return n.to_string(),
+            Operand::Number { n, .. } => return format!("\"{n}\""),
+        };
+        let read = if o.nullable() {
+            present.push(format!("{at} != nil"));
+            deref(&at, wrapped)
+        } else {
+            value(&at, wrapped)
+        };
+        match o.scalar() {
+            _ if whole => read,
+            Some(Scalar::Int) => format!("strconv.FormatInt({read}, 10)"),
+            _ => format!("string({read})"),
+        }
+    };
+    let (left, op, right) = (side(&l.left), l.op.as_str(), side(&l.right));
+    let digits = |n: Option<u32>| n.map_or("-1".to_string(), |n| n.to_string());
+    let calculated = format!(
+        "calculate({left}, \"{op}\", {right}, {}, {})",
+        digits(l.precision),
+        digits(l.scale)
+    );
+    let (value, of) = match l.ty {
+        _ if whole => (
+            format!("calculateInt({left}, \"{op}\", {right})"),
+            "n".to_string(),
+        ),
+        Scalar::Int => (format!("intOf({calculated})"), "n".to_string()),
+        ty => (calculated, format!("{}(n)", ty.name())),
+    };
+    let name = local(&l.name);
+    let ty = field_type(&FieldType::Scalar(l.ty));
+    if present.is_empty() {
+        out.push_str(&format!(
+            "\tvar {name} {ty}\n\tif n, fits := {value}; fits {{\n\t\t{name} = {of}\n\t}} else {{\n{invalid}\t}}\n"
+        ));
+    } else {
+        out.push_str(&format!(
+            "\tvar {name} *{ty}\n\tif {} {{\n\t\tn, fits := {value}\n\t\tif !fits {{\n{}\t\t}}\n\t\t{name} = ptrTo({of})\n\t}}\n",
+            present.join(" && "),
+            invalid.replace("\t\t", "\t\t\t")
+        ));
+    }
 }
 
 /// `x` holds `value`: `x` or `!x`, not a comparison with a constant (staticcheck S1002).
@@ -2058,18 +2161,24 @@ fn expr(
             ceiling,
         } => ceiling.holds(&read(*r, field), *k, super::Lang::Go),
         Expr::Amount {
-            row: r,
-            field,
+            base,
+            base_signed,
             amount,
             signed,
             ceiling,
         } => {
-            let by = match amount {
+            let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::amount_fits(&by, &read(*r, field), *signed, ceiling, super::Lang::Go)
+            super::ir::amount_fits(
+                (&by(amount), *signed),
+                (&by(base), *base_signed),
+                ceiling,
+                super::Lang::Go,
+            )
         }
         Expr::InputCeiling {
             input: i,
@@ -2138,6 +2247,7 @@ fn expr(
                     Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
                     Operand::Input { input: i, .. } => input(*i),
                     Operand::Number { n, .. } => (n.to_string(), false),
+                    Operand::Local { name, .. } => (local(name), false),
                 };
                 let read = if o.nullable() {
                     deref(&at, wrapped)
@@ -2186,7 +2296,9 @@ fn expr(
             let (at, wrapped) = match of {
                 Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
                 Operand::Input { input: i, .. } => input(*i),
-                Operand::Number { .. } => unreachable!("a condition is on no literal"),
+                Operand::Number { .. } | Operand::Local { .. } => {
+                    unreachable!("a condition is on a column's value")
+                }
             };
             let x = match of.nullable() {
                 true => deref(&at, wrapped),
@@ -2230,20 +2342,17 @@ fn expr(
                 (true, _) => format!("{at} == nil || ({})", within.join(" && ")),
             }
         }
-        Expr::SumTaken {
-            row: r,
-            field,
-            add,
-            column,
-        } => {
+        Expr::SumTaken { base, add, column } => {
             let by = |amount: &Amount| match amount {
                 Amount::Field { row, field } => read(*row, field),
                 Amount::Input(i) => given(*i),
+                Amount::Number(n) => n.to_string(),
                 Amount::Written { .. } => unreachable!("lowering resolves it"),
             };
-            super::ir::sum_taken(&read(*r, field), add, &by, column, super::Lang::Go)
+            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::Go)
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
+        Expr::LocalIsNull { name } => format!("{} == nil", local(name)),
         Expr::InputEnumEq {
             input: i,
             nullable,
@@ -2639,6 +2748,123 @@ func decimalOf(s string) (int, string, string) {
 
 "#;
 
+/// A `@derived` number, calculated on the digits: a binary fraction holds no cent exactly.
+const CALCULATE: &str = r#"// calculate returns a op b, rounded half away from zero to scale digits after the point, as a
+// database rounds. It returns false where the number does not fit in precision digits, or a number
+// in it has more than 38. A negative precision or scale is none declared.
+func calculate(a, op, b string, precision, scale int) (string, bool) {
+	x, xScale := unitsOf(a)
+	y, yScale := unitsOf(b)
+	if xScale > 38 || yScale > 38 {
+		return "", false
+	}
+	digits, exact := xScale+yScale, new(big.Int)
+	if op != "*" {
+		digits = xScale
+		if yScale > digits {
+			digits = yScale
+		}
+		x.Mul(x, powerOfTen(digits-xScale))
+		y.Mul(y, powerOfTen(digits-yScale))
+	}
+	switch op {
+	case "+":
+		exact.Add(x, y)
+	case "-":
+		exact.Sub(x, y)
+	default:
+		exact.Mul(x, y)
+	}
+	for _, n := range []*big.Int{x, y, exact} {
+		if n.CmpAbs(powerOfTen(38)) >= 0 {
+			return "", false
+		}
+	}
+	kept, sign := digits, ""
+	if scale >= 0 && scale < digits {
+		kept = scale
+	}
+	unit := powerOfTen(digits - kept)
+	rounded := new(big.Int).Abs(exact)
+	rounded.Add(rounded, new(big.Int).Rsh(unit, 1))
+	rounded.Quo(rounded, unit)
+	if exact.Sign() < 0 && rounded.Sign() > 0 {
+		sign = "-"
+	}
+	text := rounded.String()
+	for len(text) <= kept {
+		text = "0" + text
+	}
+	whole, fraction := text[:len(text)-kept], text[len(text)-kept:]
+	for len(fraction) < scale {
+		fraction += "0"
+	}
+	if precision >= 0 && whole != "0" && len(whole)+len(fraction) > precision {
+		return "", false
+	}
+	if fraction != "" {
+		fraction = "." + fraction
+	}
+	return sign + whole + fraction, true
+}
+
+// unitsOf returns the digits of a decimal text as one number, and how many are after its point.
+func unitsOf(s string) (*big.Int, int) {
+	scale := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			scale = len(s) - i - 1
+			s = s[:i] + s[i+1:]
+			break
+		}
+	}
+	units, _ := new(big.Int).SetString(s, 10)
+	if units == nil {
+		return new(big.Int), 39
+	}
+	return units, scale
+}
+
+func powerOfTen(n int) *big.Int {
+	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(n)), nil)
+}
+
+"#;
+
+const CALCULATE_INT: &str = r#"// calculateInt returns a op b, and whether an int64 holds it.
+func calculateInt(a int64, op string, b int64) (int64, bool) {
+	n, by := big.NewInt(a), big.NewInt(b)
+	switch op {
+	case "+":
+		n.Add(n, by)
+	case "-":
+		n.Sub(n, by)
+	default:
+		n.Mul(n, by)
+	}
+	return n.Int64(), n.IsInt64()
+}
+
+"#;
+
+const INT_OF: &str = r#"// intOf returns the number that calculate gives with no digit after the point.
+func intOf(text string, fits bool) (int64, bool) {
+	n, err := strconv.ParseInt(text, 10, 64)
+	return n, fits && err == nil
+}
+
+"#;
+
+const TRUTH: &str = r#"// truth returns what a comparison gives: nil where a null operand makes it neither.
+func truth(holds, fails bool) *bool {
+	if !holds && !fails {
+		return nil
+	}
+	return &holds
+}
+
+"#;
+
 /// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
 pub(super) fn is_email() -> String {
     format!(
@@ -2673,6 +2899,10 @@ pub(super) fn print_helpers(out: &mut String) {
         ("allOf", "// allOf reports whether every row of rows makes p hold.\nfunc allOf[T any](rows []T, p func(T) bool) bool {\n\tfor _, r := range rows {\n\t\tif !p(r) {\n\t\t\treturn false\n\t\t}\n\t}\n\treturn true\n}\n\n"),
         ("compareDateTimes", COMPARE_DATE_TIMES),
         ("compareDecimals", COMPARE_DECIMALS),
+        ("calculate", CALCULATE),
+        ("calculateInt", CALCULATE_INT),
+        ("intOf", INT_OF),
+        ("truth", TRUTH),
         ("countOf", "// countOf counts the rows of rows that make p hold.\nfunc countOf[T any](rows []T, p func(T) bool) int {\n\tn := 0\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n"),
     ];
     for (name, text) in helpers {

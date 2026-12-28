@@ -290,11 +290,10 @@ fn functions_agree_with_the_transition_system() {
                                         before.map(|n| n + k) == d.number(got)
                                     })
                                 }
-                                // The source row's number in the pre-state, plus or less a
-                                // row's number there, or the value the step gives a new row.
+                                // Two numbers added or subtracted: a row's in the pre-state, or the
+                                // value the step gives a new row.
                                 Assigned::SumOf {
-                                    row: r,
-                                    field,
+                                    base,
                                     amount,
                                     minus,
                                 } => {
@@ -303,9 +302,9 @@ fn functions_agree_with_the_transition_system() {
                                         let state: &StateSlice = state;
                                         ts.var(v).domain.number(state.get(ts, v, s))
                                     };
-                                    let (source, source_slot) = &slots[*r];
-                                    let before = read(source, &field.wire, *source_slot, pre);
-                                    let by = match amount {
+                                    let value = |of: &Amount| {
+                                        match of {
+                                        Amount::Number(n) => Some(*n),
                                         Amount::Field { row, field } => {
                                             let (source, source_slot) = &slots[*row];
                                             read(source, &field.wire, *source_slot, pre)
@@ -322,7 +321,9 @@ fn functions_agree_with_the_transition_system() {
                                             read(&ts.entity(e).id, &to.wire, s, post)
                                         }),
                                         Amount::Written { .. } => None,
+                                    }
                                     };
+                                    let (before, by) = (value(base), value(amount));
                                     let after = ts.var(var).domain.number(got);
                                     before.zip(by).zip(after).is_some_and(|((n, by), after)| {
                                         after == if *minus { n - by } else { n + by }
@@ -337,7 +338,8 @@ fn functions_agree_with_the_transition_system() {
                                 Assigned::ParentId { .. }
                                 | Assigned::MarkId { .. }
                                 | Assigned::EventId { .. }
-                                | Assigned::Derived { .. } => true,
+                                | Assigned::Derived { .. }
+                                | Assigned::Local { .. } => true,
                             };
                             if !ok {
                                 failures.push(format!(

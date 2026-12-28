@@ -349,6 +349,10 @@ impl<'m> Script<'m> {
             self.column_type(entity, column)
         );
         if let Some(expr) = &column.derived_expr {
+            // Without `@null` it may be null still, where a column it reads is.
+            if !self.nullable(entity, &column.name) {
+                def.push_str(" NOT NULL");
+            }
             if let Some(sql) = self.computed_by(entity, column, expr) {
                 let storage = match self.dialect {
                     Dialect::Postgres => "STORED",
@@ -832,10 +836,7 @@ impl<'m> Script<'m> {
 
     fn nullable(&self, entity: &Entity, column: &str) -> bool {
         let column = entity.columns.iter().find(|c| c.name == column);
-        column.is_none_or(|c| {
-            let computed = c.derived_expr.as_ref();
-            c.is_nullable || computed.is_some_and(|e| nulls::source(entity, e).is_some())
-        })
+        column.is_none_or(|c| nulls::may_be_null(entity, c))
     }
 
     /// `lhs op rhs` as a rule reads it: a null operand satisfies `!=` and nothing else.
@@ -1395,6 +1396,7 @@ mod at_most_one;
 mod declared_index;
 mod no_overlap;
 mod nulls;
+pub(crate) use nulls::source as null_source;
 mod query;
 mod reads;
 mod stores;

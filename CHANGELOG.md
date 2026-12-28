@@ -25,6 +25,17 @@
   column and each key to one. Drop a `@derived` column that reads one first, and add it again after.
   The `sqlx` stores read a column of their own width alone, so move the database and deploy the new
   stores together.
+- A generated domain function computes the `@derived` columns it took from its caller: an arithmetic one
+  (`@derived(total - discount)`), and one that reads an input, two columns, a column with `@null` or another derived
+  column. It rounds an amount and reads a null as a database does, and returns `InvalidArgument` for a number the
+  column does not hold ([Derived columns](docs/codegen.md#derived-columns)). The function has one parameter less for
+  each such column, and a values function of `skeletons` one field less: drop the argument, or the field, where your
+  code gives it.
+- `export --kind sql` writes `NOT NULL` on a `@derived` column without `@null` whose expression is never null, as on
+  any other column. A tool that reads the types of the database, such as `sqlx` or `reylo`, took it for one that can
+  be null. One that reads `now`, which the database does not compute, has it too, so an `INSERT` has to
+  give it. A table you have works as it is; `ALTER TABLE "<Table>" ALTER COLUMN "<column>" SET NOT NULL` gives it the
+  same declaration in PostgreSQL.
 - The `Date` and `DateTime` of the generated code refuse the year 0000, and `DateTime` an offset of 16
   hours or more. PostgreSQL refuses both. `DateTime` also refuses a time that is outside the years 1 to
   9999 in UTC, such as `9999-12-31T23:59:59-05:00`: a store could write its row and not read it again.
@@ -34,6 +45,12 @@
 - The `rdra-ish-review` skill can have a second agent try to refute the findings that no command
   printed, by running a copy of the model. It does so when the user asks, or when a wrong rule would
   cost money, open access, or expose or lose personal data.
+- `sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)`: one `Int` column plus or minus
+  another, left in a third, also on a row the use case creates. It was the error
+  `SetsOffsetUnsupported`. Each column is read as a copy's source is: an existing row before the step, a
+  created one as the step leaves it. `verify`, TLA+, z3 and the generated TypeScript, Rust and Go
+  read it, and the use case does not run where the result leaves the Int range
+  ([Adding to a column](docs/language-reference.md#adding-to-a-column)).
 - `value_tests = true` in `[code.<lang>]` writes a test beside each values function of `skeletons`, once: the rows and
   the calls of a trace, up to what the call must store, which you write. `check --code=run` calls no values
   function, so one that computes a wrong total passes it
@@ -216,6 +233,10 @@
 
 ### Fixed
 
+- `verify` with z3 ran out of memory on a use case that leaves the caller three `Int` columns or more, such as
+  `chooses` of a length, a width and a height that rules read: a check of the system it builds for the proof listed
+  256^3 steps. The explorer also makes a step with columns pinned to others, by a copy or a sum, in the time of its
+  free columns alone.
 - `check --code=run` runs a model whose primary key is a `Date`, a `DateTime` or a decimal with few digits
   before the point, such as `Decimal(3, 2)`, over any store. The traces and the property test of `pbt`
   gave each row a number such as `101` as its key. No `Date` or `DateTime` is one, so those runs always

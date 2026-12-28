@@ -287,6 +287,9 @@ fn guard(act: &Act, g: &[Read], mut paths: Option<&mut WritePaths>) -> Result<Va
 }
 
 fn choice(act: &Act, param: usize, c: &Choice, paths: &mut WritePaths) -> Result<Value, String> {
+    if c.sum.is_some() {
+        return Err("an addition of two columns".into());
+    }
     let copy = match (&c.copy, param) {
         (None, _) => Value::Null,
         (Some((At::Param(0), col)), 0) => json!({ "own": { "col": col } }),

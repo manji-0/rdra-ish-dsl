@@ -95,7 +95,7 @@ checked. "now" holds on the output before this work, "plan" after it.
 | 18 | Run marks of split use cases | S (type), R (stored) | same | S, N now | |
 | 19 | Events raised and the use cases they trigger | S (the result holds the event), R (what the snapshot holds) | same | S, N now | "Raised after the last step commits" is D |
 | 20 | Timers and fairness (#338) | S plan (an entry point per timer), rest D | same | same | "Eventually runs" cannot be shown by finite traces; a scheduler's existence is **N** |
-| 21 | `@derived` columns | D now, S plan (only the generated function sets it), R (tracked columns) | same | same | Since #362 a generated function computes a logical derived column from what it writes (a literal folds; a copied operand is read from the argument row); any other derived column stays an input, and the function's doc says why |
+| 21 | `@derived` columns | D now, S plan (only the generated function sets it), R (tracked columns) | same | same | A generated function computes a derived column from what it writes (a literal folds; a copied operand is read from the argument row); one it cannot compute, such as one that reads `now`, stays an input, and the function's doc says why |
 | 22 | `Enum @null` / `Bool @null` (#359) | the type is `Option`, the model has no null | same | same | Decided before P2: null is a value |
 | 23 | The generated code is the model's latest | S now (`codegen --check`) | same | same | Language-neutral, by fingerprint |
 | 24 | The whole service goes through the contract (no handler bypass) | **N** | **N** | **N** | See [What it cannot detect](#what-it-cannot-detect) |

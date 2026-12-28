@@ -88,8 +88,10 @@ pub enum SetValue {
     Add(i64),
     /// `column == E.column - F.amount` (or `+`): the column's own value before the step less
     /// (or plus) what `F.amount` holds in the row the step binds for `F`, read as a copy reads
-    /// its source.
+    /// its source. With a `base`, `column == B.base - F.amount`: what `B.base` holds stands in
+    /// place of the column's own value.
     AddColumn {
+        base: Option<super::QualifiedModelColumnRef>,
         amount: super::QualifiedModelColumnRef,
         minus: bool,
     },
@@ -104,12 +106,15 @@ impl SetValue {
         }
     }
 
-    /// The column of another row the value is read from.
-    pub fn source(&self) -> Option<&super::QualifiedModelColumnRef> {
-        match self {
-            SetValue::Copy(source) | SetValue::AddColumn { amount: source, .. } => Some(source),
-            SetValue::Value(_) | SetValue::Add(_) => None,
-        }
+    /// The columns the value is read from, in the order the DSL has them; the column's own value
+    /// before the step is none of them.
+    pub fn sources(&self) -> impl Iterator<Item = &super::QualifiedModelColumnRef> {
+        let (first, second) = match self {
+            SetValue::Copy(source) => (Some(source), None),
+            SetValue::AddColumn { base, amount, .. } => (base.as_ref(), Some(amount)),
+            SetValue::Value(_) | SetValue::Add(_) => (None, None),
+        };
+        first.into_iter().chain(second)
     }
 
     /// What the effect on `entity.column` writes after `column == `, as the DSL has it.
@@ -125,9 +130,14 @@ impl SetValue {
             SetValue::Value(v) => v.literal(),
             SetValue::Copy(source) => format!("{}.{}", id(source.entity), source.column),
             SetValue::Add(k) => format!("{}{}", own(), SetValue::offset_text(*k)),
-            SetValue::AddColumn { amount, minus } => format!(
+            SetValue::AddColumn {
+                base,
+                amount,
+                minus,
+            } => format!(
                 "{} {} {}.{}",
-                own(),
+                base.as_ref()
+                    .map_or_else(own, |b| format!("{}.{}", id(b.entity), b.column)),
                 if *minus { '-' } else { '+' },
                 id(amount.entity),
                 amount.column

@@ -42,10 +42,10 @@ pub(super) fn check(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
     }
 
     for effect in &model.column_effects {
-        let Some(source) = effect.value.source() else {
+        if mark_of(model, effect.entity, &effect.column).is_some() {
             continue;
-        };
-        if mark_of(model, effect.entity, &effect.column).is_none() {
+        }
+        for source in effect.value.sources() {
             let reader = format!("{}.{}", model.entities[effect.entity].id, effect.column);
             let from = (source.entity, source.column.as_str());
             report_unmarked(model, from, &reader, effect.site.as_ref(), diags);

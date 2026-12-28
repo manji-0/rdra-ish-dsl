@@ -1,0 +1,36 @@
+// Every form of `@derived` over numbers and nulls, whose values the function of the use case
+// computes (tests/codegen_derived_values.rs).
+entity Calc "Calculation" {
+  id: Int @pk
+  a: Money(10, 2) @null
+  b: Decimal(6, 4)
+  n: Int @null
+  m: Int
+  plain: Decimal
+  // Rounded half away from zero, and null where a is.
+  net: Money(6, 2) @null @derived(a - b)
+  part: Money(6, 2) @null @derived(a * b)
+  units: Int @null @derived(a * n)
+  raw: Decimal @derived(plain * b)
+  whole: Int @null @derived(n * m)
+  less: Int @derived(0 - m)
+  // From other derived columns, as they are rounded.
+  more: Money(6, 2) @null @derived(part + net)
+  same: Bool @null @derived(net == part)
+  over: Bool @null @derived(a > n)
+  up: Bool @null @derived(a >= 5)
+  // A null that the rest of the expression decides, or does not.
+  either: Bool @null @derived(a > 5 or m >= 3)
+  both: Bool @null @derived(not (a > 5) and m >= 3)
+  listed: Bool @null @derived(n not in (1, 2))
+  known: Bool @derived(n != null and a != null)
+  picked: Bool @null @derived(up == true or n == 1)
+}
+
+usecase Put "Put"
+creates(Put, Calc)
+chooses(Put, Calc.a)
+chooses(Put, Calc.b)
+chooses(Put, Calc.n)
+chooses(Put, Calc.m)
+chooses(Put, Calc.plain)

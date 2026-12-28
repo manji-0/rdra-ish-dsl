@@ -42,6 +42,10 @@ business rule (条件) decides when a use case may run, and which states are end
   keep the BUC-level trigger. The entry use case runs after a raise as often as its states
   allow; `triggers(Event, EntryUseCase).counted(2)` makes it once per raise, with a queue
   of 2 (`verify` checks `EventOverflow_<E>_<Event>_<EntryUseCase>`).
+- An event has happened or has not: a raise is never used up, and does not say which message was
+  handled. Where a message can fail, be sent again or arrive twice, make it an entity with a state,
+  created in the step that causes it, and let a timer run the use case that handles it (the example
+  below).
 - An external system receives with `triggers(Event, ExtSystem)` and sends with
   `raises(ExtSystem, Event)`.
 - A schedule is a `timer` with `triggers(Timer, UseCase)`, the use case in a BUC. A timer
@@ -113,9 +117,18 @@ nothing is `UnbindableCondition`.
 - Add or take the value of another row's column:
   `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`. Both columns are an `Int`
   without `@null`; the row is found as a copy's source. A stock too low refuses the use case.
+- Leave one column plus or minus another in a third:
+  `sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)`, all three an `Int` without
+  `@null`. On an existing row both are read before the step, so a step that also writes `net` adds
+  the old one. For a value that always follows, write `@derived(net + tax)` on the column. A
+  number goes to the column itself only.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).
+- One step writes one row of an entity, or one for each line of a `.many()`. For two rows with
+  roles, such as the accounts of a transfer, give each a use case and a state between them. For every
+  line of an order that is there, give the use case one line, and let the order wait until none is
+  left (the example below).
 - A use case that writes two entities joined only through a third it does not write draws
   `UnjoinedWrite`: also write the entity between, or mark a write `.apart()`.
 - One call that creates a parent and a list of children (an order and its lines) is
@@ -161,6 +174,109 @@ triggers(NightlyExpiry, ExpireDrafts)
 condition CardPayment "The order is paid by card"
 holds(CardPayment, Payment.method == card)
 applies_to(CardPayment, CapturePayment)
+```
+
+A message as an entity: the order and its message are one step, a failed send leaves the message
+to send again, and the receiver takes each message once.
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(placed, confirmed) @default(placed)
+}
+
+entity OrderMessage "Order message" {
+  id: Int @pk
+  status: Enum(pending, sent, handled) @default(pending)
+  attempts: Int @default(0)
+}
+
+relate(OrderMessage, Order, 1:1)
+
+buc BucOrder "Order"
+timer Relay "Relay of messages"
+usecase PlaceOrder "Place an order"
+usecase SendMessage "Send the message"
+usecase RecordFailure "Record a failed send"
+usecase ConfirmOrder "Handle the message"
+contains(BucOrder, PlaceOrder)
+contains(BucOrder, SendMessage)
+contains(BucOrder, RecordFailure)
+contains(BucOrder, ConfirmOrder)
+triggers(Relay, SendMessage)
+triggers(Relay, RecordFailure)
+triggers(Relay, ConfirmOrder)
+
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OrderMessage)
+transitions(SendMessage, OrderMessage.status, pending -> sent)
+sets(RecordFailure, OrderMessage.attempts == OrderMessage.attempts + 1)
+condition StillPending "The message is not sent yet"
+holds(StillPending, OrderMessage.status == pending)
+applies_to(StillPending, RecordFailure)
+transitions(ConfirmOrder, OrderMessage.status, sent -> handled)
+transitions(ConfirmOrder, Order.status, placed -> confirmed)
+```
+
+An order whose lines take stock, and a cancellation that gives it back a line at a time:
+
+```rdra
+entity Product "Product" {
+  id: Int @pk
+  stock: Int @default(3)
+}
+
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(placed, cancelling, cancelled) @default(placed) @end(placed)
+}
+
+entity OrderLine "Order line" {
+  id: Int @pk
+  qty: Int @default(1)
+  stock_state: Enum(taken, returned) @default(taken) @end(taken)
+}
+
+relate(OrderLine, Order, N:1)
+relate(OrderLine, Product, N:1)
+
+timer StockReturn "Return of stock"
+usecase PlaceOrder "Place an order"
+usecase CancelOrder "Cancel the order"
+usecase ReturnStock "Return the stock of one line"
+usecase FinishCancel "Finish the cancellation"
+buc BucOrder "Order"
+contains(BucOrder, PlaceOrder)
+contains(BucOrder, CancelOrder)
+contains(BucOrder, ReturnStock)
+contains(BucOrder, FinishCancel)
+actor Customer "Customer"
+performs(Customer, PlaceOrder)
+performs(Customer, CancelOrder)
+triggers(StockReturn, ReturnStock)
+triggers(StockReturn, FinishCancel)
+
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OrderLine).many()
+sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
+
+transitions(CancelOrder, Order.status, placed -> cancelling)
+
+transitions(ReturnStock, OrderLine.stock_state, taken -> returned)
+sets(ReturnStock, Product.stock == Product.stock + OrderLine.qty)
+condition OrderIsCancelling "The order is being cancelled"
+holds(OrderIsCancelling, Order.status == cancelling)
+applies_to(OrderIsCancelling, ReturnStock)
+
+transitions(FinishCancel, Order.status, cancelling -> cancelled)
+condition AllReturned "Every line gave its stock back"
+holds(AllReturned, Order.status == cancelling).none(OrderLine.stock_state == taken)
+applies_to(AllReturned, FinishCancel)
+
+forbidden(Order, OrderLine, Order.status == cancelled, OrderLine.stock_state == taken).along(OrderLine, Order)
+
+property CancelEnds "a cancellation ends"
+  leads_to(Order.status == cancelling, Order.status == cancelled).fair(ReturnStock, FinishCancel)
 ```
 
 A deadline that depends on a reason: the reason sets the deadline on the row it creates,

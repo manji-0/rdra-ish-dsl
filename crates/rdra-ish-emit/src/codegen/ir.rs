@@ -2,6 +2,7 @@
 //! obligation) is made here once, so the three languages agree.
 
 use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
+use rdra_ish_syntax::ast::ArithOp;
 
 use super::limit::{email_domain, LARGEST_INT};
 pub use super::limit::{ColumnLimit, Limit};
@@ -439,6 +440,8 @@ pub struct FnDecl {
     pub checks: Vec<ArgCheck>,
     /// The use case's condition guards: a failure returns `Rejected`.
     pub conditions: Vec<CondGuard>,
+    /// The numbers it calculates once the conditions hold, each after those it reads.
+    pub locals: Vec<Local>,
     pub outputs: Vec<RowOut>,
     /// The event types the use case raises.
     pub raises: Vec<RaisedEvent>,
@@ -714,13 +717,14 @@ pub enum Expr {
         k: i64,
         ceiling: Ceiling,
     },
-    /// The amount a step takes from the field, or with a `ceiling` adds to it, leaves the
-    /// column in its range: `amount <= field`, or `amount <= CEILING - field`.
+    /// The amount a step takes from the base, or with a `ceiling` adds to it, leaves the column
+    /// written in its range: `amount <= base`, or `amount <= CEILING - base`.
     Amount {
-        row: usize,
-        field: Field,
+        base: Amount,
+        /// Whether the base may be below 0, as a column whose `@range` holds such numbers.
+        base_signed: bool,
         amount: Amount,
-        /// Whether the amount may be below 0, as a column whose `@range` holds such numbers.
+        /// Whether the amount may be.
         signed: bool,
         ceiling: Option<Ceiling>,
     },
@@ -734,16 +738,19 @@ pub enum Expr {
         id: bool,
         column: ColumnLimit,
     },
-    /// The field plus `add` is in the `@range` of its column.
+    /// The base plus `add` is in the `@range` of the column written.
     SumTaken {
-        row: usize,
-        field: Field,
+        base: Amount,
         add: Addend,
         column: ColumnLimit,
     },
     /// A nullable input is null: a condition on a value the caller chooses.
     InputIsNull {
         input: usize,
+    },
+    /// A nullable [`Local`] is null.
+    LocalIsNull {
+        name: String,
     },
     /// An enum input holds a value; a null input holds none (#359).
     InputEnumEq {
@@ -829,13 +836,19 @@ pub enum Operand {
         n: i64,
         ty: Scalar,
     },
+    /// A [`Local`] of the function.
+    Local {
+        name: String,
+        nullable: bool,
+        ty: Scalar,
+    },
 }
 
 impl Operand {
     pub fn nullable(&self) -> bool {
         match self {
             Operand::Field { field, .. } => field.nullable,
-            Operand::Input { nullable, .. } => *nullable,
+            Operand::Input { nullable, .. } | Operand::Local { nullable, .. } => *nullable,
             Operand::Number { .. } => false,
         }
     }
@@ -848,7 +861,9 @@ impl Operand {
                 FieldType::Id(_) => None,
                 _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
             },
-            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
+                Some(*ty)
+            }
         }
     }
 
@@ -856,16 +871,70 @@ impl Operand {
     pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => domain.scalar(&field.ty),
-            Operand::Input { ty, .. } | Operand::Number { ty, .. } => Some(*ty),
+            Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
+                Some(*ty)
+            }
         }
     }
 
-    fn reads_row(&self, r: usize) -> bool {
+    pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
         matches!(self, Operand::Field { row, .. } if *row == r)
     }
 
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
         matches!(self, Operand::Input { input, .. } if *input == i)
+    }
+}
+
+/// The number a [`Local`] holds: what the function writes to `column` of the result's `row`, as a
+/// number of type `cast` where it is compared with one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalOf {
+    pub row: String,
+    pub column: String,
+    pub cast: Option<Scalar>,
+}
+
+/// A number the function calculates before it builds its result: a `@derived` column's value, or a
+/// sum another `@derived` column reads. It is null where an operand is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Local {
+    /// snake_case.
+    pub name: String,
+    pub of: LocalOf,
+    pub left: Operand,
+    pub op: ArithOp,
+    pub right: Operand,
+    /// `Int`, `Money` or `Decimal`.
+    pub ty: Scalar,
+    /// The digits the column holds, and those after the point, which the number is rounded to.
+    pub precision: Option<u32>,
+    pub scale: Option<u32>,
+    /// What the caller is told where the number does not fit.
+    pub message: String,
+}
+
+impl Local {
+    pub fn nullable(&self) -> bool {
+        self.left.nullable() || self.right.nullable()
+    }
+
+    /// Whether every number in it is an `Int`, so that no digit is after a point.
+    pub fn is_whole(&self) -> bool {
+        (self.left.scalar(), self.right.scalar(), self.ty)
+            == (Some(Scalar::Int), Some(Scalar::Int), Scalar::Int)
+    }
+
+    pub fn operand(&self) -> Operand {
+        Operand::Local {
+            name: self.name.clone(),
+            nullable: self.nullable(),
+            ty: self.ty,
+        }
+    }
+
+    pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
+        self.left.reads_row(r) || self.right.reads_row(r)
     }
 }
 
@@ -963,14 +1032,16 @@ impl Expr {
                 ..
             } => *row == r,
             Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
-            Expr::Amount { row, amount, .. } => *row == r || amount.reads_row(r),
-            Expr::SumTaken { row, add, .. } => {
-                *row == r || matches!(add, Addend::Amount { amount, .. } if amount.reads_row(r))
+            Expr::Amount { base, amount, .. } => base.reads_row(r) || amount.reads_row(r),
+            Expr::SumTaken { base, add, .. } => {
+                base.reads_row(r)
+                    || matches!(add, Addend::Amount { amount, .. } if amount.reads_row(r))
             }
             Expr::KeyEq { child, parent, .. } => *child == r || *parent == r,
             Expr::True
             | Expr::False
             | Expr::InputIsNull { .. }
+            | Expr::LocalIsNull { .. }
             | Expr::InputEnumEq { .. }
             | Expr::InputBoolEq { .. }
             | Expr::InputCeiling { .. }
@@ -979,6 +1050,18 @@ impl Expr {
                 left: TimeOperand::Input { .. },
                 ..
             } => false,
+        }
+    }
+
+    /// Whether it reads the [`Local`] `name`: a `@derived` column's expression has no quantifier.
+    pub(in crate::codegen) fn reads_local(&self, name: &str) -> bool {
+        let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
+        match self {
+            Expr::Not(x) => x.reads_local(name),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_local(name)),
+            Expr::LocalIsNull { name: n } => n == name,
+            Expr::Compare { left, right, .. } => is(left) || is(right),
+            _ => false,
         }
     }
 
@@ -996,6 +1079,7 @@ impl Expr {
                 row == r && field == f
             }
             (Expr::InputIsNull { input }, Operand::Input { input: i, .. }) => input == i,
+            (Expr::LocalIsNull { name }, Operand::Local { name: n, .. }) => name == n,
             _ => false,
         };
         *op != CmpOp::Ne && (reads(left) || reads(right))
@@ -1175,7 +1259,7 @@ fn left_of(own: &str, end: i64, minus: bool, lang: super::Lang) -> String {
     }
 }
 
-/// `Expr::SumTaken` as text, `own` being the field and `amount` how the language reads the
+/// `Expr::SumTaken` as text, `own` being the base and `amount` how the language reads the
 /// amount. Both ends of the range are held, since a row loaded from a store may be outside it; an
 /// end the range leaves open only where the sum goes toward it.
 pub fn sum_taken(
@@ -1235,24 +1319,31 @@ pub fn sum_taken(
 
 /// `Expr::Amount` as text: `amount <= own`, or `amount <= CEILING - own`.
 pub fn amount_fits(
-    amount: &str,
-    own: &str,
-    signed: bool,
+    (amount, signed): (&str, bool),
+    (own, own_signed): (&str, bool),
     ceiling: &Option<Ceiling>,
     lang: super::Lang,
 ) -> String {
-    // Rust's tests hold the sign of every amount.
-    let least = match lang {
-        super::Lang::Rust => String::new(),
-        _ if signed => format!("{amount} >= 0 && "),
+    // Rust's tests hold the sign of what is taken away but of no number's.
+    let number = amount.parse::<i64>().is_ok_and(|n| n >= 0);
+    let least = match (ceiling, lang) {
+        (None, super::Lang::Rust) if !number => format!("{amount} >= 0 && "),
+        (None, super::Lang::TypeScript | super::Lang::Go) if signed => {
+            format!("{amount} >= 0 && ")
+        }
+        // With both 0 or more, so is the sum.
+        (Some(_), super::Lang::TypeScript) if signed || own_signed => {
+            format!("{own} + {amount} >= 0 && ")
+        }
+        (Some(_), super::Lang::Go) if signed || own_signed => format!("{own}+{amount} >= 0 && "),
         _ => String::new(),
     };
     match (ceiling, lang) {
         (None, super::Lang::Rust) => {
-            format!("{amount} >= 0 && i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
+            format!("{least}i64::checked_sub({own}, {amount}).is_some_and(|n| n >= 0)")
         }
         (Some(c), super::Lang::Rust) => format!(
-            "{amount} >= 0 && i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
+            "{least}i64::checked_add({own}, {amount}).is_some_and(|n| (0..={}).contains(&n))",
             c.name(lang)
         ),
         (None, _) => format!("{least}{amount} <= {own}"),
@@ -1328,7 +1419,7 @@ pub enum OutKind {
     Deleted { row: usize, id: Option<RowKey> },
 }
 
-/// The amount of a sum of two columns (`sets(UC, E.col == E.col - F.amount)`).
+/// A side of a sum of two columns (`sets(UC, E.col == B.base - F.amount)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Amount {
     /// A field of an argument row.
@@ -1338,6 +1429,8 @@ pub enum Amount {
     /// The column of the row the step writes for action param `param`. Lowering replaces it by
     /// what the row's field holds, so no printer meets it.
     Written { param: usize, column: String },
+    /// The number the step writes to the column of a row it creates.
+    Number(i64),
 }
 
 /// What [`Expr::SumTaken`] adds to a column.
@@ -1389,10 +1482,9 @@ pub enum Assigned {
         field: Field,
         k: i64,
     },
-    /// The source row's Int field less `amount`, or plus it.
+    /// The `base` less `amount`, or plus it.
     SumOf {
-        row: usize,
-        field: Field,
+        base: Amount,
         amount: Amount,
         minus: bool,
     },
@@ -1419,6 +1511,15 @@ pub enum Assigned {
     /// columns it names (an argument row's column it copies, or a value folded in).
     Derived {
         expr: Expr,
+        /// Where the expression is false, for one that a null operand can leave neither true nor
+        /// false: the column is null there.
+        fails: Option<Box<Expr>>,
+        wrap: bool,
+    },
+    /// A `@derived` number, which a [`Local`] holds.
+    Local {
+        name: String,
+        nullable: bool,
         wrap: bool,
     },
 }
@@ -1542,7 +1643,7 @@ impl RowOut {
             && fields.iter().all(|(to, from)| match from {
                 Assigned::From { row, field, .. } => *row == source && field.wire == to.wire,
                 // Read from the row's other columns.
-                Assigned::Derived { .. } => true,
+                Assigned::Derived { .. } | Assigned::Local { .. } => true,
                 _ => false,
             })
     }
@@ -1749,7 +1850,7 @@ impl DomainModel {
     /// check, a nullable column read as present, or a second lifecycle column in no `from`
     /// state of its arms.
     pub fn invalid_argument_possible(&self, f: &FnDecl) -> bool {
-        if !f.checks.is_empty() {
+        if !f.checks.is_empty() || !f.locals.is_empty() {
             return true;
         }
         f.outputs.iter().any(|o| match &o.kind {

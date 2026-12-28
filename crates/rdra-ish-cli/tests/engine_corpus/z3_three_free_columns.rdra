@@ -1,0 +1,20 @@
+// trap: a step whose caller picks three Int columns. The proof builds the system at
+// `--int-range-max 255`, where the step has 256^3 successors: a check that lists them there runs
+// out of memory. The run's own bounds have 216.
+// expect Forbidden_Parcel_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Parcel_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Parcel_2: native=counterexample tlc=counterexample z3=refuted
+entity Parcel "P" {
+  id: Int @pk
+  length: Int
+  width: Int
+  height: Int
+}
+usecase Pack "pack"
+creates(Pack, Parcel)
+chooses(Pack, Parcel.length)
+chooses(Pack, Parcel.width)
+chooses(Pack, Parcel.height)
+forbidden(Parcel, length < 0)
+forbidden(Parcel, width < 0)
+forbidden(Parcel, height == width)

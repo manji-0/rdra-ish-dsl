@@ -636,12 +636,17 @@ pub(crate) fn check_join_selectors(model: &SemanticModel, diags: &mut Vec<Diagno
         sites.extend(body.quantifiers.iter().map(quantifier));
     }
     for ce in &model.column_effects {
-        if let Some(source) = ce.value.source() {
+        let sources: Vec<EntityKey> = ce.value.sources().map(|s| s.entity).collect();
+        if !sources.is_empty() {
+            let ids: Vec<&str> = (sources.iter())
+                .map(|e| model.entities[*e].id.as_str())
+                .collect();
             let on = format!(
                 "that joins {} to {}",
-                model.entities[ce.entity].id, model.entities[source.entity].id
+                model.entities[ce.entity].id,
+                ids.join(" or ")
             );
-            let ends = vec![ce.entity, source.entity];
+            let ends = std::iter::once(ce.entity).chain(sources).collect();
             sites.push((ce.by.as_slice(), ends, on, ce.site.as_ref()));
         }
     }

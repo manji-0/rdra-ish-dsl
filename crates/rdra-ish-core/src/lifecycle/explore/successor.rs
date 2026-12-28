@@ -29,6 +29,8 @@ thread_local! {
 /// the values it may take.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fork<'a> {
+    /// The index of its effect in `Action::effects`. The forks of a step are in effect order.
+    pub effect: usize,
     pub var: VarId,
     pub param: u8,
     pub slot: usize,
@@ -38,6 +40,7 @@ pub(super) struct Fork<'a> {
 impl Fork<'_> {
     /// A placeholder, for an array of forks not yet made.
     pub const NONE: Fork<'static> = Fork {
+        effect: 0,
         var: VarId(0),
         param: 0,
         slot: 0,
@@ -93,11 +96,13 @@ impl<'a> Values<'a> {
 }
 
 /// A successor of `s` under one action, started as a copy of `s`, and where it goes once its
-/// effects are applied (`found`).
-pub(super) struct Successor<'a, F: FnMut(&mut State)> {
+/// effects are applied (`found`) and every post-state guard holds of it (`admits`).
+pub(super) struct Successor<'a, G: Fn(usize, &StateSlice) -> bool, F: FnMut(&mut State)> {
     next: &'a mut State,
     action: &'a Action,
-    writes: &'a [bool],
+    plan: &'a Plan,
+    /// Whether the guard at this index of `Plan::post` holds of the successor.
+    admits: G,
     found: F,
     /// When the step is being recorded for the step cache (`step_cache.rs`): every cell a
     /// write lands on, in order, a fork's cells included, so that `found` can read which
@@ -105,20 +110,22 @@ pub(super) struct Successor<'a, F: FnMut(&mut State)> {
     log: Option<&'a RefCell<Vec<u32>>>,
 }
 
-impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
+impl<'a, G: Fn(usize, &StateSlice) -> bool, F: FnMut(&mut State)> Successor<'a, G, F> {
     /// The successor of `s` under `action`, whose plan is `plan`, built in `scratch`.
     pub fn start(
         s: &StateSlice,
         scratch: &'a mut State,
         action: &'a Action,
         plan: &'a Plan,
+        admits: G,
         found: F,
     ) -> Self {
         scratch.0.copy_from_slice(&s.0);
         Successor {
             next: scratch,
             action,
-            writes: &plan.writes,
+            plan,
+            admits,
             found,
             log: None,
         }
@@ -140,18 +147,24 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
         }
     }
 
-    /// Hands the successor to `found`.
+    /// Hands the successor to `found` when every guard holds of it.
     pub fn finish(mut self) {
-        (self.found)(self.next)
+        if (0..self.plan.post.len()).all(|g| (self.admits)(g, self.next)) {
+            (self.found)(self.next)
+        }
     }
 
-    /// Hands `found` one successor per combination of the `forks`' values, the first fork's
-    /// varying slowest, each written as `set` writes. The combinations are made in place, in
-    /// the one state under `self`: per combination the forks' cells are written, the state is
-    /// handed on, and the state as it was before the forks, which `found` may have changed, is
-    /// put back. Every fork's cell is checked before any successor is handed on, and a fork
-    /// with no values leaves none. A `shadow` build holds the successors to
-    /// `successor/reference.rs`, which builds each in a state of its own.
+    /// Hands `found` one successor per combination of the `forks`' values of which every guard
+    /// holds, the first fork's varying slowest, each written as `set` writes. The combinations
+    /// are made in place, in the one state under `self`, a fork's cell at a time: a guard is
+    /// read as soon as the forks of every effect it reads are written (`Plan::post_after`), so a
+    /// value it refuses is dropped with every combination of the later forks. A column a guard
+    /// pins to others, as a copy or a sum, then costs its own values and not their product with
+    /// the rest. Once handed on, the state as it was before the forks, which `found` may have
+    /// changed, is put back. Every fork's cell is checked before any successor is handed on, and
+    /// a fork with no values leaves none. A `shadow` build holds the successors to
+    /// `successor/reference.rs`, which builds every combination in a state of its own and reads
+    /// the guards of each.
     pub fn fork(mut self, ts: &TransitionSystem, forks: &[Fork<'_>]) {
         // Per fork: its cell, and the index of the value it holds now.
         const FEW: usize = 8;
@@ -176,30 +189,55 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
             }
         }
         #[cfg(feature = "shadow")]
-        let (want, mut got) = (reference::forked(ts, self.next, forks), Vec::new());
-        if !empty {
+        let (want, mut got) = (
+            reference::forked(ts, self.next, forks, self.plan.post.len(), &self.admits),
+            Vec::new(),
+        );
+        let n = forks.len();
+        if !empty && self.admitted(forks, 0) {
             let mut base = BASE.take();
             base.clear();
             base.extend_from_slice(&self.next.0);
-            'combinations: loop {
-                for (fork, &(cell, i)) in forks.iter().zip(at.iter()) {
-                    self.next.0[cell] = fork.values.at(i).0;
-                }
-                #[cfg(feature = "shadow")]
-                got.push(self.next.clone());
-                (self.found)(self.next);
-                self.next.0.copy_from_slice(&base);
-                // The last fork varies fastest.
-                for (fork, (_, i)) in forks.iter().zip(at.iter_mut()).rev() {
-                    match fork.values.after(*i) {
-                        Some(next) => {
-                            *i = next;
-                            continue 'combinations;
-                        }
-                        None => *i = fork.values.first().expect("a fork with values"),
+            // The forks before `k` hold values their guards admit.
+            let mut k = 0;
+            loop {
+                if k < n {
+                    let (cell, i) = at[k];
+                    self.next.0[cell] = forks[k].values.at(i).0;
+                    if self.admitted(forks, k + 1) {
+                        k += 1;
+                        continue;
                     }
+                } else {
+                    #[cfg(feature = "shadow")]
+                    got.push(self.next.clone());
+                    (self.found)(self.next);
+                    self.next.0.copy_from_slice(&base);
+                    for (fork, &(cell, i)) in forks.iter().zip(at.iter()) {
+                        self.next.0[cell] = fork.values.at(i).0;
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                    k -= 1;
                 }
-                break;
+                // The next value of fork `k`, or of the last one before it that has one.
+                let more = loop {
+                    match forks[k].values.after(at[k].1) {
+                        Some(next) => {
+                            at[k].1 = next;
+                            break true;
+                        }
+                        None if k == 0 => break false,
+                        None => {
+                            at[k].1 = forks[k].values.first().expect("a fork with values");
+                            k -= 1;
+                        }
+                    }
+                };
+                if !more {
+                    break;
+                }
             }
             BASE.set(base);
         }
@@ -207,12 +245,24 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
         reference::check_forked(self.action, &got, &want);
     }
 
+    /// Whether the guards hold that can be read once the first `k` of `forks` are written, and
+    /// not before.
+    #[inline]
+    fn admitted(&self, forks: &[Fork<'_>], k: usize) -> bool {
+        // The effects applied before fork `i` is written: every effect but the later choices.
+        let before = |i: usize| forks.get(i).map_or(usize::MAX, |f| f.effect);
+        let (from, to) = (k.checked_sub(1).map(before), before(k));
+        (self.plan.post_after.iter().enumerate())
+            .filter(|(_, &after)| after <= to && from.is_none_or(|from| after > from))
+            .all(|(g, _)| (self.admits)(g, self.next))
+    }
+
     /// The state byte slot `slot` of `var` is held in, checked to be one `action_writes`
     /// names.
     #[inline]
     fn cell(&self, ts: &TransitionSystem, var: VarId, slot: usize) -> usize {
         let cell = ts.offset(var) + slot;
-        if !self.writes.get(cell).copied().unwrap_or(false) {
+        if !self.plan.writes.get(cell).copied().unwrap_or(false) {
             fault(ts, self.action, var, slot, cell);
         }
         cell
@@ -269,13 +319,17 @@ mod tests {
             .collect()
     }
 
+    /// The guards of a step these tests write: none refuses a successor.
+    type Admits = fn(usize, &StateSlice) -> bool;
+    const EVERY: Admits = |_, _| true;
+
     /// The successors a step of action `a` from `s` hands on after `write`, or the message
     /// it stops with.
     fn step(
         ts: &TransitionSystem,
         a: usize,
         s: &State,
-        write: impl FnOnce(Successor<'_, &mut dyn FnMut(&mut State)>),
+        write: impl FnOnce(Successor<'_, Admits, &mut dyn FnMut(&mut State)>),
     ) -> Result<Vec<State>, String> {
         let mut got = Vec::new();
         let mut scratch = s.clone();
@@ -287,6 +341,7 @@ mod tests {
                 &mut scratch,
                 &ts.actions[a],
                 &ts.plans()[a],
+                EVERY,
                 found,
             ))
         }));
@@ -372,6 +427,7 @@ mod tests {
     /// A fork on slot 0 of `var`, of `values`.
     fn raw(var: VarId, values: &[Value]) -> Fork<'_> {
         Fork {
+            effect: 0,
             var,
             param: 0,
             slot: 0,
@@ -403,7 +459,7 @@ mod tests {
                 // A change `found` makes is gone by the next combination.
                 next.0[other] ^= 0x55;
             };
-            Successor::start(&s, &mut scratch, &ts.actions[a], plan, found).fork(&ts, forks);
+            Successor::start(&s, &mut scratch, &ts.actions[a], plan, EVERY, found).fork(&ts, forks);
             got
         };
         let b = s.0[other];

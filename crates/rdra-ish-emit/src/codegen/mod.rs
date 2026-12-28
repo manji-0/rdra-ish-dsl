@@ -1341,7 +1341,7 @@ fn field(column: &ModelColumn, ty: FieldType) -> Field {
     }
     if let Some(expr) = &column.derived_expr {
         doc.push(format!(
-            "Derived: {}. Compute it; never set it on its own (see the obligations).",
+            "Derived: {}. It follows from the other columns: never set it on its own (see the obligations).",
             expr.display()
         ));
     }

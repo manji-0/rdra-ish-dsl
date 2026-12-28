@@ -1,0 +1,73 @@
+// @derived numbers whose names meet: two rows and columns that spell one name together, and
+// entities and columns named as the variables of the generated code are (codegen_builds.rs,
+// codegen_differential.rs).
+entity Order "Order" {
+  id: Int @pk
+  a: Int
+  b: Int
+  line_total: Int @derived(a + b)
+  many: Bool @derived(line_total > 3)
+}
+
+entity OrderLine "Order line" {
+  id: Int @pk
+  c: Int
+  d: Int
+  total: Int @derived(c * d)
+  many: Bool @derived(total > 3)
+}
+
+relate(OrderLine, Order, N:1)
+
+entity Calc "Calculation" {
+  id: Int @pk
+  a: Int
+  net: Int @derived(a + 1)
+}
+
+entity Written "Written" {
+  id: Int @pk
+  calc_net: Int
+}
+
+relate(Written, Calc, N:1)
+
+entity Left "Left" {
+  id: Int @pk
+  a: Int @null
+  value: Int
+  n: Int @null
+  net: Int @null @derived(value - a)
+  over: Bool @null @derived(a > value)
+  under: Bool @null @derived(value < a)
+}
+
+entity Right "Right" {
+  id: Int @pk
+  a: Int @null
+  value: Int
+  n: Int @null
+  net: Int @null @derived(value - a)
+  over: Bool @null @derived(a > value)
+  under: Bool @null @derived(value < a)
+}
+
+usecase PlaceOrder "Place an order"
+usecase Calculate "Calculate"
+usecase AddLeft "Add a left"
+usecase CountLeft "Count a left"
+usecase AddRight "Add a right"
+usecase CountRight "Count a right"
+
+creates(PlaceOrder, Order)
+creates(PlaceOrder, OrderLine)
+creates(Calculate, Calc)
+creates(Calculate, Written)
+creates(AddLeft, Left)
+chooses(CountLeft, Left.n)
+creates(AddRight, Right)
+chooses(CountRight, Right.n)
+
+condition HasValue "It has a value"
+holds(HasValue, Right.value >= 1)
+applies_to(HasValue, CountRight)

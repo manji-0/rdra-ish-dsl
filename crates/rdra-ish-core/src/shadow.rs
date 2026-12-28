@@ -19,6 +19,7 @@
 //! | a guard the row tests leave, a guard on the successor, a state rule and an `after` assertion's post read compiled: negations pushed onto the atoms, each atom a table, a condition read before the rows it does not name (`Compiled`, `explore/compiled.rs`, #938) | the `Pred` tree read by `eval` and `find_violation`, on every read, and the `after` assertions a step breaks found by `after_violation` (`explore/bfs/reference.rs`: `check_broken`), counted as `compiled_pred` |
 //! | a step cache hit, an action's moves from a state taken from the moves recorded for the bytes of the cells it reads (`step_cache.rs`, `each_raw_move` in `explore/moves.rs`, #709) | `explore/step_cache/reference.rs`: the action's moves generated uncached (`each_step`), compared move by move, counted as `step_cache` |
 //! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
+//! | `some_successor`, a post-guard read alone over the choices it reads (`explore/scan.rs`) | `explore/scan/reference.rs`: read on every successor of the step, counted as `read_choices` |
 //! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
 //! | `Seen` (`explore/arena.rs`, #240) | `explore/arena/reference.rs`: an ordered map of the state bytes |
 //! | `observe`'s source pattern, looked up once per state (`explore/bfs.rs`, #251) | `explore/bfs/reference.rs`: the lookup on every edge |
@@ -132,6 +133,7 @@ pub(crate) enum Twin {
     ReductionRuns,
     Recycled,
     Fork,
+    ReadChoices,
     RuleSkip,
     StepCache,
     MinedSeen,
@@ -198,7 +200,7 @@ pub(crate) enum Twin {
     KeptFaults,
 }
 
-const TWINS: [(Twin, &str); 82] = [
+const TWINS: [(Twin, &str); 83] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -235,6 +237,7 @@ const TWINS: [(Twin, &str); 82] = [
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
     (Twin::Fork, "fork"),
+    (Twin::ReadChoices, "read_choices"),
     (Twin::RuleSkip, "rule_skip"),
     (Twin::StepCache, "step_cache"),
     (Twin::MinedSeen, "mined_seen"),
