@@ -673,7 +673,7 @@ fn boundary_set(
         };
         let left = match steps {
             None => {
-                let cells: Vec<(usize, usize)> = test.cells.iter().map(|&c| (c, c)).collect();
+                let cells: Vec<(usize, usize)> = test.cells().iter().map(|&c| (c, c)).collect();
                 let blocked =
                     ops.those(tested, level_of, &cells, &mut state, |s| test.blocks(s))?;
                 ops.minus(tested, blocked)

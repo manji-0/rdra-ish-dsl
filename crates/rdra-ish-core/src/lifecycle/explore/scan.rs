@@ -7,8 +7,7 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::TransitionSystem;
 
-use crate::fasthash::FastMap;
-use crate::lifecycle::distinct::Distinct;
+use crate::lifecycle::distinct::{Answers, Distinct};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -44,9 +43,6 @@ enum Wider {
     Before(usize),
 }
 
-/// The most answers a `BoundTest` keeps.
-const MOST_KNOWN: usize = 1 << 18;
-
 /// `WideExit::blocked_at` for one bound and one pinned row, asked once per distinct value of
 /// the cells it reads.
 pub(crate) struct BoundTest<'a> {
@@ -55,9 +51,7 @@ pub(crate) struct BoundTest<'a> {
     w: Wider,
     pin: (usize, u8),
     to: (VarId, Option<Value>),
-    pub(crate) cells: Vec<usize>,
-    key: Vec<u8>,
-    known: FastMap<Vec<u8>, bool>,
+    known: Answers<bool>,
 }
 
 impl BoundTest<'_> {
@@ -116,6 +110,11 @@ impl BoundTest<'_> {
         })
     }
 
+    /// The cells the test reads, ascending.
+    pub(crate) fn cells(&self) -> &[usize] {
+        &self.known.cells
+    }
+
     /// Whether the bound alone keeps the pinned row from its exit in `s`.
     pub(crate) fn blocks(&self, s: &StateSlice) -> bool {
         (self.wide.blocked_at(self.w, self.ts, s, self.pin, self.to)).is_some()
@@ -123,9 +122,7 @@ impl BoundTest<'_> {
 
     /// `blocks`, read off an earlier state that agrees with `s` on `cells` where there is one.
     pub(crate) fn blocks_kept(&mut self, s: &StateSlice) -> bool {
-        self.key.clear();
-        self.key.extend(self.cells.iter().map(|&c| s.0[c]));
-        if let Some(&known) = self.known.get(&self.key) {
+        if let Some(known) = self.known.get(s) {
             #[cfg(feature = "shadow")]
             {
                 assert!(
@@ -139,9 +136,7 @@ impl BoundTest<'_> {
             return known;
         }
         let blocks = self.blocks(s);
-        if self.known.len() < MOST_KNOWN {
-            self.known.insert(self.key.clone(), blocks);
-        }
+        self.known.keep(blocks);
         blocks
     }
 }
@@ -345,9 +340,7 @@ impl WideExit {
                     w,
                     pin,
                     to,
-                    cells,
-                    key: Vec::new(),
-                    known: FastMap::default(),
+                    known: Answers::on(cells),
                 }
             })
             .collect()
