@@ -3309,7 +3309,8 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
 - **Links and copies.** `links` / `relinks` / `unlinks` is the condition
   `Links_<Child>_<role>` (`Relinks_..`, `Unlinks_..`) on the child's key, which the function
   then sets to the parent's id or to null; a created row's optional key nobody links is null.
-  `sets(UC, E.column == F.source)` copies the source row's value. A condition or `.when` on
+  `sets(UC, E.column == F.source)` copies the source row's value; from a row the use case creates,
+  what it writes there, so an input of both columns is one parameter. A condition or `.when` on
   what the step writes reads the value it writes: the parent a created row's key names, a
   literal, or the input a chosen value becomes (`caseScope === "free"`). A nullable Enum or
   Bool column compared with a value takes a present value (`== Some(..)`, `!= nil && *x ==

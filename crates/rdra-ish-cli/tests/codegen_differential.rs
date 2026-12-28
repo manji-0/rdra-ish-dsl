@@ -486,6 +486,12 @@ fn arguments(
                 json!(date_of(ty, now(ts, pre).expect("a clock"), true))
             }
             InputType::Value(ty) => input_value(c, f, action, params, post, i)
+                // A column BFS does not track holds a value of the test's own, which the caller
+                // may not pass where the use case lists others.
+                .filter(|v| {
+                    input.listed.is_empty() || input.listed.iter().any(|l| v.as_str() == Some(l))
+                })
+                .or_else(|| input.listed.first().map(|l| json!(l)))
                 .unwrap_or_else(|| sentinel(c.domain, ty, &format!("input {}", input.name))),
         };
         args.push(value);
@@ -1832,6 +1838,15 @@ fn printed_code_compares_dates_with_the_current_time() {
 fn printed_code_adds_one_column_to_another() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/sum_columns.rdra".to_string(),
+    ]);
+}
+
+/// Columns copied from a row the step creates, and a caller that picks from a part of a column's
+/// values (tests/fixtures/codegen/created_copies.rdra).
+#[test]
+fn printed_code_copies_from_a_created_row() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/created_copies.rdra".to_string(),
     ]);
 }
 

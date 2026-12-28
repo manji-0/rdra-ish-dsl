@@ -318,6 +318,10 @@ is not checked either: a row written before the condition was added still loads.
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
 
+A use case that lists the values the caller picks from (`chooses(RejectOrder, Order.reason, sold_out)`
+and `chooses(RejectOrder, Order.reason, too_busy)`) returns `Rejected` for any other value of the type
+(`Choice_<E>_<col>`). Where it lists one value, the function writes it and takes no input.
+
 The traces and the property test give each input values that meet its conditions, one value past
 each end, and text without the format, which the function must refuse. On a column whose range goes below 0 or past the checked
 top, the calls the model refuses there and the code runs count as "calls past a raised ceiling".
@@ -381,11 +385,11 @@ its actions has:
   a key between rows an earlier step wrote
   (their marks carry ids, not keys); a link guard on a column that is not a key, on a created
   row, or with no `links` line.
-- **Writes.** A choice among some, not all, values of a column (a choice among all of them, or
-  among all but null, is an input), a passed value of something that is not a column; an assignment or a literal the types
+- **Writes.** A choice among some, not all, values of a number or a `Bool` column, or among null and
+  some values of an enum, as guarded `sets` lines make; a passed value of something that is not a column; an assignment or a literal the types
   cannot hold; a transition on a column that is not an enum; a created row with no start
-  state; a second lifecycle column on a created row, or one that is nullable; a copy from a
-  row that is not an argument, between columns of different types, or from a column that
+  state; a second lifecycle column on a created row, or one that is nullable; a copy
+  between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
   lifecycle column or a created row's own key after the use case; a comparison of columns
