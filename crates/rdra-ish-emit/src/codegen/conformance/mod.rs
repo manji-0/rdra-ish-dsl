@@ -32,7 +32,7 @@ use super::ir::{
     AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
     ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
     Limit, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
-    RowIds, Scalar, Track,
+    RowIds, Scalar, Spelling, Track,
 };
 use super::limit::LARGEST_INT;
 use super::snake;
@@ -146,12 +146,21 @@ pub(super) fn port(
                 let parts: Vec<RowIds> = (key.parts.iter())
                     .map(|f| {
                         let limit = Some(f).filter(own).and_then(|f| f.limit.as_ref());
-                        RowIds::within(first as i64, limit)
+                        RowIds::within(first as i64, domain.scalar(&f.ty), &f.detail, limit)
                     })
                     .collect();
                 // An absent id is past the values of every part.
                 let ids = parts.iter().copied().max_by_key(|ids| ids.first());
-                (ids.unwrap_or(RowIds::within(first as i64, None)), parts)
+                let ids = ids.unwrap_or(RowIds::From(first as i64, Spelling::NUMBER));
+                match (ids, key.column()) {
+                    // The time the state holds names the row.
+                    (RowIds::From(n, spelling), Some(c))
+                        if is_time(domain, &c.ty) && column_var(ts, entity, &c.wire).is_some() =>
+                    {
+                        (RowIds::Tracked(n, spelling), parts)
+                    }
+                    _ => (ids, parts),
+                }
             }
         };
         port.entities.push(PortEntity {
@@ -735,10 +744,9 @@ pub struct Traces {
     pub int_max: u8,
     /// The state cap of each cone's BFS.
     pub cap: usize,
-    /// The actions whose call takes one existing row, first: the calls an `X` row tries.
-    pub one_row: Vec<String>,
-    /// The text of an id no row of the traces has: one past the most slots of any entity.
-    pub absent_id: String,
+    /// The actions whose call takes one existing row, first: the calls an `X` row tries. Each
+    /// with an id no row of the traces has.
+    pub one_row: Vec<(String, String)>,
     /// The refused calls tried, by the kind of refusal they expect.
     pub kinds: std::collections::BTreeMap<&'static str, usize>,
     /// The refusals of the model the traces do not try.
@@ -1157,18 +1165,18 @@ fn traces_at(
             past_ceiling: untried[0].len(),
         }
     };
-    out.absent_id = absent_id(port).to_string();
-    out.one_row = port
-        .methods
-        .iter()
-        .filter(|m| {
-            ts.actions().iter().any(|a| {
-                a.name == m.action
-                    && matches!(a.params.as_slice(), [p] if p.role == ParamRole::Existing)
-            })
-        })
-        .map(|m| m.action.clone())
-        .collect();
+    let absent_id = absent_number(port);
+    let takes_one = |m: &PortMethod| {
+        let action = ts.actions().iter().find(|a| a.name == m.action)?;
+        match action.params.as_slice() {
+            [p] if p.role == ParamRole::Existing => {
+                Some((m.action.clone(), cx.absent_key(p.entity, absent_id)))
+            }
+            _ => None,
+        }
+    };
+    out.one_row = port.methods.iter().filter_map(takes_one).collect();
+    let one_row: Vec<String> = out.one_row.iter().map(|(a, _)| a.clone()).collect();
 
     let mut writer = Writer {
         cx,
@@ -1182,9 +1190,9 @@ fn traces_at(
     let mut unseeded: Vec<State> = ts.starts();
     // A call on a row that does not exist is refused in any state, complete run or not: the
     // first trace names one, once per action over one existing row.
-    let mut absent = cx.absent_refusals(port, &writer.out.one_row, &writer.out.absent_id);
+    let mut absent = cx.absent_refusals(port, &one_row, absent_id);
     // Nor is a row found by a part of its key: once per action, in the first state that has one.
-    let mut unmissed = writer.out.one_row.clone();
+    let mut unmissed = one_row;
     // Nor does a create take a key its caller gives and a row has: once per action, in the first
     // state it runs from but for that row.
     let mut untaken: Vec<&PortMethod> = port.methods.iter().collect();
@@ -1196,7 +1204,6 @@ fn traces_at(
     // The first states a call reached and another left, for the traces seeded there.
     let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
     let mut seen: HashSet<State> = HashSet::new();
-    let absent_id = writer.out.absent_id.clone();
     let mut here: Option<State> = None;
     let mut called = false;
     for (i, step) in walk.steps.iter().enumerate() {
@@ -1239,7 +1246,7 @@ fn traces_at(
         let looking = !(unmissed.is_empty() && untaken.is_empty() && unheld.is_empty());
         if let Some(state) = here.as_ref().filter(|_| looking) {
             if looked.insert(state.clone()) {
-                let missed = cx.near_misses(port, &mut unmissed, state, &absent_id);
+                let missed = cx.near_misses(port, &mut unmissed, state, absent_id);
                 let taken = cx.taken_keys(&mut untaken, state);
                 let held = cx.value_misses(&mut unheld, state);
                 for refused in missed.into_iter().chain(taken).chain(held) {
@@ -1327,18 +1334,24 @@ fn joined(args: &[String]) -> String {
 /// names a row that does not exist.
 pub(super) const ID_BAND: usize = 100;
 
-/// The number of an id no row has: past every entity's band.
-pub(super) fn absent_id(port: &PortDecl) -> usize {
-    let past = |e: &PortEntity| usize::try_from(e.ids.first()).unwrap_or(0) + ID_BAND;
+/// Whether the traces number `field`, a column of a key over several that the system does not track.
+pub(super) fn is_numbered(field: &Field) -> bool {
+    matches!(field.ty, FieldType::Scalar(ty) if ty != Scalar::Bool)
+}
+
+/// The number of an id no row of the traces has: past every entity's band.
+pub(super) fn absent_number(port: &PortDecl) -> i64 {
+    let band = ID_BAND as i64;
+    let past = |e: &PortEntity| e.ids.first().saturating_add(band);
     let last = port.entities.iter().map(past).max().unwrap_or(0);
-    last.max(port.entities.len() * ID_BAND + 1)
+    last.max(port.entities.len() as i64 * band + 1)
 }
 
 /// The ids the traces give the rows of `entity`, in every id type the harness parses.
 fn row_ids(domain: &DomainModel, entity: &str) -> RowIds {
     (domain.port.iter().flat_map(|p| &p.entities))
         .find(|x| x.entity == entity)
-        .map_or(RowIds::within(1, None), |x| x.ids)
+        .map_or(RowIds::From(1, Spelling::NUMBER), |x| x.ids)
 }
 
 /// The text of the id of the first row of the entity whose id type is `ty`.
@@ -1402,16 +1415,20 @@ impl<'a> Cx<'a> {
 impl<'a> Cx<'a> {
     /// Whether `port` has a one-column primary key owned by a parent entity (a 1:1 shared PK).
     /// Its rows take the parent's key rather than an id from the entity's own band.
-    fn is_shared_key(&self, e: EntId, port: &PortEntity) -> bool {
+    fn key_is_value(&self, e: EntId, port: &PortEntity) -> bool {
+        if matches!(port.ids, RowIds::Tracked(..)) {
+            return true;
+        }
         port.key
             .column()
             .is_some_and(|field| owner_var(self.model, self.ts, e, &field.wire).is_some())
     }
 
-    /// Whether `port`'s key is derived from its columns' values (composite key or 1:1 shared PK)
+    /// Whether `port`'s key is derived from its columns' values (composite key, 1:1 shared PK or a
+    /// time the state holds)
     /// rather than numbered by slot from the entity's own band.
     fn key_resolves_parts(&self, e: EntId, port: &PortEntity) -> bool {
-        port.key.column().is_none() || self.is_shared_key(e, port)
+        port.key.column().is_none() || self.key_is_value(e, port)
     }
 
     /// The text of the id of entity `e`'s row at `slot` in `state`: [`Cx::id`], or for a
@@ -1481,41 +1498,41 @@ impl<'a> Cx<'a> {
         let tracked =
             owner.is_some() || column_var(self.ts, &self.ts.entity(e).id, &field.wire).is_some();
         match field.ty {
-            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-                if !tracked =>
-            {
-                let port = self.port_entity(&self.ts.entity(e).id);
-                port.map_or(self.ids[e.index()], |p| p.ids_in(&field.wire))
-                    .at(slot)
-            }
+            _ if !tracked && is_numbered(field) => self.ids_in(e, field).at(slot),
             _ => self.concrete_rec(e, slot, field, false, state, seen),
         }
     }
 
     /// A value of `field`, a column of a key over several, that no row has, `absent` being a
     /// number none has; `None` for a type whose every value a row may have.
-    fn absent_part(field: &Field, absent: &str) -> Option<String> {
-        match field.ty {
-            FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-            | FieldType::Id(_) => Some(absent.to_string()),
-            _ => None,
+    fn absent_part(&self, e: EntId, field: &Field, absent: i64) -> Option<String> {
+        if let FieldType::Id(ty) = &field.ty {
+            let entity = &(self.domain.ids.iter()).find(|i| i.name == *ty)?.entity;
+            return Some(row_ids(self.domain, entity).spelling().absent(absent));
         }
+        is_numbered(field).then(|| self.ids_in(e, field).spelling().absent(absent))
+    }
+
+    /// The values the traces give `field`, a column of the key of entity `e`.
+    fn ids_in(&self, e: EntId, field: &Field) -> RowIds {
+        let port = self.port_entity(&self.ts.entity(e).id);
+        port.map_or(self.ids[e.index()], |p| p.ids_in(&field.wire))
     }
 
     /// The text of an id no row of entity `e` has, `absent` being a number none has.
-    fn absent_key(&self, e: EntId, absent: &str) -> String {
+    fn absent_key(&self, e: EntId, absent: i64) -> String {
         let port = self.port_entity(&self.ts.entity(e).id);
         match port.map(|p| &p.key) {
             Some(key) if key.column().is_none() => key
                 .parts
                 .iter()
                 .map(|f| {
-                    Self::absent_part(f, absent)
+                    self.absent_part(e, f, absent)
                         .unwrap_or_else(|| default_value(self.domain, &f.ty))
                 })
                 .collect::<Vec<_>>()
                 .join(","),
-            _ => absent.to_string(),
+            _ => self.ids[e.index()].spelling().absent(absent),
         }
     }
 
@@ -1684,7 +1701,7 @@ impl<'a> Cx<'a> {
         let InputType::Value(ty) = ty else {
             return None;
         };
-        Some(mark_text(ty, eval::now(self.ts, state)?))
+        Some(mark_text(self.domain, ty, eval::now(self.ts, state)?))
     }
 
     /// The value of input `i`: the current time, the id of the row it creates, or what the move left in the
@@ -1822,8 +1839,8 @@ impl<'a> Cx<'a> {
                     d.truth(v).expect("a truth value").to_string()
                 }
                 Domain::NullableInt if v == Value::NULL => "~".to_string(),
-                d @ (Domain::Int | Domain::NullableInt) if is_time(&field.ty) => {
-                    mark_text(&field.ty, d.number(v).expect("a number"))
+                d @ (Domain::Int | Domain::NullableInt) if is_time(self.domain, &field.ty) => {
+                    mark_text(self.domain, &field.ty, d.number(v).expect("a number"))
                 }
                 Domain::Int => v.0.to_string(),
                 Domain::NullableInt => (v.0 - 1).to_string(),
@@ -2249,7 +2266,7 @@ impl<'a> Cx<'a> {
     /// The calls that name a row that does not exist: one per action of `one_row` whose call
     /// names no run mark and no event, with `absent` for the id of its row, refused with
     /// `NotFound`.
-    fn absent_refusals(&self, port: &PortDecl, one_row: &[String], absent: &str) -> Vec<Refused> {
+    fn absent_refusals(&self, port: &PortDecl, one_row: &[String], absent: i64) -> Vec<Refused> {
         let ts = self.ts;
         let mut out = Vec::new();
         for m in port.methods.iter().filter(|m| one_row.contains(&m.action)) {
@@ -2291,7 +2308,7 @@ impl<'a> Cx<'a> {
         port: &PortDecl,
         actions: &mut Vec<String>,
         state: &StateSlice,
-        absent: &str,
+        absent: i64,
     ) -> Vec<Refused> {
         let mut out = Vec::new();
         actions.retain(|name| {
@@ -2315,7 +2332,7 @@ impl<'a> Cx<'a> {
                 return true;
             };
             for (missed, field) in key.parts.iter().enumerate() {
-                let Some(other) = Self::absent_part(field, absent) else {
+                let Some(other) = self.absent_part(e, field, absent) else {
                     continue;
                 };
                 let id = key
@@ -2404,7 +2421,7 @@ impl<'a> Cx<'a> {
                 let input = &f.inputs[i];
                 let at = (m.inputs.iter().position(|x| x.name == input.name))
                     .expect("the method takes the inputs of its functions");
-                args[inputs + at] = given_text(&m.inputs[at].ty, &value);
+                args[inputs + at] = given_text(self.domain, &m.inputs[at].ty, &value);
             }
             out.push(Refused {
                 kind: "NotEnabled",
@@ -2546,7 +2563,7 @@ impl<'a> Cx<'a> {
         let mut args = args.to_vec();
         for (i, value) in passing {
             if let (Some(at), InputType::Value(ty)) = (at(i), &f.inputs[i].ty) {
-                args[at] = given_text(ty, &value);
+                args[at] = given_text(self.domain, ty, &value);
             }
         }
         let mut out = Vec::new();
@@ -2716,7 +2733,7 @@ impl<'a> Cx<'a> {
         }
         for input in &m.inputs {
             if let Some(now) = (state.filter(|_| input.clock)).and_then(|s| eval::now(self.ts, s)) {
-                args.push(mark_text(&input.ty, now));
+                args.push(mark_text(self.domain, &input.ty, now));
                 continue;
             }
             let created = first
@@ -2769,7 +2786,7 @@ impl<'a> Cx<'a> {
                 .iter()
                 .find(|(target, assigned)| {
                     port.key.has(&target.wire)
-                        && !self.is_shared_key(e, port)
+                        && !self.key_is_value(e, port)
                         && (port.key.column().is_some()
                             || matches!(target.ty, FieldType::Scalar(Scalar::Int | Scalar::String)))
                         && matches!(assigned, super::ir::Assigned::Input { input: k, .. } if *k == i)
@@ -2903,10 +2920,10 @@ fn pick_passing(
 }
 
 /// `value` of a type `ty`, as the traces spell it.
-fn given_text(ty: &FieldType, value: &Given) -> String {
+fn given_text(domain: &DomainModel, ty: &FieldType, value: &Given) -> String {
     match value {
         Given::Null => "~".to_string(),
-        Given::Number(n) if is_time(ty) => mark_text(ty, *n),
+        Given::Number(n) if is_time(domain, ty) => mark_text(domain, ty, *n),
         Given::Number(n) => n.to_string(),
         Given::Bool(b) => b.to_string(),
         Given::Text(text) => text.clone(),
@@ -3029,7 +3046,7 @@ impl Untried {
 
 fn default_input(domain: &DomainModel, input: &PortInput) -> String {
     if let Some(mark) = input.marks.first() {
-        return mark_text(&input.ty, *mark);
+        return mark_text(domain, &input.ty, *mark);
     }
     if input.nullable {
         "~".to_string()
@@ -3113,13 +3130,13 @@ fn narrow_limits(domain: &DomainModel, port: &mut PortDecl) {
 /// A slot of an entity as a `u8`: an entity has at most 255 slots (`Bounds::instances` is a
 /// `NonZeroU8`).
 /// Whether a column of type `ty` holds a mark of the model's clock.
-fn is_time(ty: &FieldType) -> bool {
-    matches!(ty, FieldType::Scalar(Scalar::Date | Scalar::DateTime))
+fn is_time(domain: &DomainModel, ty: &FieldType) -> bool {
+    matches!(domain.scalar(ty), Some(Scalar::Date | Scalar::DateTime))
 }
 
 /// The date that stands for mark `n` of the model's clock in the traces: day `n` after
 /// 2026-01-01, so that the dates are in the order of the marks.
-pub(super) fn mark_text(ty: &FieldType, n: i64) -> String {
+pub(super) fn mark_text(domain: &DomainModel, ty: &FieldType, n: i64) -> String {
     let (mut month, mut day) = (1, n + 1);
     for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
         if day <= days {
@@ -3129,8 +3146,8 @@ pub(super) fn mark_text(ty: &FieldType, n: i64) -> String {
         month += 1;
     }
     let date = format!("2026-{month:02}-{day:02}");
-    match ty {
-        FieldType::Scalar(Scalar::DateTime) => format!("{date}T00:00:00Z"),
+    match domain.scalar(ty) {
+        Some(Scalar::DateTime) => format!("{date}T00:00:00Z"),
         _ => date,
     }
 }

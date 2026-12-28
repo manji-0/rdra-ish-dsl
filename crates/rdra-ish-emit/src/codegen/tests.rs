@@ -3211,6 +3211,33 @@ sets(Bump, Product.stock == Product.stock + 1)
     );
 }
 
+/// The rows' ids are values of their key's type, in its range, that fit its column.
+#[test]
+fn row_ids_fit_the_type_and_the_range_of_the_key() {
+    let first = |key: &str| {
+        let model = model_from(&format!(
+            "entity E \"E\" {{\n  k: {key} @pk\n  s: Enum(a, b) @default(a)\n}}\nusecase Add \"Add\"\ncreates(Add, E)\n"
+        ));
+        let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+        let ids = domain.port.expect("a port").entities[0].ids;
+        assert_eq!(ids.slot(&ids.at(1), 2), Some(1), "{key}");
+        ids.at(0)
+    };
+    for (key, id) in [
+        ("Int", "1"),
+        ("Int @range(20..90)", "20"),
+        ("Decimal(3, 2)", "0.01"),
+        ("Decimal(3, 2) @range(1..9)", "1.00"),
+        ("Decimal(3, 2) @range(5..9)", "5.00"),
+        ("Decimal(10, 2) @range(5..90)", "5"),
+        ("Date", "2100-01-11"),
+        ("DateTime", "2100-01-11T00:00:00Z"),
+        ("String(4..9)", "0001"),
+    ] {
+        assert_eq!(first(key), id, "{key}");
+    }
+}
+
 /// A commit writes a row before those whose keys name it and deletes it after them, whatever
 /// their names. One that a cascade would delete comes after the delete, unless it moves away.
 #[test]

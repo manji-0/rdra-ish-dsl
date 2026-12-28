@@ -766,7 +766,7 @@ fn column<T: FromStr<Err: Into<sqlx::error::BoxDynError>>>(
 }
 "#;
 
-const RS_UTC: &str = r#"
+pub(super) const RS_UTC: &str = r#"
 /// A time as a text column holds it, so that the texts sort as the times do: in UTC, with six
 /// digits of the second's fraction.
 fn utc(text: &str) -> String {
@@ -785,7 +785,12 @@ fn utc(text: &str) -> String {
     let fraction = text.get(20..zone).unwrap_or("");
     let offset = num(zone + 1, zone + 3) * 60 + num(zone + 4, zone + 6);
     let east = text.get(zone..).is_some_and(|t| t.starts_with('+'));
+    let mut micros: i64 = format!("{fraction:0<6.6}").parse().unwrap_or(0);
+    if fraction.get(6..7).is_some_and(|digit| digit >= "5") {
+        micros += 1;
+    }
     let minutes = num(11, 13) * 60 + num(14, 16) + if east { -offset } else { offset };
+    let seconds = minutes * 60 + num(17, 19) + micros / 1_000_000;
     let days_in = |year: i64, month: i64| match month {
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
         2 => 28,
@@ -793,7 +798,7 @@ fn utc(text: &str) -> String {
         _ => 31,
     };
     // An offset is less than a day.
-    day += minutes.div_euclid(24 * 60);
+    day += seconds.div_euclid(24 * 60 * 60);
     if day < 1 {
         (year, month) = if month == 1 {
             (year - 1, 12)
@@ -809,9 +814,10 @@ fn utc(text: &str) -> String {
         };
         day = 1;
     }
-    let (hour, minute) = (minutes.rem_euclid(24 * 60) / 60, minutes.rem_euclid(60));
-    let second = num(17, 19);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{fraction:0<6.6}Z")
+    let seconds = seconds.rem_euclid(24 * 60 * 60);
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let micros = micros % 1_000_000;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{micros:06}Z")
 }
 "#;
 

@@ -197,10 +197,11 @@ Each argument takes values from a small domain that is derived from the model. T
 spell these values the same way.
 
 - **Ids of rows the call loads:** the ids of `slots` rows of that entity (`k·100 + 1 ..`,
-  the traces' banding) plus one id no row has. `slots` is 2 by default.
+  the traces' banding) plus one id no row has. `slots` is 2 by default. A key that is a `Date`, a
+  `DateTime` or a decimal with no room for the number has the value the traces make from it.
 - **Ids of created rows, and event payload ids:** the `slots` ids.
 - **Ids over several columns:** every combination of the values its columns take. A column that
-  refers to a parent takes the parent's ids. A number or a text the model does not track takes
+  refers to a parent takes the parent's ids. A number, a text or a time the model does not track takes
   the `slots` numbers of the entity's own band, as the traces spell it. An `Enum`, a `Bool` and a
   tracked `Int` take their values. A row the call loads also takes one id no row has. An input that
   gives a column of a created row's key takes that column's values.

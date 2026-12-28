@@ -1,6 +1,5 @@
 // Keys whose one value has several texts, beside a key of texts that are no numbers, where the
-// stores keep every id as text: `stores/keys.ts` finds each row by another text of its key. No
-// trace runs over them, since those name rows by numbers.
+// stores keep every id as text: `stores/keys.ts` finds each row by another text of its key.
 
 // Its key is that of an entity declared after it.
 entity Detail "Detail" {
@@ -18,6 +17,13 @@ entity Slot "Slot" {
 entity Name "Name" {
   code: String @pk
   status: Enum(open, paid, sent) @default(open) @end(sent)
+}
+// What it is written may have more digits than its columns hold: stores/rounding.ts.
+entity Charge "Charge" {
+  id: Int @pk
+  amount: Money(8, 3) @null
+  units: Decimal(5, 0)
+  at: DateTime
 }
 entity Log "Log" {
   id: Int @pk
@@ -93,3 +99,5 @@ invokes(PayCell, CellApi)
 updates(CellApi, Cell)
 transitions(PayCell, Cell.status, open -> paid)
 invokes(PayCell, LogApi)
+usecase AddCharge "Add charge"
+creates(AddCharge, Charge)

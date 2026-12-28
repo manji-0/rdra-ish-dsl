@@ -16,13 +16,12 @@ struct Row<'a> {
 
 /// Up to `per_kind` mutants of each kind from `traces`, picked by `seed`: the same traces
 /// and seed give the same mutants. `one_row` names the actions whose call takes one existing
-/// row, first; `absent` is an id no row has. `guards` are the refused calls a condition
+/// row, first, each with an id no row has. `guards` are the refused calls a condition
 /// rejects ([`super::Traces::guards`]): with `per_kind` above 0, one guard-removed mutant per
 /// condition.
 pub(super) fn mutants(
     traces: &str,
-    one_row: &[String],
-    absent: &str,
+    one_row: &[(String, String)],
     guards: &[super::super::Guarded],
     per_kind: usize,
     seed: u64,
@@ -118,7 +117,7 @@ pub(super) fn mutants(
                     );
                 }
                 if let [action, _id, rest @ ..] = call {
-                    if one_row.iter().any(|a| a == action) {
+                    if let Some((_, absent)) = one_row.iter().find(|(a, _)| a == action) {
                         let rest: String = rest.iter().map(|t| format!(" {t}")).collect();
                         push(
                             &mut candidates,

@@ -1949,104 +1949,176 @@ impl PortEntity {
     }
 }
 
+/// How the traces spell the number of a row as a value of its key's type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spelling {
+    /// Its digits, with zeros in front to `width` and with `suffix` behind: what makes an email
+    /// address of it where the column holds those.
+    Digits { width: usize, suffix: &'static str },
+    /// A day in a year from 2100 on for each hundred, past the dates that stand for the marks of the
+    /// model's clock: the last two digits plus ten are a month and the day after the tenth. The last
+    /// ten of a hundred have none, more rows than the traces give an entity.
+    Date,
+    /// The start of that day in UTC.
+    DateTime,
+    /// With this many of its digits after the point, for a decimal with no room for it before.
+    Decimal(u32),
+}
+
+impl Spelling {
+    /// As it is: a number or a text.
+    pub const NUMBER: Self = Self::Digits {
+        width: 1,
+        suffix: "",
+    };
+
+    /// For a column of type `ty` that takes the numbers from `first` on.
+    fn of(ty: Option<Scalar>, detail: &TypeDetail, first: i64) -> Self {
+        match ty {
+            Some(Scalar::Date) => Self::Date,
+            Some(Scalar::DateTime) => Self::DateTime,
+            Some(Scalar::Money | Scalar::Decimal) => {
+                let digits = |n: i64| n.unsigned_abs().checked_ilog10().unwrap_or(0) + 1;
+                let last = digits(first.saturating_add(LAST_ROW));
+                match (detail.precision, detail.scale) {
+                    (Some(p), Some(s)) if (1..=p).contains(&s) && p - s < last && last <= p => {
+                        Self::Decimal(s)
+                    }
+                    _ => Self::NUMBER,
+                }
+            }
+            _ => Self::NUMBER,
+        }
+    }
+
+    /// What it adds to a number before it writes the digits.
+    pub fn offset(self) -> i64 {
+        match self {
+            Self::Digits { .. } | Self::Decimal(_) => 0,
+            Self::Date | Self::DateTime => 210_010,
+        }
+    }
+
+    pub fn text(self, n: i64) -> String {
+        let n = n.saturating_add(self.offset());
+        match self {
+            Self::Digits { width, suffix } => format!("{n:0width$}{suffix}"),
+            Self::Date => {
+                let digits = n.to_string();
+                let (year, day) = digits.split_at(digits.len() - 2);
+                let (month, day) = day.split_at(1);
+                format!("{year}-0{month}-1{day}")
+            }
+            Self::DateTime => format!("{}T00:00:00Z", Self::Date.text(n - self.offset())),
+            Self::Decimal(scale) => {
+                // A digit before the point.
+                let digits = format!("{n:0>width$}", width = scale as usize + 1);
+                let (whole, fraction) = digits.split_at(digits.len() - scale as usize);
+                format!("{whole}.{fraction}")
+            }
+        }
+    }
+
+    /// The text of an id no row has, `n` being a number none has: of the type of the key, but not
+    /// always in its limit.
+    pub fn absent(self, n: i64) -> String {
+        match self {
+            Self::Digits { .. } => n.to_string(),
+            _ => self.text(n),
+        }
+    }
+}
+
+/// How far the numbers of the rows a test counts on go past the first one: ten rows of an entity.
+const LAST_ROW: i64 = 9;
+
 /// The ids the traces give the rows of one entity, or the values of one column of its key over
 /// several.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowIds {
-    /// The number `first` for the row in slot 0, and the next ones for the others, each written
-    /// with zeros in front to `width` digits and with `suffix` behind: what makes an email
-    /// address of it where the column holds those.
-    From {
-        first: i64,
-        width: usize,
-        suffix: &'static str,
-    },
+    /// This number for the row in slot 0, and the next ones for the others.
+    From(i64, Spelling),
     /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
     Written(i64),
+    /// The time each state holds in the key, which a condition of the model compares:
+    /// `holds(Future, Slot.at > now)`. The number, spelled so, is one no row has.
+    Tracked(i64, Spelling),
 }
 
 impl RowIds {
-    /// The ids from `band`, or those the first rows take where `limit`, on the column, leaves
-    /// `band` out.
-    pub fn within(band: i64, limit: Option<&Limit>) -> Self {
-        // The rows of an entity a test counts on.
-        const ROWS: i64 = 9;
+    /// The ids from `band` for a column of type `ty`, or those the first rows take where `limit`,
+    /// on the column, leaves `band` out.
+    pub fn within(
+        band: i64,
+        ty: Option<Scalar>,
+        detail: &TypeDetail,
+        limit: Option<&Limit>,
+    ) -> Self {
         // The most digits every language pads to.
         const WIDEST: usize = u16::MAX as usize;
-        let (mut first, mut width, mut suffix) = (band, 1, "");
-        if let Some(limit) = limit {
-            match limit {
-                Limit::Range(range) => {
-                    let fits = |n: i64| limit.takes(&n.to_string());
-                    if !(fits(first) && fits(first + ROWS)) {
-                        first = range.first_positive().unwrap_or(first);
-                    }
-                }
-                Limit::Text { min, max, format } => {
-                    let digits = |first: i64| (first + ROWS).to_string().len();
-                    let shortest = if format.is_some() { "@b".len() } else { 0 };
-                    if max.is_some_and(|max| digits(first) + shortest > max as usize) {
-                        first = 1;
-                    }
-                    if format.is_some() {
-                        suffix = email_domain(*max, digits(first));
-                    }
-                    let digits = (*min as usize).saturating_sub(suffix.len());
-                    width = digits.clamp(1, WIDEST);
-                }
+        let from = |first: i64| (first, Spelling::of(ty, detail, first));
+        let (first, spelling) = match limit {
+            None => from(band),
+            Some(limit @ Limit::Range(range)) => {
+                let first = range.first_positive();
+                // `5.00` for a column with no room for 14, the tenth row from 5 on.
+                let cents = first.zip(detail.scale.and_then(|s| 10_i64.checked_pow(s)));
+                let cents = cents.and_then(|(first, one)| first.checked_mul(one));
+                (std::iter::once(band).chain(first).chain(cents))
+                    .map(from)
+                    .find(|(first, spelling)| {
+                        let last = first.saturating_add(LAST_ROW);
+                        [*first, last]
+                            .iter()
+                            .all(|n| limit.takes(&spelling.text(*n)))
+                    })
+                    .unwrap_or((first.unwrap_or(band), Spelling::NUMBER))
             }
-        }
-        Self::From {
-            first,
-            width,
-            suffix,
-        }
+            Some(Limit::Text { min, max, format }) => {
+                let digits = |first: i64| (first + LAST_ROW).to_string().len();
+                let shortest = if format.is_some() { "@b".len() } else { 0 };
+                let long = max.is_some_and(|max| digits(band) + shortest > max as usize);
+                let first = if long { 1 } else { band };
+                let suffix = format.map_or("", |_| email_domain(*max, digits(first)));
+                let width = (*min as usize)
+                    .saturating_sub(suffix.len())
+                    .clamp(1, WIDEST);
+                (first, Spelling::Digits { width, suffix })
+            }
+        };
+        Self::From(first, spelling)
     }
 
-    /// The number of the id of the row in slot 0.
+    /// The number of the row in slot 0.
     pub fn first(self) -> i64 {
         match self {
-            Self::From { first: n, .. } | Self::Written(n) => n,
+            Self::From(n, _) | Self::Written(n) | Self::Tracked(n, _) => n,
         }
     }
 
-    /// The fewest digits of an id.
-    pub fn width(self) -> usize {
+    pub fn spelling(self) -> Spelling {
         match self {
-            Self::From { width, .. } => width,
-            Self::Written(_) => 1,
-        }
-    }
-
-    /// What an id has behind its digits.
-    pub fn suffix(self) -> &'static str {
-        match self {
-            Self::From { suffix, .. } => suffix,
-            Self::Written(_) => "",
+            Self::From(_, spelling) | Self::Tracked(_, spelling) => spelling,
+            Self::Written(_) => Spelling::NUMBER,
         }
     }
 
     /// The text of the id of the row at `slot`.
     pub fn at(self, slot: usize) -> String {
-        match self {
-            Self::From {
-                first,
-                width,
-                suffix,
-            } => format!("{:0width$}{suffix}", first + slot as i64),
-            Self::Written(n) => n.to_string(),
-        }
+        let n = match self {
+            Self::From(n, _) | Self::Tracked(n, _) => n + slot as i64,
+            Self::Written(n) => n,
+        };
+        self.spelling().text(n)
     }
 
     /// The slot `id` names, of the first `slots`.
     pub fn slot(self, id: &str, slots: usize) -> Option<usize> {
-        let n: i64 = id.strip_suffix(self.suffix())?.parse().ok()?;
-        let slot = usize::try_from(n.checked_sub(self.first())?).ok()?;
-        let named = match self {
-            Self::From { .. } => slot < slots,
-            Self::Written(_) => slot == 0,
+        let slots = match self {
+            Self::Written(_) => slots.min(1),
+            Self::From(..) | Self::Tracked(..) => slots,
         };
-        (named && self.at(slot) == id).then_some(slot)
+        (0..slots).find(|slot| self.at(*slot) == id)
     }
 }
 

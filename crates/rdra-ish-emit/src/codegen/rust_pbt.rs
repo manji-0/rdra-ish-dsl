@@ -7,8 +7,10 @@
 //! module's own `conform` holds the service to it. The core needs no test library; only this
 //! module names `proptest` and `proptest_state_machine`, as dev-dependencies of the service.
 
-use super::conformance::{absent_id, TRACES_FORMAT};
-use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity, PortMethod};
+use super::conformance::{absent_number, TRACES_FORMAT};
+use super::ir::{
+    DomainModel, FieldType, InputType, PortArg, PortDecl, PortEntity, PortMethod, Spelling,
+};
 use super::rust::{allow_arguments, ident};
 use super::ts_pbt::{
     absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
@@ -59,7 +61,7 @@ pub fn generate(
     out.push_str(&format!(
         "/// The traces format this module writes.\npub const PBT_FORMAT: &str = {};\n\n/// An id no row has: past the last entity's band.\nconst PBT_ABSENT: usize = {};\n\n/// The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core.\npub const PBT_REPLAY: &str = {};\n\n",
         string_literal(TRACES_FORMAT),
-        absent_id(port),
+        absent_number(port),
         string_literal(replay)
     ));
     // The harness's own reading of a call: the domain module keeps it private.
@@ -926,7 +928,20 @@ fn band_args(band: &Band) -> String {
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("pbt_slots({})", band_args(band)),
+        PartValues::Slots(band) => {
+            let slots = format!("pbt_slots({})", band_args(band));
+            let date = "\"{}-0{}-1{}";
+            let digits = "&n[..n.len() - 2], &n[n.len() - 2..n.len() - 1], &n[n.len() - 1..]";
+            let text = match band.spelling {
+                Spelling::Digits { .. } => return slots,
+                Spelling::Date => format!("::std::format!({date}\", {digits})"),
+                Spelling::DateTime => format!("::std::format!({date}T00:00:00Z\", {digits})"),
+                Spelling::Decimal(scale) => {
+                    format!("{{ let n = ::std::format!(\"{{n:0>{}}}\"); ::std::format!(\"{{}}.{{}}\", &n[..n.len() - {scale}], &n[n.len() - {scale}..]) }}", scale + 1)
+                }
+            };
+            format!("{slots}.iter().map(|n| {text}).collect()")
+        }
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("pbt_values(&[{}])", quoted.join(", "))

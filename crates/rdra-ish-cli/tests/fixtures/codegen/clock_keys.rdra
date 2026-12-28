@@ -1,0 +1,26 @@
+// A condition compares the key of Meeting with the clock, so the traces and the property test name a
+// row by the time the model holds there. The key of Share has no digit before its point.
+entity Meeting "Meeting" {
+  at: DateTime @pk
+  held_at: DateTime @null
+  status: Enum(open, joined) @default(open) @end(open, joined)
+}
+entity Share "Share" {
+  part: Decimal(3, 3) @pk
+  status: Enum(open, sold) @default(open)
+}
+
+usecase AddMeeting "Set a meeting"
+creates(AddMeeting, Meeting)
+chooses(AddMeeting, Meeting.at)
+usecase Join "Join a meeting"
+transitions(Join, Meeting.status, open -> joined)
+usecase CallOff "Call a meeting off"
+deletes(CallOff, Meeting)
+condition Ahead "The meeting is still ahead"
+holds(Ahead, Meeting.at > now)
+applies_to(Ahead, Join)
+usecase AddShare "Offer a share"
+creates(AddShare, Share)
+usecase Sell "Sell a share"
+transitions(Sell, Share.status, open -> sold)

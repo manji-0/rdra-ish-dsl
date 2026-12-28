@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 17] = [
+const MODELS: [&str; 19] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -47,6 +47,8 @@ const MODELS: [&str; 17] = [
     "own_names",
     "store_values",
     "key_texts",
+    "time_keys",
+    "clock_keys",
 ];
 
 const TS: &str = r#"
@@ -71,6 +73,26 @@ domain = "../src/go/domain/domain.go"
 traces = "../src/go/svc/traces.txt"
 probe = "../src/go/svc/probe_test.go"
 skeletons = "../src/go/svc"
+"#;
+
+/// `sqlx` and `sqlc`, whose dialect [`project_of`] adds.
+const SQLX: &str = r#"
+[code.rust]
+domain = "../src/domain.rs"
+traces = "../tests/traces.txt"
+probe = "../tests/probe.rs"
+skeletons = "../src/svc"
+async = true
+stores = "sqlx"
+"#;
+
+const SQLC: &str = r#"
+[code.go]
+domain = "../src/go/domain/domain.go"
+traces = "../src/go/svc/traces.txt"
+probe = "../src/go/svc/probe_test.go"
+skeletons = "../src/go/svc"
+stores = "sqlc"
 "#;
 
 fn fixtures() -> PathBuf {
@@ -103,6 +125,8 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
     let name = model.replace('/', "-");
     let dir = std::env::temp_dir()
         .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+        // Two tests may have one model at one time.
+        .join(std::thread::current().name().unwrap_or("main"))
         .join(format!("{name}-{stores}-{}", languages.len()));
     let _ = std::fs::remove_dir_all(&dir);
     // A `.git` marks the project's top, so no rdra.toml above it applies.
@@ -120,6 +144,8 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
             if file.is_file()
                 && !name.starts_with("main.")
                 && !name.starts_with("raw.")
+                && !name.starts_with("rounding.")
+                && !name.starts_with("prepared.")
                 && ![
                     "keys.ts",
                     "numbered_ids.ts",
@@ -132,6 +158,12 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                 std::fs::copy(&file, dir.join(name)).unwrap();
             }
         }
+    }
+    if stores == "memory" {
+        let cargo =
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n";
+        std::fs::write(dir.join("Cargo.toml"), cargo).unwrap();
+        std::fs::write(dir.join("go.mod"), "module example.com/shop\n\ngo 1.26\n").unwrap();
     }
     std::fs::write(dir.join("src/lib.rs"), "pub mod domain;\npub mod svc;\n").unwrap();
     std::fs::copy(
@@ -151,6 +183,44 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
         env!("CARGO_BIN_EXE_rdra-ish"),
         &["codegen", "model", "--code"],
     );
+    dir
+}
+
+/// A project of `model` with the one table `table`, whose stores are over the database `dialect`.
+fn project_of(model: &str, dialect: &str, table: &str) -> PathBuf {
+    let sqlx = table == SQLX;
+    let name = if sqlx { "sqlx" } else { "sqlc" };
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-code-stores-{}", std::process::id()))
+        .join(format!("{model}-{name}-{dialect}-one"));
+    for d in ["model", ".git", "src/svc", "src/bin", "src/go/svc", "tests"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    let stores = fixtures().join("stores");
+    let files = if sqlx {
+        [
+            format!("sqlx/{dialect}/Cargo.toml"),
+            format!("sqlx/{dialect}/Cargo.lock"),
+        ]
+    } else {
+        [format!("{dialect}/go.mod"), format!("{dialect}/go.sum")]
+    };
+    for file in files {
+        let to = Path::new(&file).file_name().unwrap();
+        std::fs::copy(stores.join(&file), dir.join(to)).unwrap();
+    }
+    std::fs::write(dir.join("src/lib.rs"), "pub mod domain;\npub mod svc;\n").unwrap();
+    let from = fixtures().join(format!("{model}.rdra"));
+    std::fs::copy(from, dir.join("model/m.rdra")).unwrap();
+    let manifest = format!(
+        "[model]\nname = \"m\"\n{table}dialect = \"{dialect}\"\nconformance_states = 256\n"
+    );
+    std::fs::write(dir.join("model/rdra.toml"), manifest).unwrap();
+    let bin = env!("CARGO_BIN_EXE_rdra-ish");
+    run(&dir, bin, &["codegen", "model", "--code"]);
+    if !sqlx {
+        run(&dir.join("src/go/svc"), "sqlc", &["generate"]);
+    }
     dir
 }
 
@@ -318,7 +388,7 @@ fn a_store_that_swaps_columns_or_cuts_values_fails() {
     let grid = line("Grid");
     let keys = [("left", "right"), ("mid", "other")].map(|(a, b)| (grid, swap(grid, a, b)));
     let flat = line("Flat");
-    let (cents, fraction) = ("AS INTEGER), ?)", "'000000', 1, 6)");
+    let (cents, time) = ("AS INTEGER), ?)", "%H:%M:%S");
     let levy = line("Levy");
     let cut = [
         (levy, swap(levy, "price", "vat")),
@@ -326,7 +396,7 @@ fn a_store_that_swaps_columns_or_cuts_values_fails() {
             flat,
             flat.replace(cents, "AS INTEGER), CAST(? AS INTEGER))"),
         ),
-        (plan, plan.replacen(fraction, "'000000', 1, 0)", 1)),
+        (plan, plan.replacen(time, "00:00:00", 1)),
     ];
     for (line, broken) in swapped.into_iter().chain(keys).chain(cut) {
         assert_ne!(line, broken);
@@ -355,6 +425,106 @@ fn stores_find_a_row_by_another_text_of_its_key() {
         }
         let said = run(&dir, "node", &["--no-warnings", "src/ts/keys.ts"]);
         assert_eq!(said, KEYS, "{stores}");
+    }
+}
+
+/// Every store, in memory or not, gives back an amount with the digits of its column and a time with
+/// six, rounded alike, and knows a row and an event by a key it rounded.
+#[test]
+fn every_store_rounds_alike() {
+    if tools(&["cargo", "go", "tsc", "node"], CODEGEN) {
+        rounds("memory", &[TS, RUST, GO]);
+    }
+    if !drivers() {
+        return;
+    }
+    for stores in ["sqlite", "postgres"] {
+        rounds(stores, &[TS, RUST, GO]);
+        rounds(stores, &[SQLX]);
+        if tools(&["sqlc"], CODEGEN) {
+            rounds(stores, &[SQLC]);
+        }
+    }
+}
+
+/// Runs the program in each of `languages` over the stores of `stores`.
+fn rounds(stores: &str, languages: &[&str]) {
+    let kept = |l: &str| l.contains("stores = ");
+    let dir = match languages {
+        [one] if kept(one) => project_of("key_spellings", stores, one),
+        _ => project("key_spellings", stores, languages),
+    };
+    let from = fixtures().join("stores");
+    let write = |to: &str, text: &str| {
+        let to = dir.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text).unwrap();
+    };
+    let copy = |file: &str, to: &str| {
+        write(to, &std::fs::read_to_string(from.join(file)).unwrap());
+    };
+    let memory = stores == "memory";
+    if !memory {
+        export_schema(&dir, stores);
+    }
+    for language in languages {
+        let sqlx = *language == SQLX;
+        let (name, program, args): (&str, &str, &[&str]) = if *language == TS {
+            copy("rounding.ts", "src/ts/rounding.ts");
+            if memory {
+                let text = "import { memoryDb } from \"./svc/stores.ts\";\nexport const prepared = async () => memoryDb();\n";
+                write("src/ts/prepared.ts", text);
+            } else {
+                run(&dir, "npm", &["ci", "--silent", "--prefer-offline"]);
+                copy("prepared.ts", "src/ts/prepared.ts");
+                copy(&format!("{stores}/raw.ts"), "src/ts/raw.ts");
+            }
+            ("ts", "node", &["--no-warnings", "src/ts/rounding.ts"])
+        } else if *language == RUST || sqlx {
+            copy("rounding.rs", "src/bin/rounding/main.rs");
+            if sqlx {
+                copy("sqlx/prepared.rs", "src/bin/rounding/prepared.rs");
+            } else if memory {
+                let ready = "use std::future::{Future, ready};\nuse std::pin::pin;\nuse std::task::{Context, Waker};\nuse shop::svc::db::Database;\nmacro_rules! ran { ($call:expr) => { $call.unwrap() }; }\npub fn run(program: impl Future<Output = ()>) {\n    assert!(pin!(program).poll(&mut Context::from_waker(Waker::noop())).is_ready());\n}\npub fn prepared() -> impl Future<Output = Database> { ready(Database::default()) }\n";
+                write("src/bin/rounding/prepared.rs", ready);
+            } else {
+                copy("prepared.rs", "src/bin/rounding/prepared.rs");
+                copy(&format!("{stores}/raw.rs"), "src/bin/rounding/raw.rs");
+            }
+            (
+                "rust",
+                "cargo",
+                &["run", "--quiet", "--bin", "rounding", "--"],
+            )
+        } else {
+            copy("rounding.go", "src/go/cmd/main.go");
+            // Else `go run` prints what it downloads among what the program says.
+            run(&dir, "go", &["mod", "download"]);
+            if memory {
+                let text = "package main\n\nimport \"example.com/shop/src/go/svc\"\n\nfunc prepared() svc.Database { return svc.NewDatabase() }\n";
+                write("src/go/cmd/prepared.go", text);
+            } else {
+                copy("prepared.go", "src/go/cmd/prepared.go");
+                if *language == SQLC && stores == "postgres" {
+                    let driver = "package main\n\nimport _ \"github.com/jackc/pgx/v5/stdlib\"\n";
+                    write("src/go/cmd/driver.go", driver);
+                }
+            }
+            let driver = if stores == "sqlite" { "sqlite" } else { "pgx" };
+            ("go", "go", &["run", "./src/go/cmd", driver])
+        };
+        let said = if memory {
+            run(&dir, program, args)
+        } else {
+            let (url, before) =
+                database(&dir, stores, &format!("round_{name}_{}", languages.len()));
+            run(
+                &dir,
+                program,
+                &[args, &[url.as_str(), before.as_str()]].concat(),
+            )
+        };
+        assert_eq!(said, ROUNDED, "{stores}: {language}");
     }
 }
 
@@ -531,10 +701,7 @@ fn sqlc_passes_as_written(dialect: &str) {
         assert!(!said.contains("run `sqlc generate`"), "{said}");
         run(&dir, "go", &["vet", "./src/go/domain", "./src/go/svc/..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
-        // Those traces name rows by numbers, which are no times.
-        if model != "key_spellings" {
-            check_with_reads(&dir);
-        }
+        check_with_reads(&dir);
         if model == "reads" {
             broken_reads_fail(&[dir.join("src/go/svc/sqlcgen/reads.sql.go")], &|| {
                 let mut go = Command::new("go");
@@ -656,10 +823,7 @@ fn reylo_passes_as_written(dialect: &str) {
             _ => url,
         };
         std::fs::write(dir.join(".reylo.yaml"), format!("direct_url: {url}\n")).unwrap();
-        // Those traces name rows by numbers, which are no times.
-        if model != "key_spellings" {
-            check_with_reads(&dir);
-        }
+        check_with_reads(&dir);
         if model == "reads" {
             broken_reads_fail(&files_of(dir.join("src/ts/svc/sql/reads"), ".sql"), &|| {
                 let mut node = Command::new("node");
@@ -681,10 +845,17 @@ fn reylo_passes_as_written(dialect: &str) {
         };
         copy(&format!("stores/{program}"), "src/ts/main.ts");
         run(&dir, "tsc", &["-p", ".", "--runExternalCode"]);
-        let (url, before) = database(&dir, dialect, &format!("reylo_{named}"));
-        let main = ["--import", "reylo/register", "src/ts/main.ts"];
-        let args = [&main[..], &[&url, &before]].concat();
-        assert_eq!(run(&dir, "node", &args), expected);
+        let said = |program: &str| {
+            let (url, before) = database(&dir, dialect, &format!("reylo_{named}"));
+            let main = ["--import", "reylo/register", program];
+            run(&dir, "node", &[&main[..], &[&url, &before]].concat())
+        };
+        assert_eq!(said("src/ts/main.ts"), expected);
+        if model == "key_spellings" {
+            copy("stores/rounding.ts", "src/ts/rounding.ts");
+            copy("stores/prepared.ts", "src/ts/prepared.ts");
+            assert_eq!(said("src/ts/rounding.ts"), ROUNDED);
+        }
     }
 }
 
@@ -693,6 +864,15 @@ const SHOP: &str = "placed 1 2 3 4 5 6 7 8 9 10 11 12\n\
                     paid ok NotEnabled NotEnabled\n\
                     NotFound\n\
                     paid at 2026-12-25T00:30:00.250Z\n";
+
+/// What the programs of the rounding print.
+const ROUNDED: &str = "1.001 3 2026-11-07T09:00:00.123457Z\n\
+                       -1.001 -3 2027-01-01T00:00:00Z\n\
+                       1673.935 99 2027-01-01T00:00:00Z\n\
+                       0.000 0 2028-02-29T00:30:00Z\n\
+                       null 100 2026-11-07T09:00:00Z\n\
+                       true false 2.68 true\n\
+                       true false 2026-11-07T09:00:00.123457Z true\n";
 
 /// What the program of the keys prints: a second row of one key and a step run twice are refused.
 const KEYS: &str = "1: ok NotEnabled ok ok NotEnabled ok\n\

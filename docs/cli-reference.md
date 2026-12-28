@@ -442,7 +442,11 @@ does not compare (a counted trigger, a proposition, a clock no function reads).
 
 Ids are banded by entity: the `k`-th entity of the port numbers its rows from `100k + 1`
 (`Customer 1`, `Order 101`, `Shipment 201`), so a service that looks a row up by another
-entity's id finds none.
+entity's id finds none. A key that cannot hold the number has a value made from it: `101` is
+`2101-01-11` for a `Date`, `2101-01-11T00:00:00Z` for a `DateTime`, and `1.01` for a
+`Decimal(3, 2)`. A `Date` or `DateTime` key that a condition compares is the time the model holds
+there. A decimal with fewer digits than the number, such as `Decimal(2, 0)`, still gets the
+number: the generated stores' own test tables hold it, a table of yours may refuse it.
 A passing run means bounded conformance: under H1 to H5, the safety rules the model verified
 over tracked columns hold for runs driven through the port, with at most that many rows
 created per entity. It does not mean the service is equivalent to the model. When a BFS
@@ -1368,9 +1372,9 @@ if (page.ok && page.value.next !== null) {                                // nul
 - SQLite holds a `DateTime` as text and compares it as text. The generated stores write each one in UTC with
   six digits after the second (`2026-12-27T09:00:00.000000Z`), so a key, a sort and a range go by the time
   whatever the offset it was given with. SQL of your own that writes a `DateTime` has to use that form.
-- SQLite does not round an amount to the scale of its column. The stores of `"sqlx"`, `"sqlc"` and `"reylo"` do before
-  they write it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip
-  a row or repeat one.
+- SQLite does not round an amount to the scale of its column, so the generated stores do before they write
+  it. Round an amount that SQL of your own writes: a page that begins after a finer one can skip a row or
+  repeat one.
 
 `check --code=run` calls each of these functions in the test database, on rows made for the read, and
 compares what it returns with what the model says. It works the answer out without SQL. The rows
@@ -1421,6 +1425,10 @@ For every database:
   `StoreFailed`. The rows of one commit are written one after another, and PostgreSQL checks a unique
   index at each statement: a use case that moves a unique value from one row to another fails where
   the row that takes it is written before the row that gives it up.
+- Every generated store, in memory too, rounds alike what has more digits than the column holds: an
+  amount to the scale of its column, half a unit away from zero, and a time to six digits of a second. The
+  row the call returns has the values it was given until it is read again. PostgreSQL may round a time that is
+  exactly between two microseconds the other way.
 - SQLite has no exact decimal type: a `Money` or `Decimal` of more than 15 digits is rounded. The tables of
   `export --kind sql` refuse one past 1e308, which SQLite holds as `Inf` and no store can read back.
 - A commit writes a new row before the rows whose keys may name it, and deletes a row after them, as the

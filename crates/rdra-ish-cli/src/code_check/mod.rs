@@ -800,7 +800,6 @@ fn self_check(
     let set = mutants(
         text,
         &traces.one_row,
-        &traces.absent_id,
         &traces.guards,
         how.per_kind,
         how.seed,

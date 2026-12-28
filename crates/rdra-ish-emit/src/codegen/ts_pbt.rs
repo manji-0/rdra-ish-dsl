@@ -8,10 +8,10 @@
 
 use rdra_ish_core::lifecycle::Bounds;
 
-use super::conformance::{absent_id, TRACES_FORMAT};
+use super::conformance::{absent_number, is_numbered, TRACES_FORMAT};
 use super::ir::{
     Assigned, DomainModel, Field, FieldType, InputType, Limit, MarkDecl, OutKind, PortArg,
-    PortDecl, PortEntity, PortInput, PortMethod, Scalar, Track, SENSITIVE,
+    PortDecl, PortEntity, PortInput, PortMethod, RowIds, Scalar, Spelling, Track, SENSITIVE,
 };
 use super::{conformance, function_name, string_literal, writes, Lang};
 
@@ -62,15 +62,31 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
         string_literal(module)
     ));
     out.push_str(&format!(
-        "const FORMAT = {};\n\n/** An id no row has: past every entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
+        "const FORMAT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
-        absent_id(port),
         string_literal(replay)
     ));
     out.push_str(PRELUDE);
     print_ids(domain, port, &mut out);
-    print_model(domain, port, &skip, &mut out);
-    print_actions(domain, port, &skip, &mut out);
+    let mut model = String::new();
+    print_model(domain, port, &skip, &mut model);
+    print_actions(domain, port, &skip, &mut model);
+    // Each helper only where something reads it, for `noUnusedLocals`.
+    if model.contains("$notFound(") {
+        out.push_str(NOT_FOUND);
+    }
+    let ids = model.contains("$id(");
+    if ids || model.contains("$slots(") {
+        out.push_str(SLOTS);
+    }
+    if ids {
+        out.push_str(&format!(
+            "/** An id no row has: past every entity's band. */\nconst ABSENT = {};\n\n",
+            absent_number(port)
+        ));
+        out.push_str(ID_LIST);
+    }
+    out.push_str(&model);
     print_abstract(domain, port, &mut out);
     out.push_str(RUNTIME);
     Ok(Pbt {
@@ -124,21 +140,33 @@ if ($report.failure === null) {{
 
 /// The values a column of a key over several takes in generated calls.
 pub(super) enum PartValues {
-    /// The numbers of the slots, the first one's after this one: the ids of an entity's rows, or,
-    /// for a number or a text the model does not track, the value the traces give a row's slot.
+    /// The numbers of the slots, each spelled by the type of the column: the ids of an entity's
+    /// rows, or, for a column the model does not track, the value the traces give a row's slot.
     Slots(Band),
     /// Every value of the column, as the traces spell them.
     Values(Vec<String>),
 }
 
-/// The values of each column of the key `id_ty`; `None` for the id of a one-column key.
+/// The values of each column of the key `id_ty`; `None` for the id of a one-column key whose ids
+/// are the numbers of its rows.
 pub(super) fn key_parts(
     domain: &DomainModel,
     port: &PortDecl,
     id_ty: &str,
 ) -> Option<Vec<PartValues>> {
     let (k, _) = entity_of(domain, port, id_ty);
-    let parts = domain.id_parts(id_ty)?;
+    let ids = port.entities[k].ids;
+    let Some(parts) = domain.id_parts(id_ty) else {
+        if matches!(ids, RowIds::Tracked(..)) {
+            // Every time a state holds: the rows and the calls name the same ones.
+            let ty = FieldType::Id(id_ty.to_string());
+            let times = (0..=Bounds::STATES.int_max)
+                .map(|n| conformance::mark_text(domain, &ty, i64::from(n)));
+            return Some(vec![PartValues::Values(times.collect())]);
+        }
+        return (!matches!(ids.spelling(), Spelling::Digits { .. }))
+            .then(|| vec![PartValues::Slots(Band::of(ids))]);
+    };
     Some(
         parts
             .iter()
@@ -156,9 +184,7 @@ fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -
         .any(|(c, _)| c.wire == field.wire);
     match &field.ty {
         FieldType::Id(name) => PartValues::Slots(band(domain, port, name)),
-        FieldType::Scalar(Scalar::Int | Scalar::String | Scalar::Money | Scalar::Decimal)
-            if !tracked =>
-        {
+        _ if !tracked && is_numbered(field) => {
             PartValues::Slots(Band::of(port.entities[k].ids_in(&field.wire)))
         }
         ty => PartValues::Values(scalar_values(domain, ty, &field.limit)),
@@ -168,33 +194,40 @@ fn part_values(domain: &DomainModel, port: &PortDecl, k: usize, field: &Field) -
 /// An id no row has under a key whose columns take `parts`: a number no row has in each column
 /// that takes one, or `None` where none does.
 pub(super) fn absent_key(port: &PortDecl, parts: &[PartValues]) -> Option<String> {
-    if !parts.iter().any(|p| matches!(p, PartValues::Slots(_))) {
+    if !parts.iter().any(|p| matches!(p, PartValues::Slots(..))) {
         return None;
     }
     let texts: Vec<String> = parts
         .iter()
         .map(|p| match p {
-            PartValues::Slots(_) => absent_id(port).to_string(),
+            PartValues::Slots(band) => band.spelling.absent(absent_number(port)),
             PartValues::Values(values) => values.first().cloned().unwrap_or_default(),
         })
         .collect();
     Some(texts.join(","))
 }
 
-/// The ids of an entity's rows: the number before the first one's, the digits of each, and what
-/// follows them.
+/// The ids of an entity's rows, or the values of a column of a key: the number before the first
+/// one's, the digits of each, and what follows them; `spelling` says what is made of the digits.
 pub(super) struct Band {
     pub before: i64,
     pub width: usize,
     pub suffix: &'static str,
+    pub spelling: Spelling,
 }
 
 impl Band {
-    fn of(ids: super::ir::RowIds) -> Self {
+    fn of(ids: RowIds) -> Self {
+        let spelling = ids.spelling();
+        let (width, suffix) = match spelling {
+            Spelling::Digits { width, suffix } => (width, suffix),
+            _ => (1, ""),
+        };
         Band {
-            before: ids.first() - 1,
-            width: ids.width(),
-            suffix: ids.suffix(),
+            before: ids.first() - 1 + spelling.offset(),
+            width,
+            suffix,
+            spelling,
         }
     }
 }
@@ -245,10 +278,10 @@ pub(super) fn is_type_of(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool
             .any(|s| s.variants.iter().any(|v| v.name == ty))
 }
 
-/// The entities of `port` whose key is over several columns.
+/// The entities of `port` whose key is over several columns, or a time the model compares.
 pub(super) fn composite_entities(port: &PortDecl) -> Vec<&str> {
     (port.entities.iter())
-        .filter(|e| e.key.column().is_none())
+        .filter(|e| e.key.column().is_none() || matches!(e.ids, RowIds::Tracked(..)))
         .map(|e| e.entity.as_str())
         .collect()
 }
@@ -383,7 +416,7 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         names.join(", ")
     ));
     out.push_str("/** The id of a row of `entity`, as the traces spell it: a key over several columns is its columns, joined by `,`. */\n");
-    if names.is_empty() {
+    if port.entities.iter().all(|e| e.key.column().is_some()) {
         out.push_str(
             "function $idText(_entity: string, id: unknown): string {\n  return globalThis.String(id);\n}\n\n",
         );
@@ -1033,8 +1066,10 @@ fn print_actions(
         given.extend((!args.is_empty()).then(|| super::ts::args_value(&args)));
         let one_row = m.rows.len() == 1;
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: async (m, v) => {{\n      const r = await m.{prepare}({});\n      return r.ok ? {{ ok: true, value: (m2) => m2.{commit}(r.value) }} : r;\n    }},\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: ({}) => [{}],\n    keys: [{}],\n    creates: [{}],\n    clock: {clock},\n    loads: [{}],\n    prepare: async ({}) => {{\n      const r = await m.{prepare}({});\n      return r.ok ? {{ ok: true, value: (m2) => m2.{commit}(r.value) }} : r;\n    }},\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
+            // The slots, where a value depends on them.
+            if domains.iter().any(|d| d.contains("$slots(") || d.contains("$id(")) { "k" } else { "" },
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
@@ -1042,6 +1077,7 @@ fn print_actions(
                 .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
                 .collect::<Vec<_>>()
                 .join(", "),
+            if given.iter().any(|g| g.contains("$v(v,")) { "m, v" } else { "m" },
             given.join(", "),
         ));
     }
@@ -1136,7 +1172,19 @@ fn band_args(band: &Band) -> String {
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => format!("$slots({})", band_args(band)),
+        PartValues::Slots(band) => {
+            let slots = format!("$slots({})", band_args(band));
+            let date = "${n.slice(0, -2)}-0${n.slice(-2, -1)}-1${n.slice(-1)}";
+            match band.spelling {
+                Spelling::Digits { .. } => slots,
+                Spelling::Date => format!("{slots}.map((n) => `{date}`)"),
+                Spelling::DateTime => format!("{slots}.map((n) => `{date}T00:00:00Z`)"),
+                Spelling::Decimal(scale) => format!(
+                    "{slots}.map((n) => n.padStart({}, \"0\")).map((n) => `${{n.slice(0, -{scale})}}.${{n.slice(-{scale})}}`)",
+                    scale + 1
+                ),
+            }
+        }
         PartValues::Values(values) => {
             let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
             format!("[{}]", quoted.join(", "))
@@ -1219,7 +1267,7 @@ pub(super) fn input_values(domain: &DomainModel, input: &PortInput) -> Vec<Strin
         return values;
     }
     (input.marks.iter())
-        .map(|n| conformance::mark_text(&input.ty, *n))
+        .map(|n| conformance::mark_text(domain, &input.ty, *n))
         .collect()
 }
 
@@ -1285,10 +1333,6 @@ function $field(row: object, key: string): unknown {
   return undefined;
 }
 
-function $notFound(usecase: string, entity: string, id: unknown): d.Result<never, d.NotFound> {
-  return { ok: false, error: { kind: "NotFound", usecase, entity, id: $idText(entity, id) } };
-}
-
 /** Writes `text` to stderr where the runtime has a console. */
 function $stderr(text: string): void {
   console?.error?.(text);
@@ -1299,14 +1343,6 @@ const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 
 /** The column at `i` of an id over several columns, as the traces spell it. */
 export const $part = (id: string, i: number): string => id.split(",")[i] ?? "";
-
-/** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
-  $memo(`s ${band} ${width} ${slots} ${suffix}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1).padStart(width, "0") + suffix));
-
-/** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
-  $memo(`i ${band} ${width} ${slots} ${suffix}`, () => [...$slots(band, width, slots, suffix), globalThis.String(ABSENT)]);
 
 /** The ids of a key over several columns: every combination of its columns' values, and `absent`, which no row has. */
 export const $keys = (parts: readonly (readonly string[])[], ...absent: readonly string[]): readonly string[] =>
@@ -1422,6 +1458,27 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
     // @EVENTS
     return { ok: true, value: undefined };
   }
+
+"#;
+
+/// `$notFound`, for a model with a use case that loads a row.
+const NOT_FOUND: &str = r#"function $notFound(usecase: string, entity: string, id: unknown): d.Result<never, d.NotFound> {
+  return { ok: false, error: { kind: "NotFound", usecase, entity, id: $idText(entity, id) } };
+}
+
+"#;
+
+/// `$slots`, for a model with a row that its number names.
+const SLOTS: &str = r#"/** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
+const $slots = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
+  $memo(`s ${band} ${width} ${slots} ${suffix}`, () => globalThis.Array.from({ length: slots }, (_, i) => globalThis.String(band + i + 1).padStart(width, "0") + suffix));
+
+"#;
+
+/// `$id`, for a model with an id that is the number of its row.
+const ID_LIST: &str = r#"/** The ids a call can name for a row it loads: the slots, and one no row has. */
+const $id = (band: number, width: number, slots: number, suffix = ""): readonly string[] =>
+  $memo(`i ${band} ${width} ${slots} ${suffix}`, () => [...$slots(band, width, slots, suffix), globalThis.String(ABSENT)]);
 
 "#;
 

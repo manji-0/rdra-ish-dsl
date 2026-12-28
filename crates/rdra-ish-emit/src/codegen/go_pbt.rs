@@ -9,9 +9,9 @@
 //! service to the case. rapid is a test-only dependency: the domain package imports nothing
 //! new, and is the same with and without `--pbt`.
 
-use super::conformance::{absent_id, TRACES_FORMAT};
+use super::conformance::{absent_number, TRACES_FORMAT};
 use super::go::{from_row, key_of, local};
-use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
+use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod, Spelling};
 use super::ts_pbt::{
     absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
     key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, Band, PartValues,
@@ -138,7 +138,7 @@ fn print(
     out.push_str(&format!(
         "const (\n\tpbtFormat = {}\n\t// pbtAbsent is an id no row has: past the last entity's band.\n\tpbtAbsent = {}\n\t// pbtReplay is the command that replays a counterexample on stdin through the model, to tell\n\t// a wrong service from a wrong core.\n\tpbtReplay = {}\n)\n\n",
         string_literal(TRACES_FORMAT),
-        absent_id(port),
+        absent_number(port),
         string_literal(replay)
     ));
     print_model(domain, port, &skip, &mut out);
@@ -310,7 +310,7 @@ fn print_ids(domain: &DomainModel, port: &PortDecl, out: &mut String) {
         composite.join(", ")
     ));
     out.push_str("// pbtIDText is the id of a row, as the traces spell it: a key over several columns is its columns,\n// joined by `,`.\nfunc pbtIDText(id any) string {\n");
-    if !composite.is_empty() {
+    if port.entities.iter().any(|e| e.key.column().is_none()) {
         out.push_str("\tswitch key := id.(type) {\n");
         for e in port.entities.iter().filter(|e| e.key.column().is_none()) {
             let parts: Vec<String> = (e.key.parts.iter())
@@ -636,7 +636,16 @@ fn ids_call(band: &Band, absent: bool) -> String {
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => ids_call(band, false),
+        PartValues::Slots(band) => {
+            let slots = ids_call(band, false);
+            let spell = match band.spelling {
+                Spelling::Digits { .. } => return slots,
+                Spelling::Date => "pbtSpelledDay".to_string(),
+                Spelling::DateTime => "pbtSpelledInstant".to_string(),
+                Spelling::Decimal(scale) => format!("pbtSpelledDecimal({scale})"),
+            };
+            format!("pbtSpelled({slots}, {spell})")
+        }
         PartValues::Values(values) => string_list(values),
     }
 }
@@ -746,6 +755,36 @@ func pbtIds(band, width, slots int, suffix string, absent bool) []string {
 		out = append(out, strconv.Itoa(pbtAbsent))
 	}
 	return out
+}
+
+// pbtSpelled is ids, each in the text that spell gives it.
+func pbtSpelled(ids []string, spell func(string) string) []string {
+	out := make([]string, 0, len(ids)+1)
+	for _, id := range ids {
+		out = append(out, spell(id))
+	}
+	return out
+}
+
+// pbtSpelledDay is the day the digits n name: a year, and the last digits of a month and of a day.
+func pbtSpelledDay(n string) string {
+	at := len(n) - 2
+	return n[:at] + "-0" + n[at:at+1] + "-1" + n[at+1:]
+}
+
+// pbtSpelledInstant is the start of that day.
+func pbtSpelledInstant(n string) string {
+	return pbtSpelledDay(n) + "T00:00:00Z"
+}
+
+// pbtSpelledDecimal gives the digits of a number a point before the last scale of them.
+func pbtSpelledDecimal(scale int) func(string) string {
+	return func(n string) string {
+		for len(n) <= scale {
+			n = "0" + n
+		}
+		return n[:len(n)-scale] + "." + n[len(n)-scale:]
+	}
 }
 
 // pbtKeys is the ids of a key over several columns: every combination of its columns' values, and
