@@ -717,6 +717,15 @@ impl ReyloStore<'_> {
                 &format!("rows({all}).length === changes.length"),
             );
         }
+        for (f, q) in e.lookups.iter().zip(&many.lookups) {
+            let name = format!("{}Many", super::super::ts::finder(&f.wire));
+            let call = self.several(q, "values");
+            member(&name, "values", &every(call, e.guarded.contains(&f.wire)));
+        }
+        if let Some(q) = &many.hold {
+            let hold = self.several(q, "ids");
+            member("holdMany", "ids", &format!("{{\n    {hold};\n  }}"));
+        }
         out.push_str("});\n");
         out
     }

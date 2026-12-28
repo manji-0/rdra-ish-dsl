@@ -52,12 +52,18 @@ pub(super) struct Several {
     pub update: Option<SeveralQuery>,
     /// The next ids. Its one parameter is their number, as a text.
     pub next_ids: Option<TypedQuery>,
+    /// One per lookup of [`EntityStore::lookups`], by all of its values.
+    pub lookups: Vec<SeveralQuery>,
+    /// Holds rows as [`Statements::hold`] holds one.
+    pub hold: Option<SeveralQuery>,
 }
 
 pub(super) struct SeveralQuery {
     pub query: TypedQuery,
     /// What the texts of one row are of, in order.
     pub cells: Vec<Source>,
+    /// The column that the values of a lookup are of.
+    pub looked_up: Option<usize>,
 }
 
 impl Several {
@@ -68,8 +74,11 @@ impl Several {
             &self.insert,
             &self.reused,
             &self.update,
+            &self.hold,
         ];
-        (rows.into_iter().flatten().map(|q| &q.query)).chain(&self.next_ids)
+        (rows.into_iter().flatten().map(|q| &q.query))
+            .chain(&self.next_ids)
+            .chain(self.lookups.iter().map(|q| &q.query))
     }
 
     fn queries_mut(&mut self) -> impl Iterator<Item = &mut TypedQuery> {
@@ -79,8 +88,11 @@ impl Several {
             &mut self.insert,
             &mut self.reused,
             &mut self.update,
+            &mut self.hold,
         ];
-        (rows.into_iter().flatten().map(|q| &mut q.query)).chain(&mut self.next_ids)
+        (rows.into_iter().flatten().map(|q| &mut q.query))
+            .chain(&mut self.next_ids)
+            .chain(self.lookups.iter_mut().map(|q| &mut q.query))
     }
 }
 
@@ -733,6 +745,7 @@ impl EntityQueries<'_> {
             SeveralQuery {
                 query: b.done(format!("{}_{what}", self.name), cardinality, sql, result),
                 cells: cells.0,
+                looked_up: None,
             }
         };
         let returning = match self.wire {
@@ -742,8 +755,8 @@ impl EntityQueries<'_> {
         // A cell is a text already.
         let given =
             |c: &StoreColumn, at: &str| c.write.replacen("{}::text", "{}", 1).replace("{}", at);
-        let find = |what: &str, lock: &str| {
-            query(what, Some(self.row()), &|from, cells| {
+        let find = |what: &str, select: &str, result: Vec<ResultColumn>, lock: &str| {
+            query(what, Some(result), &|from, cells| {
                 let ids: Vec<String> = (self.key.iter().enumerate())
                     .map(|(i, c)| given(c, &cells.text(Source::Key(i))))
                     .collect();
@@ -765,11 +778,7 @@ impl EntityQueries<'_> {
                         )
                     }
                 };
-                format!(
-                    "{} WHERE {found}{}{lock}",
-                    parts.select,
-                    self.ordered(table)
-                )
+                format!("{select} WHERE {found}{}{lock}", self.ordered(table))
             })
         };
         let buried = |cells: &mut Cells, own: &dyn Fn(usize) -> Source| -> String {
@@ -789,9 +798,40 @@ impl EntityQueries<'_> {
             )
         };
         let own = |i: usize| Source::Column(self.place(&keys[i].wire));
+        let lookups = (self.e.lookups.iter())
+            .map(|f| {
+                let i = self.place(&f.wire);
+                let c = self.all[i];
+                let found = query(
+                    &format!("by_{}_many", f.wire),
+                    Some(self.row()),
+                    &|from, cells| {
+                        // An array, as for the ids.
+                        format!(
+                            "{} WHERE {table}.{} = ANY (ARRAY(SELECT {} FROM {from})){}{}",
+                            parts.select,
+                            c.name,
+                            given(c, &cells.text(Source::Value)),
+                            self.ordered(table),
+                            for_read(self.dialect)
+                        )
+                    },
+                );
+                SeveralQuery {
+                    looked_up: Some(i),
+                    ..found
+                }
+            })
+            .collect();
         Several {
-            load: batch.load.then(|| find("load_many", for_write(self.dialect))),
-            read: (batch.read && self.e.read).then(|| find("read_many", for_read(self.dialect))),
+            lookups,
+            hold: self.e.hold_many.then(|| {
+                let select = format!("SELECT {} FROM {table}", one(self.wire));
+                find("hold_many", &select, vec![found()], for_update(self.dialect))
+            }),
+            load: (batch.load)
+                .then(|| find("load_many", parts.select, self.row(), for_write(self.dialect))),
+            read: (batch.read && self.e.read).then(|| find("read_many", parts.select, self.row(), for_read(self.dialect))),
             insert: batch.insert.then(|| {
                 let result = parts.moved.map(|(_, moved)| vec![moved.clone()]);
                 query("insert_many", result, &|from, cells| {
@@ -1051,9 +1091,9 @@ pub(super) fn statements(
         "INSERT INTO {name} ({}) {source} ON CONFLICT ({keys}) DO NOTHING",
         names.join(", ")
     );
-    let several = match (dialect, e.batch) {
-        (Dialect::Postgres, Some(batch)) => q.several(
-            batch,
+    let several = match dialect {
+        Dialect::Postgres if e.several() => q.several(
+            e.batch.unwrap_or_default(),
             SeveralParts {
                 table: name,
                 select: &select,

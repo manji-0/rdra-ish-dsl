@@ -622,7 +622,7 @@ line that starts with `SQL cost:`. It names the rows and the column, so search f
 | The line says | What to do |
 |---|---|
 | A call reads every row of a table | Link the rows of the condition to the call's own by a key, or keep the count on a parent row |
-| Rows are looked up once for each row of another list | Keep the state the condition asks for nearer to the row the call loads |
+| Rows that another list names are loaded one by one | Keep the state the condition asks for nearer to the row the call loads |
 | A store locks a table against every other write | As for the first line: a key gives the store one row to lock |
 | Each further row looks up, loads or locks a row by itself | Take the condition off the line, or keep the calls short |
 

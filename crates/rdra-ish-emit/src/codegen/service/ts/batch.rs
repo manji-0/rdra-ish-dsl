@@ -1,6 +1,7 @@
 //! The stores of a call that adds several rows ([`super::super::batch`]), in TypeScript.
 
-use super::super::super::ts::{doc, key_of, property};
+use super::super::super::ir::Field;
+use super::super::super::ts::{doc, field_type, key_of, property};
 use super::super::super::{string_literal, type_ident};
 use super::super::batch::{by_text, Batch};
 use super::super::{ActionPlan, EntityStore, Member, Service};
@@ -13,9 +14,7 @@ pub(super) fn rows(e: &EntityStore<'_>) -> String {
 
 /// The members on several rows that the store of `e` may have.
 pub(in super::super) fn members(e: &EntityStore<'_>) -> Vec<Member> {
-    let Some(batch) = e.batch else {
-        return Vec::new();
-    };
+    let batch = e.batch.unwrap_or_default();
     let (id, row) = (&e.port.key.ty, &e.port.ty);
     let ids = [("ids", format!("readonly {id}[]"))];
     let found = format!("readonly {row}[]");
@@ -61,7 +60,60 @@ pub(in super::super) fn members(e: &EntityStore<'_>) -> Vec<Member> {
             "boolean",
         ));
     }
+    for f in &e.lookups {
+        let find = finder(&f.wire);
+        out.push(Member::new(
+            &format!("Every row whose `{}` is one of the values, in one statement, held as `{find}` holds them. A store without it runs `{find}` for each value.", f.wire),
+            &format!("{find}Many"),
+            &[("values", format!("readonly {}[]", field_type(&f.ty)))],
+            &found,
+        ));
+    }
+    if e.hold_many {
+        out.push(Member::new(
+            &super::super::hold_many_doc("hold"),
+            "holdMany",
+            &ids,
+            "void",
+        ));
+    }
     out
+}
+
+/// `$lookedUp`, for a service that looks rows up below each row of a list, and `$holdAll`, for one
+/// that holds the rows of a list.
+pub(super) fn print_of_lists(service: &Service<'_>, out: &mut String) {
+    if service.entities.iter().any(|e| !e.lookups.is_empty()) {
+        out.push_str(LOOKED_UP);
+    }
+    if service.entities.iter().any(|e| e.hold_many) {
+        out.push_str(HOLD_ALL);
+    }
+}
+
+/// Holds the rows of the store `at` with the ids of the list `ids`.
+pub(super) fn hold_all(at: &str, ids: &str) -> String {
+    format!("$holdAll({ids}, (id) => {at}.hold?.(id), (ids) => {at}.holdMany?.(ids))")
+}
+
+/// The rows of the store `at` of `e` whose `f` is one of the list `values`.
+pub(super) fn looked_up(f: &Field, at: &str, values: &str) -> String {
+    let find = finder(&f.wire);
+    format!(
+        "$lookedUp({values}, (value) => {at}.{find}(value), (values) => {at}.{find}Many?.(values))"
+    )
+}
+
+/// What the check of a store adds for the lookups by several values: a member of each finder, and
+/// the step on it.
+pub(super) fn looked_up_checks(service: &Service<'_>) -> (&'static str, &'static str) {
+    match service.entities.iter().any(|e| !e.lookups.is_empty()) {
+        true => (
+            "; findMany?: (stores: @Stores<E>, rows: readonly Row[]) => Promise<Result<readonly Row[], E> | undefined>",
+            CHECK_LOOKED_UP,
+        ),
+        false => ("", ""),
+    }
 }
 
 /// `$batched`, for a service with a call that adds several rows.
@@ -187,7 +239,13 @@ fn store(domain: &DomainModel, e: &EntityStore<'_>, batch: Batch, binding: &str)
     }
     if e.hold {
         members.push_str(&format!(
-            "    hold: (id) => {binding}.hold(id, () => {at}.hold?.(id)),\n"
+            "    hold: (id) => {binding}.hold([id], () => {at}.hold?.(id)),\n"
+        ));
+    }
+    if e.hold_many {
+        members.push_str(&format!(
+            "    holdMany: (ids) => {binding}.hold(ids, (ids) => {}),\n",
+            hold_all(&at, "ids")
         ));
     }
     for f in &e.finders {
@@ -200,6 +258,13 @@ fn store(domain: &DomainModel, e: &EntityStore<'_>, batch: Batch, binding: &str)
         } else {
             format!("    {find}: (value) => pending.after(() => {at}.{find}(value)),\n")
         });
+    }
+    for f in &e.lookups {
+        members.push_str(&format!(
+            "    {}Many: (values) => pending.after(() => {}),\n",
+            finder(&f.wire),
+            looked_up(f, &at, "values")
+        ));
     }
     members.push_str(&format!(
         "    all: () => {binding}.find(\"all\", () => {at}.all(), () => true),\n    insert: async (row) => ({{ ok: true, value: {binding}.insert(row) }}),\n"
@@ -230,7 +295,10 @@ fn store(domain: &DomainModel, e: &EntityStore<'_>, batch: Batch, binding: &str)
 /// row `r` has the id `id`.
 pub(super) fn checks(e: &EntityStore<'_>, at: &str, id: &str) -> String {
     let mut out = String::new();
-    for m in members(e) {
+    // The last are the lookups, which are beside the ones by one value in `finders`, and
+    // `holdMany`: what a lock does shows between two transactions alone.
+    let several = members(e).len() - e.lookups.len() - usize::from(e.hold_many);
+    for m in members(e).into_iter().take(several) {
         out.push_str(&match (m.name.as_str(), e.port.key.column()) {
             ("loadMany" | "readMany", _) => {
                 format!("    {0}: async (s, rs) => {at}.{0}?.(rs.map((r) => {id})),\n", m.name)
@@ -466,14 +534,13 @@ function $rows<Id, Row, From, E>(pending: $Pending<E>, store: $RowStore<Id, Row,
       }
       return { ok: true, value: rows };
     },
-    hold: async (id: Id, ask: () => $Ran<void, E> | undefined): $Ran<void, E> => {
-      const key = store.key(id);
+    hold: async (ids: readonly Id[], ask: (ids: readonly Id[]) => $Ran<void, E> | undefined): $Ran<void, E> => {
       // No other transaction sees a row this one created.
-      if (locks.has(key) || of(id)?.write === "insert") {
-        return { ok: true, value: undefined };
+      const free = ids.filter((id) => !locks.has(store.key(id)) && of(id)?.write !== "insert");
+      for (const id of free) {
+        locks.add(store.key(id));
       }
-      locks.add(key);
-      return (await ask()) ?? { ok: true, value: undefined };
+      return (free.length === 0 ? undefined : await ask(free)) ?? { ok: true, value: undefined };
     },
     insert: (row: Row): boolean => {
       const key = store.key(store.id(row));
@@ -527,6 +594,53 @@ function $rows<Id, Row, From, E>(pending: $Pending<E>, store: $RowStore<Id, Row,
 
 "#;
 
+const LOOKED_UP: &str = r#"/** The rows that a lookup by each of `values` finds: by one statement, `many`, where the store has it. */
+async function $lookedUp<Value, Row, E>(
+  values: readonly Value[],
+  one: (value: Value) => Promise<Result<readonly Row[], E>>,
+  many: (values: readonly Value[]) => Promise<Result<readonly Row[], E>> | undefined,
+): Promise<Result<readonly Row[], E>> {
+  const each = [...new Set(values)];
+  const found = each.length > 1 ? await many(each) : undefined;
+  if (found !== undefined) {
+    return found;
+  }
+  const rows: Row[] = [];
+  for (const value of each) {
+    const r = await one(value);
+    if (!r.ok) {
+      return r;
+    }
+    for (const row of r.value) {
+      rows.push(row);
+    }
+  }
+  return { ok: true, value: rows };
+}
+
+"#;
+
+const HOLD_ALL: &str = r#"/** Holds the row of each of `ids`: by one statement, `many`, where the store has it. */
+async function $holdAll<Id, E>(
+  ids: readonly Id[],
+  one: (id: Id) => Promise<Result<void, E>> | undefined,
+  many: (ids: readonly Id[]) => Promise<Result<void, E>> | undefined,
+): Promise<Result<void, E>> {
+  const held = ids.length > 1 ? await many(ids) : undefined;
+  if (held !== undefined) {
+    return held;
+  }
+  for (const id of ids) {
+    const r = await one(id);
+    if (r?.ok === false) {
+      return r;
+    }
+  }
+  return { ok: true, value: undefined };
+}
+
+"#;
+
 /// What the check of a store takes of the members on several rows.
 pub(super) const CHECK_MEMBERS: &str = r#"  /** The members on several rows that a call of the model uses; a store may leave them out. */
   loadMany?: (stores: @Stores<E>, rows: readonly Row[]) => Promise<Result<readonly Row[], E> | undefined>;
@@ -535,6 +649,14 @@ pub(super) const CHECK_MEMBERS: &str = r#"  /** The members on several rows that
   updateMany?: (stores: @Stores<E>, changes: readonly Readonly<{ row: Row; from: State }>[]) => Promise<Result<boolean, E> | undefined>;
   /** `rows` with ids the store numbers. */
   numberMany?: (stores: @Stores<E>, rows: readonly Row[]) => Promise<Result<readonly Row[], E> | undefined>;
+"#;
+
+const CHECK_LOOKED_UP: &str = r#"    const { findMany } = f;
+    if (findMany !== undefined) {
+      const asked = c.rows.slice(1);
+      const want = many(c.rows.filter((r) => f.value(r) !== null && asked.some((a) => f.value(a) === f.value(r))));
+      await step<readonly Row[] | null>(`${f.name}Many`, async (s) => (await findMany(s, asked)) ?? { ok: true, value: null }, (r) => (r === null ? want : many(r)), want);
+    }
 "#;
 
 pub(super) const CHECK_SEVERAL: &str = r#"  /** Runs a member on several rows, or nothing where the store has none. */

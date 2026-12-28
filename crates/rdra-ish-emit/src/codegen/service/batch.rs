@@ -105,14 +105,16 @@ pub(super) fn costs(
         .collect()
 }
 
-/// Whether there may be more than one row of `from`.
-fn several(a: &ActionPlan<'_>, from: &super::From) -> bool {
-    let super::From::List(l) = from else {
-        return false;
-    };
-    match a.lists[*l].sources.as_slice() {
-        [Source::Key { from, .. }] => several(a, from),
-        _ => true,
+impl ActionPlan<'_> {
+    /// Whether there may be more than one row of `from`.
+    pub(super) fn several(&self, from: &super::From) -> bool {
+        let super::From::List(l) = from else {
+            return false;
+        };
+        match self.lists[*l].sources.as_slice() {
+            [Source::Key { from, .. }] => self.several(from),
+            _ => true,
+        }
     }
 }
 
@@ -134,7 +136,7 @@ fn reads_more(
             e.whole
         }
         Source::Key { from, value } => {
-            if several(a, from) {
+            if a.several(from) {
                 out.push(format!(
                     "the {of} rows that `{}` of the {} rows names are loaded one by one, a statement each.",
                     value.wire,
@@ -143,15 +145,7 @@ fn reads_more(
             }
             false
         }
-        Source::Column { column, from, .. } => {
-            if several(a, from) {
-                out.push(format!(
-                    "the {of} rows are looked up by `{column}` once for each {} row, a statement each.",
-                    a.entity_of(*from)
-                ));
-            }
-            e.guarded.contains(column)
-        }
+        Source::Column { column, .. } => e.guarded.contains(column),
     };
     if locked {
         out.push(format!(
@@ -176,7 +170,7 @@ fn per_row(domain: &DomainModel, service: &Service<'_>, a: &ActionPlan<'_>) -> V
             }
             if *held {
                 out.push(format!(
-                    "each further {child} row locks the {} rows its conditions read, one statement a row.",
+                    "each further {child} row locks the {} rows its conditions read, one statement for those the call has not locked yet.",
                     l.entity
                 ));
             }
