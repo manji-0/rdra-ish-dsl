@@ -1817,7 +1817,7 @@ fn local_value(
     let mut side = |o: &Operand, some: &str| {
         let (at, wrapped) = match o {
             Operand::Field { row, field } => (read(*row, field), field.wrapped),
-            Operand::Input { input: i, .. } => input(*i),
+            Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
             Operand::Local { name, .. } => (ident(name), false),
             Operand::Number { n, .. } if whole => return n.to_string(),
             Operand::Number { n, .. } => return format!("\"{n}\""),
@@ -2626,7 +2626,7 @@ fn expr(
         Expr::Compare { left, op, right } => {
             let at = |o: &Operand| match o {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
-                Operand::Input { input: i, .. } => input(*i),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
                 Operand::Number { n, ty } => (number_rust(*n, *ty), false),
                 Operand::Local { name, .. } => (ident(name), false),
             };
@@ -2673,7 +2673,7 @@ fn expr(
         } => {
             let (at, wrapped) = match of {
                 Operand::Field { row: r, field } => (place(r, field), field.wrapped),
-                Operand::Input { input: i, .. } => input(*i),
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
                 Operand::Number { .. } | Operand::Local { .. } => {
                     unreachable!("a condition is on a column's value")
                 }

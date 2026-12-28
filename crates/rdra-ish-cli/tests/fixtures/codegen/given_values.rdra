@@ -1,0 +1,113 @@
+// Conditions on the value the caller gives a column that the step updates, `given(E.col)`:
+// against the value before the step, another column of the row (numbers, times, an enum and
+// `Bool`), a column of its parent, a literal, a list and null, and as the `.when` of a
+// transition and of a written value (codegen_builds.rs, codegen_differential.rs,
+// codegen_pbt.rs, codegen_pbt_go.rs, codegen_pbt_rust.rs, codegen_replay.rs).
+variation Grade "Grade" {
+  low "Low"
+  mid "Middle"
+  high "High"
+}
+
+entity House "House" {
+  id: Int @pk
+  most: Int @default(3)
+}
+
+entity Lot "Lot" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open) @end(closed)
+  price: Int @default(0)
+  reserve: Int @default(2)
+  hot: Bool @default(false)
+}
+
+entity Card "Card" {
+  id: Int @pk
+  fee: Money @default(1)
+  grade: Grade
+  second: Grade @null
+  flag: Bool @default(false)
+  note: String @null
+}
+
+entity Shift "Shift" {
+  id: Int @pk
+  started: DateTime
+  ended: DateTime @null
+}
+
+relate(Lot, House, N:1)
+
+usecase OpenHouse "Open the house"
+usecase Enter "Enter a lot"
+usecase Raise "Raise the price"
+usecase Settle "Settle at a price"
+usecase Mark "Mark by the price"
+usecase Issue "Issue a card"
+usecase Regrade "Grade again"
+usecase Flip "Flip the flag"
+usecase Annotate "Write a note"
+usecase ClockIn "Clock in"
+usecase ClockOut "Clock out"
+
+creates(OpenHouse, House)
+creates(Enter, Lot)
+updates(Raise, Lot)
+chooses(Raise, Lot.price)
+chooses(Settle, Lot.price)
+transitions(Settle, Lot.status, open -> closed).when(Enough)
+chooses(Mark, Lot.price)
+sets(Mark, Lot.hot == true).when(Enough)
+sets(Mark, Lot.hot == false).when(TooLow)
+creates(Issue, Card)
+chooses(Regrade, Card.grade)
+chooses(Regrade, Card.fee)
+chooses(Flip, Card.flag)
+chooses(Flip, Card.second)
+chooses(Annotate, Card.note)
+creates(ClockIn, Shift)
+chooses(ClockIn, Shift.started)
+chooses(ClockOut, Shift.ended)
+
+condition Higher "Higher than the price now, on an open lot"
+holds(Higher, Lot.status == open, given(Lot.price) > Lot.price)
+applies_to(Higher, Raise)
+
+condition UnderMost "At most what the house takes"
+holds(UnderMost, House.most >= given(Lot.price))
+applies_to(UnderMost, Raise)
+
+condition Enough "Reaches the reserve"
+holds(Enough, given(Lot.price) >= Lot.reserve)
+
+condition TooLow "Below the reserve"
+holds(TooLow, given(Lot.price) < Lot.reserve)
+
+condition Open "Not closed yet"
+holds(Open, Lot.status == open)
+applies_to(Open, Mark)
+
+condition Up "A better grade than low, and not the grade it has"
+holds(Up, given(Card.grade) in (mid, high), given(Card.grade) != Card.grade)
+applies_to(Up, Regrade)
+
+condition Paid "A fee"
+holds(Paid, given(Card.fee) >= 1)
+applies_to(Paid, Regrade)
+
+condition Turned "The other flag, and the second grade is the grade"
+holds(Turned, given(Card.flag) != Card.flag, given(Card.second) == Card.grade)
+applies_to(Turned, Flip)
+
+condition Written "Some note"
+holds(Written, given(Card.note) != null)
+applies_to(Written, Annotate)
+
+condition Later "Ends after it started, and only once"
+holds(Later, Shift.ended == null, given(Shift.ended) > Shift.started)
+applies_to(Later, ClockOut)
+
+forbidden(Lot, Lot.status == closed, Lot.price < reserve)
+forbidden(Card, Card.fee == 0)
+invariant(Shift).when(ended != null).then(ended > started)

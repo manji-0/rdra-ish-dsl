@@ -800,6 +800,9 @@ fn format_operand(operand: &Operand) -> String {
         Operand::QualifiedColumn(column) => {
             format!("{}.{}", format_qref(&column.entity), column.column)
         }
+        Operand::Given(column) => {
+            format!("given({}.{})", format_qref(&column.entity), column.column)
+        }
         Operand::IntLit(value) => value.clone(),
         Operand::Now => "now".to_string(),
         Operand::Values(values) => format!("({})", values.join(", ")),

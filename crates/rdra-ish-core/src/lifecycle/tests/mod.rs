@@ -49,6 +49,7 @@ mod effects;
 mod events;
 mod explored;
 mod frontend;
+mod given;
 mod guard_quantifiers;
 mod guards;
 mod havoc;

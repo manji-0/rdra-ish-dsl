@@ -302,7 +302,7 @@ pub(crate) fn resolve_comparison(
             }
             CmpRhs::Column(rhs_name.clone())
         }
-        Operand::QualifiedColumn(qcol) => {
+        Operand::QualifiedColumn(qcol) | Operand::Given(qcol) => {
             let Some(q_entity) = qref_id(&qcol.entity) else {
                 push_error_cmp(
                     ctx,

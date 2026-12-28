@@ -295,7 +295,7 @@ fn collect_expr_references<'a>(expr: &'a Expr, refs: &mut Typed<'a>) {
         Expr::Cmp(cmp) => {
             let amount = cmp.offset.as_ref().map(|o| &o.amount);
             for operand in [&cmp.lhs, &cmp.rhs].into_iter().chain(amount) {
-                if let Operand::QualifiedColumn(col) = operand {
+                if let Operand::QualifiedColumn(col) | Operand::Given(col) = operand {
                     refs.push((&col.entity, Some(ENTITY)));
                 }
             }
@@ -374,6 +374,26 @@ mod tests {
     fn refs_of(ast: &Ast, target: &SymbolTarget) -> Vec<Span> {
         let (model, _) = rdra_ish_core::build_model(ast);
         find_symbol_references(&model, 0, ast, target)
+    }
+
+    #[test]
+    fn the_entity_of_a_given_value_is_a_reference() {
+        let src = r#"entity Lot "l" { id: Int @pk  price: Int }
+usecase Raise "r"
+chooses(Raise, Lot.price)
+condition Up "u"
+holds(Up, given(Lot.price) > Lot.price)
+applies_to(Up, Raise)
+"#;
+        let (ast, errs) = parse(src);
+        assert!(errs.is_empty(), "{errs:?}");
+        let target = SymbolTarget {
+            kind: "entity".to_string(),
+            id: "Lot".to_string(),
+        };
+        let refs = refs_of(&ast, &target);
+        assert!(refs.iter().all(|r| &src[r.clone()] == "Lot"), "{refs:?}");
+        assert_eq!(refs.len(), 2, "{refs:?}");
     }
 
     /// An actor and an entity of one name (#689): each reference is the one the analysis

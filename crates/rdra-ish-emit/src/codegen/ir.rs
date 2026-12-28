@@ -880,6 +880,11 @@ pub enum Operand {
         nullable: bool,
         ty: Scalar,
     },
+    /// One value of an enum the caller chooses.
+    Choice {
+        input: usize,
+        nullable: bool,
+    },
     /// A number of the model, written as the type of the other side.
     Number {
         n: i64,
@@ -897,19 +902,21 @@ impl Operand {
     pub fn nullable(&self) -> bool {
         match self {
             Operand::Field { field, .. } => field.nullable,
-            Operand::Input { nullable, .. } | Operand::Local { nullable, .. } => *nullable,
+            Operand::Input { nullable, .. }
+            | Operand::Choice { nullable, .. }
+            | Operand::Local { nullable, .. } => *nullable,
             Operand::Number { .. } => false,
         }
     }
 
-    /// The type of its value; `None` for a key.
+    /// The type of its value; `None` for a key and for a value of an enum.
     pub fn scalar(&self) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => match field.ty {
                 FieldType::Scalar(s) => Some(s),
-                FieldType::Id(_) => None,
-                _ => unreachable!("a comparison reads a field of type {:?}", field.ty),
+                FieldType::Id(_) | FieldType::Enum(_) => None,
             },
+            Operand::Choice { .. } => None,
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
@@ -920,9 +927,19 @@ impl Operand {
     pub fn compared(&self, domain: &DomainModel) -> Option<Scalar> {
         match self {
             Operand::Field { field, .. } => domain.scalar(&field.ty),
+            Operand::Choice { .. } => None,
             Operand::Input { ty, .. } | Operand::Number { ty, .. } | Operand::Local { ty, .. } => {
                 Some(*ty)
             }
+        }
+    }
+
+    /// Whether it holds a value of an enum.
+    pub fn is_enum(&self) -> bool {
+        match self {
+            Operand::Field { field, .. } => matches!(field.ty, FieldType::Enum(_)),
+            Operand::Choice { .. } => true,
+            _ => false,
         }
     }
 
@@ -931,7 +948,7 @@ impl Operand {
     }
 
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
-        matches!(self, Operand::Input { input, .. } if *input == i)
+        matches!(self, Operand::Input { input, .. } | Operand::Choice { input, .. } if *input == i)
     }
 }
 
@@ -1127,7 +1144,10 @@ impl Expr {
             (Expr::IsNull { row, field }, Operand::Field { row: r, field: f }) => {
                 row == r && field == f
             }
-            (Expr::InputIsNull { input }, Operand::Input { input: i, .. }) => input == i,
+            (
+                Expr::InputIsNull { input },
+                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. },
+            ) => input == i,
             (Expr::LocalIsNull { name }, Operand::Local { name: n, .. }) => name == n,
             _ => false,
         };

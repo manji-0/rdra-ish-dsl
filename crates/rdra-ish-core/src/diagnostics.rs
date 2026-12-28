@@ -640,6 +640,14 @@ pub enum RdraError {
         hint: String,
     },
 
+    #[error("condition {condition} reads given({entity}.{col}), and {usecase}, which it guards, takes no value for {entity}.{col}\n  hint: write `chooses({usecase}, {entity}.{col})` for the caller to give the value, or compare `{entity}.{col}` itself, the value before the step")]
+    GivenNotTaken {
+        condition: String,
+        usecase: String,
+        entity: String,
+        col: String,
+    },
+
     #[error("{usecase} both chooses and sets {entity}.{col}\n  hint: keep `chooses({usecase}, {entity}.{col})` for the actor to pick the value, or `sets` to fix it, not both")]
     ChoosesAndSets {
         usecase: String,

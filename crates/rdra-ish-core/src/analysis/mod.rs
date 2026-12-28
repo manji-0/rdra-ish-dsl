@@ -104,6 +104,7 @@ pub fn build_model_layered(
     condition::check_write_guards(&mut model, &mut diags);
     constraint::resolve_rule_guards(&mut model, &mut diags);
     condition::check_choices(&model, &mut diags);
+    condition::check_givens(&model, &mut diags);
     resolve_foreign_keys(&mut model, &mut diags);
     condition::check_choice_keys(&model, &mut diags);
     check_key_column_sets(&model, &mut diags);

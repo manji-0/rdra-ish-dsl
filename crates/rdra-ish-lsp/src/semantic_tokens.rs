@@ -157,7 +157,7 @@ fn tokenize_expr(source: &str, raw: &mut Vec<RawToken>, expr: &Expr) {
 }
 
 fn visit_operand(source: &str, raw: &mut Vec<RawToken>, operand: &Operand) {
-    if let Operand::QualifiedColumn(col) = operand {
+    if let Operand::QualifiedColumn(col) | Operand::Given(col) = operand {
         tokenize_qref(source, raw, &col.entity);
         push_token(
             source,

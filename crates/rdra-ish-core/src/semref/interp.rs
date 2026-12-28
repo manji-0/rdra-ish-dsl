@@ -2168,6 +2168,9 @@ impl Reader<'_> {
 
     /// A comparison of a multi-entity form, and the entity it reads.
     fn cross(&self, ents: &[Ent], c: &CrossEntityCondition) -> Result<(usize, Expr), Why> {
+        if c.columns().any(|c| c.given) {
+            return out("a condition on a given value");
+        }
         Ok(match c {
             CrossEntityCondition::Equals { column, value } => {
                 let e = self.ent_of[&column.entity];

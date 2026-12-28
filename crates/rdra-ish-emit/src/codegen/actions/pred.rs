@@ -220,6 +220,18 @@ pub(super) fn atom(
     if let Some(e) = keys_atom(ts, lhs, op, rhs, rows, bind, quant)? {
         return Ok(e);
     }
+    if let Some(e) = values_atom(ts, lhs, op, rhs, rows, bind, quant) {
+        return Ok(e);
+    }
+    // Of two types, or the state a row is in: equal when one value is in both.
+    if let Some(same) = same_value(ts, lhs, rhs) {
+        let e = expr(ts, &same, rows, bind, quant)?;
+        return match op {
+            TsCmp::Eq => Ok(e),
+            TsCmp::Ne => Ok(Expr::Not(Box::new(e))),
+            _ => Err(unsupported()),
+        };
+    }
     let Term::Slot { var, at } = lhs else {
         return Err(unsupported());
     };
@@ -341,6 +353,89 @@ pub(super) fn atom(
         }
         _ => Err(unsupported()),
     }
+}
+
+/// `lhs == rhs` or `lhs != rhs` of two columns of one enum, or two of `Bool`, each a field or
+/// the value the caller gives. `None` for an atom of another form.
+fn values_atom(
+    ts: &TransitionSystem,
+    lhs: &Term,
+    op: TsCmp,
+    rhs: &Term,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &Option<&mut Quant<'_>>,
+) -> Option<Expr> {
+    let side = |t: &Term| -> Option<(Operand, FieldType)> {
+        let Term::Slot { var, at } = t else {
+            return None;
+        };
+        let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+            return None;
+        };
+        let (operand, ty) = if let At::Next(_) = at {
+            let (input, decl) = (quant.as_deref()?.next_input)(*var)?;
+            let InputType::Value(ty) = decl.ty else {
+                return None;
+            };
+            let nullable = decl.nullable;
+            let operand = match ty {
+                FieldType::Scalar(ty) => Operand::Input {
+                    input,
+                    nullable,
+                    ty,
+                },
+                _ => Operand::Choice { input, nullable },
+            };
+            (operand, ty)
+        } else {
+            let (row, _, decl) = resolve(*at, rows, bind, quant)?;
+            let field = decl.fields.iter().find(|f| f.wire == *column)?.clone();
+            let ty = field.ty.clone();
+            (Operand::Field { row, field }, ty)
+        };
+        let of_values = matches!(ty, FieldType::Enum(_) | FieldType::Scalar(Scalar::Bool));
+        of_values.then_some((operand, ty))
+    };
+    let ((left, l), (right, r)) = (side(lhs)?, side(rhs)?);
+    (l == r && matches!(op, TsCmp::Eq | TsCmp::Ne)).then(|| Expr::Compare {
+        left,
+        op: ir_op(op),
+        right,
+    })
+}
+
+/// `lhs == rhs` of two columns of names or `Bool`, as a comparison of both with each value, null
+/// among them where both can be null. `None` for an atom of another form, or of two value sets.
+fn same_value(ts: &TransitionSystem, lhs: &Term, rhs: &Term) -> Option<Pred> {
+    let column = |t: &Term| match t {
+        Term::Slot { var, .. } if matches!(ts.var(*var).kind, VarKind::Column { .. }) => {
+            Some(&ts.var(*var).domain)
+        }
+        _ => None,
+    };
+    let (l, r) = (column(lhs)?, column(rhs)?);
+    // The number each side holds for one value differs where one alone can be null.
+    let numbers = |d: &Domain| -> Option<Vec<(Option<String>, Value)>> {
+        let all = (0..d.size(ts)).map(Value::at);
+        match d {
+            Domain::Enum(_) | Domain::NullableEnum(_) => {
+                Some(all.map(|v| (d.name(v).map(str::to_string), v)).collect())
+            }
+            Domain::Bool | Domain::NullableBool => Some(
+                all.map(|v| (d.truth(v).map(|b| b.to_string()), v))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    };
+    let (ls, rs) = (numbers(l)?, numbers(r)?);
+    let is = |t: &Term, v: Value| Pred::Cmp(t.clone(), TsCmp::Eq, Term::Lit(v));
+    let pairs = ls.iter().filter_map(|(name, v)| {
+        let (_, w) = rs.iter().find(|(other, _)| other == name)?;
+        Some(Pred::And(vec![is(lhs, *v), is(rhs, *w)]))
+    });
+    Some(Pred::Or(pairs.collect()))
 }
 
 /// `lhs == rhs` or `lhs != rhs` of two keys to one parent: a comparison of the two key
