@@ -191,6 +191,8 @@
 
 ### Fixed
 
+- The Go code of `codegen --conformance` compiles for a model whose use cases all get no function, and the test
+  of `--pbt` for one where some do, or where an entity has the name of a list of run marks.
 - The check of the stores at `check --code=run` fails a store that drops the cents of an amount or the
   time of a `DateTime`, or that takes a column for another of its type. Its rows held whole numbers
   and one number in every column, so both passed.

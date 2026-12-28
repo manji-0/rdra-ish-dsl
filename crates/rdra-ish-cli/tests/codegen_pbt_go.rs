@@ -798,6 +798,13 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         ),
         ("nullable-inputs", fixtures().join("nullable_inputs.rdra")),
         ("caller-values", fixtures().join("caller_values.rdra")),
+        // A use case with no function, whose contract asks for an entry point.
+        (
+            "composite-foreign-key",
+            fixtures().join("composite_foreign_key.rdra"),
+        ),
+        // An entity named as the list of a use case's run marks.
+        ("own-names", fixtures().join("own_names.rdra")),
         ("ec-site", repo().join("samples/ec-site")),
     ] {
         let dir = model_project(name, &model, &proxy, None);

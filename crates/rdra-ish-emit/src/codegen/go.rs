@@ -43,10 +43,14 @@ pub(super) fn print(
     ));
 
     let mut imports: BTreeSet<&str> = BTreeSet::new();
-    if !domain.fns.is_empty() || !domain.sums.is_empty() {
+    // The harness and the unimplemented port name the errors too, in a model whose use cases have
+    // no function.
+    let port = domain.port_with_contracts().or(domain.harness()).is_some();
+    let errors = !domain.fns.is_empty() || !domain.sums.is_empty() || port;
+    if errors {
         imports.insert("errors");
     }
-    if domain.port_with_contracts().is_some() {
+    if port {
         imports.insert("context");
     }
     if domain.has_marks() {
@@ -118,7 +122,7 @@ pub(super) fn print(
     print_ids(domain, &mut out);
     print_enums(domain, &mut out);
     print_records(domain, &mut out);
-    if !domain.fns.is_empty() || !domain.sums.is_empty() {
+    if errors {
         print_error_details(&mut out);
     }
     for sum in &domain.sums {

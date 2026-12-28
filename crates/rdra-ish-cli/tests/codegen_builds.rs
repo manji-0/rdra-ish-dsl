@@ -442,6 +442,12 @@ fn go_builds() {
     let mut models = models();
     // Model types named like the names the Go printer derives: each of those takes a `_`.
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/go_names.rdra".to_string());
+    // Models with no function: the harness still names the errors and the context.
+    for name in ["no_calls", "no_functions"] {
+        models.push(format!(
+            "crates/rdra-ish-cli/tests/fixtures/codegen/{name}.rdra"
+        ));
+    }
     for sample in models {
         let dir = scratch("go", &sample);
         let path = generate(&sample, "go", &dir, "domain.go");

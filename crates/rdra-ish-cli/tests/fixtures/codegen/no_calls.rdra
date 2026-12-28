@@ -1,0 +1,7 @@
+// A model whose one use case writes nothing: the harness has no contract and no call.
+entity Item "Item" {
+    id: Int @pk
+    name: String
+}
+usecase Look "Look at an item"
+reads(Look, Item)
