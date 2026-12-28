@@ -23,9 +23,15 @@ needs. Skills `rdra-ish-review` and `rdra-ish-buc-analyze` both use it.
 - `error[<Name>]` / `warning[<Name>]`: <meaning and fix>
 - not checked: <what a scope or a cap left open>
 
+## Refutation
+- refuted: <finding>, by <command and the line it printed>
+- <n> confirmed, <n> undecided
+
 ## Recommendations
 - <the smallest model change, or the question to ask>
 ```
+
+Leave out `## Refutation` when no second agent ran ([refute.md](./refute.md)).
 
 ## Severity
 
