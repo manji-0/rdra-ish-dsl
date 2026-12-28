@@ -1,0 +1,30 @@
+// Names that the tests of `value_tests` have for something of their own: a use case named as the
+// test of another, one named as a test function of Go, and an entity whose id is named as the
+// number of a column's pointer.
+
+entity Address1 "address" {
+  id: Int @pk
+  status: Enum(draft, open, paid) @default(draft)
+  address: String @null
+  zip: String @null
+}
+
+usecase Add "add"
+usecase Fill "fill"
+usecase Pay "pay"
+usecase PayTest "try to pay"
+usecase TestPayValues "open"
+
+creates(Add, Address1)
+sets(Fill, Address1.address == present)
+condition Has "has an address"
+holds(Has, Address1.address != null)
+transitions(TestPayValues, Address1.status, draft -> open)
+sets(TestPayValues, Address1.zip == present)
+applies_to(Has, TestPayValues)
+transitions(Pay, Address1.status, open -> paid)
+sets(Pay, Address1.zip == present)
+applies_to(Has, Pay)
+transitions(PayTest, Address1.status, open -> draft)
+sets(PayTest, Address1.zip == present)
+applies_to(Has, PayTest)

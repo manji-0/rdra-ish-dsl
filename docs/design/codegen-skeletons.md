@@ -132,7 +132,8 @@ the interleaved traces find.
 as written, fills them in over a store in memory in each language, and runs `check --code=run`.
 Three planted faults must fail it: an update that ignores the state its row is in, by the traces,
 and a lookup that returns nothing and a new id that a row has, by the store check alone. The stores in
-memory pass as written there. `codegen_stores.rs` does the same on PostgreSQL and SQLite with the real
+memory pass as written there. With `value_tests` a test filled in there fails on a wrong value that
+`check --code=run` passes. `codegen_stores.rs` does the same on PostgreSQL and SQLite with the real
 drivers, which CI's `sql-stores` job fetches, and runs calls at the same time over the exported schema.
 On PostgreSQL it also begins one call while another holds its transaction open (`races.rdra`): one that
 changes a row the first only read, one that adds a row the first found absent, and one that takes the

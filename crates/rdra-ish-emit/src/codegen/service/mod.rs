@@ -1282,7 +1282,12 @@ pub(super) fn checks_decimals(domain: &DomainModel) -> bool {
 fn sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> String {
     let text = open_sample(domain, column, k, fine);
     match &column.limit {
-        Some(limit) => limit.fit(&column.ty, text, k),
+        Some(limit) => match column.detail.scale {
+            Some(scale) if domain.is_decimal(&column.ty) => {
+                limit.to_scale(limit.fit(&column.ty, text, k), scale, k)
+            }
+            _ => limit.fit(&column.ty, text, k),
+        },
         None => text,
     }
 }

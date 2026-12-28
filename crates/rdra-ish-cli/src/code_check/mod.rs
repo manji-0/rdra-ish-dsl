@@ -18,7 +18,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
@@ -696,7 +696,7 @@ pub(crate) fn extra_files(
     manifest: &Manifest,
     request: Request,
     generated: Generated,
-) -> Extra {
+) -> Result<(Extra, Generated)> {
     let t = Target {
         name,
         target,
@@ -704,14 +704,40 @@ pub(crate) fn extra_files(
         request,
         generated,
     };
-    Extra {
+    let extra = Extra {
         generated: generated_extra(backend(name).as_ref(), &t),
         sql: skeletons::sql(&t),
         once: skeletons::once(&t)
             .into_iter()
             .map(|(path, s)| (path, s.text.trim_end().to_string()))
             .collect(),
+    };
+    apart(
+        &t,
+        (extra.generated.iter().chain(&extra.sql).chain(&extra.once)).map(|(p, _)| p.as_path()),
+    )?;
+    Ok((extra, t.generated))
+}
+
+/// Refuses a table that gives two of its files one path: a name in it can be one that another
+/// file of the directory has. `written`: the files beyond the code, the harness and the traces.
+fn apart<'p>(t: &Target<'p>, written: impl Iterator<Item = &'p Path>) -> Result<()> {
+    let named = (std::iter::once(t.target.code_file()))
+        .chain(t.target.harness.as_deref())
+        .chain(t.target.traces.as_deref());
+    let mut taken = std::collections::BTreeSet::new();
+    for path in named.chain(written) {
+        let path = go::normalize(&t.path(path));
+        if !taken.insert(path.clone()) {
+            bail!(
+                "[code.{}] in {}: two of the files it generates are {}: name another file, or another directory, for one of them",
+                t.name,
+                shown(&t.manifest.path),
+                shown(&path)
+            );
+        }
     }
+    Ok(())
 }
 
 /// The backend's extra files, the DTOs, and the one of the skeletons' directory that is
@@ -1196,6 +1222,12 @@ pub(crate) fn run(
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
         generated_files.extend(extra.iter().map(|(p, _)| t.path(p)));
         let sql = skeletons::sql(&t);
+        let once = skeletons::once(&t);
+        apart(
+            &t,
+            (extra.iter().chain(&sql).map(|(p, _)| p.as_path()))
+                .chain(once.iter().map(|(p, _)| p.as_path())),
+        )?;
         generated_files.extend(sql.iter().map(|(p, _)| t.path(p)));
         let stale = fresh(&t, &extra)? + usize::from(!skeletons::sql_fresh(&t, &sql)?);
         if stale > 0 {

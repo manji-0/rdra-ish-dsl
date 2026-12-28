@@ -161,7 +161,9 @@ impl TypeScript {
         out.push_str("    \"allowImportingTsExtensions\": true\n");
         out.push_str("  },\n");
         // The probe imports only the service, which need not reach every skeleton or the DTOs.
-        let skeletons = super::skeletons::all(t);
+        // A test needs the types of its runner, which the project's own tsconfig knows.
+        let mut skeletons = super::skeletons::all(t);
+        skeletons.retain(|(path, _)| !path.to_string_lossy().ends_with(".test.ts"));
         let files: Vec<String> = (probe.into_iter())
             .chain((skeletons.iter().map(|(path, _)| path.as_path())).filter(|p| !is_sql(p)))
             .chain(t.target.dto.as_deref())

@@ -129,6 +129,10 @@ pub struct CodeTarget {
     /// `stores = "sqlx"`: the macros of `sqlx` check each statement against a database when the
     /// crate compiles.
     pub sqlx_checked: Option<bool>,
+    /// `true` writes a test beside each values function of `skeletons` once, with the rows and
+    /// the call of a trace: only what the call must store is left to write. Needs `skeletons` and
+    /// `traces`.
+    pub value_tests: Option<bool>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -206,6 +210,11 @@ impl CodeTarget {
             }
             _ if self.stores.is_some() && self.skeletons.is_none() => {
                 Some("names `stores` without `skeletons`: the stores are written there")
+            }
+            _ if self.value_tests == Some(true)
+                && (self.skeletons.is_none() || self.traces.is_none()) =>
+            {
+                Some("names `value_tests` without `skeletons` and `traces`: each test is of a function there, and runs a call of the traces")
             }
             _ if self.asynchronous == Some(true)
                 && matches!(self.stores, Some(StoreKind::Postgres | StoreKind::Sqlite)) =>

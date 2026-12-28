@@ -12,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_emit::codegen::dto::{calls, is_validator, DtoBinding, GO_VERSION};
 use rdra_ish_emit::codegen::skeleton::{
-    skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
+    is_value_test, skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
 };
 use rdra_ish_emit::codegen::Lang;
 
@@ -293,11 +293,13 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     let dir_at = normalize(&t.path(dir));
     let domain_at = normalize(&t.path(t.target.code_file()));
     let stores = t.generated.stores.clone();
+    let value_tests = t.generated.value_tests.clone();
     let binding = match t.request.lang {
         Lang::TypeScript => SkeletonBinding {
             module: super::ts::specifier(&dir_at, &domain_at),
             harness: super::ts::specifier(&dir_at, &normalize(&t.path(t.target.harness_file()))),
             stores,
+            value_tests,
             ..SkeletonBinding::default()
         },
         Lang::Rust => {
@@ -306,7 +308,9 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
             SkeletonBinding {
                 module: format!("crate::{inner}"),
                 checked: (t.target.sqlx_checked == Some(true)).then(|| in_crate(&dir_at)),
+                beside: modules_in(t, &dir_at),
                 stores,
+                value_tests,
                 ..SkeletonBinding::default()
             }
         }
@@ -314,8 +318,10 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
             module: t.target.module.clone().unwrap_or_default(),
             package: t.request.package.clone(),
             harness: String::new(),
+            beside: BTreeSet::new(),
             stores,
             checked: None,
+            value_tests,
             own_module: go_import(&dir_at).unwrap_or_default(),
             own_package: crate::codegen_cmd::go_package_of(&dir_at, "").unwrap_or_else(|| {
                 qualifier(&dir_at.file_name().unwrap_or_default().to_string_lossy())
@@ -325,6 +331,20 @@ pub(super) fn all(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     skeletons(t.request.lang, domain, &binding)
         .into_iter()
         .map(|s| (dir.join(&s.file), s))
+        .collect()
+}
+
+/// The modules directly under `dir`, the skeletons' directory, that hold the domain and the DTOs: a
+/// file's own, or the one of the directory in `dir` that has it. Nobody else can declare them, since
+/// `mod.rs` is generated. The DTOs' module declares the validators itself.
+fn modules_in(t: &Target<'_>, dir: &Path) -> BTreeSet<String> {
+    (std::iter::once(t.target.code_file()).chain(t.target.dto.as_deref()))
+        .filter_map(|file| {
+            let file = normalize(&t.path(file));
+            let first = file.strip_prefix(dir).ok()?.components().next()?;
+            let module = Path::new(first.as_os_str()).file_stem()?;
+            Some(module.to_string_lossy().into_owned())
+        })
         .collect()
 }
 
@@ -347,20 +367,41 @@ fn dto_dir<'t>(t: &'t Target<'_>) -> Option<&'t Path> {
 /// The line of the coverage statement on the values functions: a trace holds the values of its
 /// calls, so a wrong function passes a run. `None` when the model leaves no value open.
 pub(super) fn not_run(t: &Target<'_>) -> Option<String> {
-    let names: Vec<String> = (once(t).into_iter())
+    let files = once(t);
+    let names: Vec<&str> = (files.iter())
         .filter(|(_, s)| s.values)
-        .map(|(_, s)| s.subject)
+        .map(|(_, s)| s.subject.as_str())
+        .collect();
+    let tested: Vec<&str> = (files.iter())
+        .filter(|(_, s)| is_value_test(&s.about))
+        .map(|(_, s)| s.subject.as_str())
         .collect();
     let (functions, one) = match names.len() {
         0 => return None,
         1 => ("function", "it"),
         _ => ("functions", "one"),
     };
+    let them = if names.len() == 1 { "it" } else { "them" };
+    let advice = if t.target.value_tests != Some(true) {
+        format!(
+            "test {them} in the service (`value_tests = true` in [code.{}] writes the tests to fill in)",
+            t.name
+        )
+    } else if tested.len() == names.len() {
+        format!("run the tests written beside {them}")
+    } else if tested.is_empty() {
+        format!("test {them} in the service")
+    } else {
+        // The others are complete as written, until the service gives the ids itself.
+        format!(
+            "run the tests written beside {}, and test the others in the service",
+            tested.join(", ")
+        )
+    };
     Some(format!(
-        "  not run: {} hand-written values {functions} ({}): the traces give the values themselves, so {one} may compute a wrong value and pass; test {} in the service",
+        "  not run: {} hand-written values {functions} ({}): the traces give the values themselves, so {one} may compute a wrong value and pass; {advice}",
         names.len(),
         names.join(", "),
-        if names.len() == 1 { "it" } else { "them" }
     ))
 }
 

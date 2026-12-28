@@ -592,6 +592,74 @@ fn typescript_agrees_with_zod() {
     }
 }
 
+/// `mod.rs` of the skeletons is generated, so it declares the DTOs that are beside them: a crate
+/// that names them compiles, with a validator too. A file of two uses is refused.
+#[test]
+fn rust_dtos_beside_the_skeletons_are_compiled() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let table = "[code.rust]\ndomain = \"../src/domain.rs\"\ntraces = \"../traces.txt\"\nprobe = \"../tests/probe.rs\"\nskeletons = \"../src/svc\"\nstores = \"memory\"\nvalidate = [\"OpenTicketRequest\"]\n";
+    let dir = project("beside", RUST);
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    std::fs::copy(fixtures().join("tickets.rdra"), dir.join("model/shop.rdra")).unwrap();
+    std::fs::remove_file(dir.join("src/main.rs")).unwrap();
+    for (dto, module) in [("dto.rs", "dto"), ("wire/dto.rs", "wire::dto")] {
+        let _ = std::fs::remove_dir_all(dir.join("src/svc"));
+        std::fs::create_dir_all(dir.join("src/svc/wire")).unwrap();
+        write("src/svc/wire/mod.rs", "pub mod dto;\n");
+        write(
+            "src/lib.rs",
+            &format!("pub mod domain;\npub mod svc;\npub use svc::{module}::OpenTicketRequest;\n"),
+        );
+        let dto = format!("dto = \"../src/svc/{dto}\"\n");
+        write(
+            "model/rdra.toml",
+            &format!("[model]\nname = \"shop\"\n\n{table}{dto}"),
+        );
+        let bin = env!("CARGO_BIN_EXE_rdra-ish");
+        run(&dir, bin, &["codegen", "model", "--code"]);
+        run(&dir, "cargo", &["check", "-q", "--offline"]);
+    }
+
+    let clash = format!("[model]\nname = \"shop\"\n\n{table}dto = \"../src/svc/db.rs\"\n");
+    write("model/rdra.toml", &clash);
+    std::fs::remove_file(dir.join("src/domain.rs")).unwrap();
+    for args in [["codegen", "model", "--code"], ["check", "model", "--code"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        let (code, _, stderr) = outcome(&out);
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(
+            stderr.contains("two of the files it generates are"),
+            "{stderr}"
+        );
+        assert!(!dir.join("src/domain.rs").exists(), "it wrote a file first");
+    }
+
+    // The domain code is generated too, so it declares what only a module of it can be.
+    std::fs::remove_dir_all(dir.join("src/svc")).unwrap();
+    write(
+        "src/lib.rs",
+        "pub mod domain;\npub use domain::dto::OpenTicketRequest;\npub use domain::svc::db::Port;\n",
+    );
+    for (domain, below) in [("domain/mod.rs", "domain"), ("domain.rs", "domain")] {
+        let _ = std::fs::remove_dir_all(dir.join("src/domain"));
+        std::fs::create_dir_all(dir.join("src/domain")).unwrap();
+        let text = (clash.replace("svc/db.rs", &format!("{below}/dto.rs")))
+            .replace("src/domain.rs", &format!("src/{domain}"))
+            .replace("src/svc", &format!("src/{below}/svc"));
+        write("model/rdra.toml", &text);
+        let bin = env!("CARGO_BIN_EXE_rdra-ish");
+        run(&dir, bin, &["codegen", "model", "--code"]);
+        run(&dir, "cargo", &["check", "-q", "--offline"]);
+        run(&dir, bin, &["check", "model", "--code"]);
+    }
+}
+
 /// The tables and models `dto` cannot serve, each with the words that say so. No tool runs.
 #[test]
 fn dto_says_what_it_cannot_write() {

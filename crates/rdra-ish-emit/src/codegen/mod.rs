@@ -299,6 +299,11 @@ pub fn method_names(lang: Lang, method: &ir::PortMethod) -> [String; 2] {
     }
 }
 
+/// The line of Rust that declares the module of the file `stem`.
+pub fn rust_module(stem: &str) -> String {
+    format!("pub mod {};", rust::ident(stem))
+}
+
 /// The name of an entry point's method in `lang` (#335), by the entry's PascalCase name:
 /// Rust `run_create_charge`, Go `RunCreateCharge`, TypeScript `runCreateCharge`.
 pub fn entry_name(lang: Lang, name: &str) -> String {

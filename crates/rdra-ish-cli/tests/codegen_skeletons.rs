@@ -1510,3 +1510,172 @@ func main() {
     let run = ["go", "run", "./cmd/stock"];
     many_calls("many_stock", &GO, ("cmd/stock/main.go", main), &run, STOCKS);
 }
+
+/// `value_tests = true` writes a test beside each values function, once: it runs as written up to
+/// its last line, and with what the call must store there it fails on a wrong value, which
+/// `check --code=run` cannot see.
+fn value_tests_find_a_wrong_value(lang: &Language, test: &str, command: &[&str], fill: [&str; 4]) {
+    let [last, expected, open, value] = fill;
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project(
+        "value-tests",
+        lang,
+        "stores = \"memory\"\nvalue_tests = true\n",
+    );
+    // What @types/node says of the modules a test imports.
+    std::fs::write(
+        dir.join("src/node.d.ts"),
+        "declare module \"node:test\" {\n  export function test(name: string, run: () => Promise<void>): void;\n}\ndeclare module \"node:assert/strict\" {\n  const assert: { deepEqual(got: unknown, want: unknown): void; ifError(error: unknown): void };\n  export default assert;\n}\n",
+    )
+    .unwrap();
+    let written = generate(&dir);
+    // The store can give the id `place` and `ship2` leave open: their functions are complete.
+    let tests: Vec<&str> = (written.lines())
+        .filter(|l| l.contains("test.") && l.contains("src/svc/") && !l.contains("contract"))
+        .collect();
+    assert_eq!(tests, [format!("wrote src/svc/{test}")], "{written}");
+
+    let test = dir.join("src/svc").join(test);
+    let text = std::fs::read_to_string(&test).unwrap();
+    let (_, all) = rdra(&dir, &["check", "model", "--code"], "");
+    assert!(all.contains("(the test of the values of Pay)"), "{all}");
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(
+        ok && all.contains("run the tests written beside Pay, and test the others"),
+        "{all}"
+    );
+
+    let run = || {
+        let out = Command::new(command[0])
+            .args(&command[1..])
+            .current_dir(&dir)
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap();
+        (out.status.success(), text_slashed(&out))
+    };
+    let pay = dir.join(format!("src/svc/pay.{}", lang.ext));
+    let function = std::fs::read_to_string(&pay).unwrap();
+    assert_eq!(function.matches(open).count(), 1, "{function}");
+    let pays = |at: &str| {
+        let written = function.replace(open, &value.replace("@AT", at));
+        // TypeScript's import of it, which nothing uses then.
+        std::fs::write(&pay, written.replace("  unwritten,\n", "")).unwrap();
+    };
+    pays("2026-02-01T09:00:00Z");
+    let (ok, all) = run();
+    assert!(!ok && all.contains("not implemented"), "{all}");
+
+    assert_eq!(text.matches(last).count(), 1, "{text}");
+    std::fs::write(&test, text.replace(last, expected)).unwrap();
+    generate(&dir);
+    assert!(std::fs::read_to_string(&test).unwrap().contains(expected));
+    let (ok, all) = run();
+    assert!(ok, "{all}");
+    pays("2026-02-01T10:00:00Z");
+    let (ok, all) = run();
+    assert!(!ok && all.contains("2026-02-01T10:00:00"), "{all}");
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok && !all.contains("values of Pay"), "{all}");
+}
+
+#[test]
+fn typescript_value_tests_find_a_wrong_value() {
+    value_tests_find_a_wrong_value(
+        &TS,
+        "pay.test.ts",
+        &["node", "--experimental-strip-types", "--test", "src/svc/pay.test.ts"],
+        [
+            "unwritten(\"the values of Pay\", after);",
+            "assert.deepEqual(after.order.map((o) => o.paid_at), [\"2026-02-01T09:00:00Z\"]);",
+            "return unwritten(\"Pay\", context, stores);",
+            "void context;\n    void stores;\n    const { DateTime } = await import(\"../domain.ts\");\n    const at = DateTime.parse(\"@AT\");\n    if (!at.ok) throw at.error;\n    return { ok: true, value: { orderPaidAt: at.value } };",
+        ],
+    );
+}
+
+#[test]
+fn rust_value_tests_find_a_wrong_value() {
+    value_tests_find_a_wrong_value(
+        &RUST,
+        "pay.test.rs",
+        &["cargo", "test", "--offline", "--lib"],
+        [
+            "let _ = after;\n    unimplemented!(\"rdra-ish unimplemented port\")",
+            "let paid_at = after.order[0].paid_at.as_ref();\n    assert_eq!(paid_at.unwrap().to_string(), \"2026-02-01T09:00:00Z\");",
+            "let _ = (cx, tx);\n        unimplemented!(\"rdra-ish unimplemented port\")",
+            "let _ = (cx, tx);\n        Ok(crate::domain::PayValues { order_paid_at: \"@AT\".parse().unwrap() })",
+        ],
+    );
+}
+
+#[test]
+fn go_value_tests_find_a_wrong_value() {
+    value_tests_find_a_wrong_value(
+        &GO,
+        "pay_test.go",
+        &["go", "test", "./src/svc", "-run", "TestPayValues"],
+        [
+            "_ = after\n\tt.Fatal(domain.ErrUnimplemented)",
+            "if at := *after.Order[0].PaidAt; at != \"2026-02-01T09:00:00Z\" {\n\t\tt.Fatal(at)\n\t}",
+            "return domain.PayValues{}, domain.ErrUnimplemented",
+            "return domain.NewPayValues(\"@AT\"), nil",
+        ],
+    );
+}
+
+/// The tests of `fixtures/codegen/<name>.rdra` compile as written: rows with keys over several
+/// columns and wrapped values, callers, events, and actions named as the tests name their own.
+#[test]
+fn value_tests_of_other_models_compile() {
+    for name in [
+        "composite_key",
+        "caller_values",
+        "personal_data",
+        "hidden_names",
+        "value_test_names",
+    ] {
+        for (lang, more) in [(&RUST, ""), (&RUST, "async = true\n"), (&GO, "")] {
+            if !tools(lang.tools, CODEGEN) {
+                continue;
+            }
+            let table = format!(
+                "stores = \"memory\"\nvalue_tests = true\nconformance_states = 256\n{more}"
+            );
+            let dir = project(&format!("tests-{name}{}", more.len()), lang, &table);
+            std::fs::copy(
+                fixtures().join(format!("../{name}.rdra")),
+                dir.join("model/shop.rdra"),
+            )
+            .unwrap();
+            generate(&dir);
+            let (tool, args): (&str, &[&str]) = match lang.table {
+                "go" => ("go", &["vet", "./..."]),
+                _ => ("cargo", &["test", "--offline", "--lib", "--no-run"]),
+            };
+            let out = Command::new(tool)
+                .current_dir(&dir)
+                .args(args)
+                .env("CARGO_TARGET_DIR", dir.join("target"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{name}: {}", text_slashed(&out));
+        }
+    }
+}
+
+/// `value_tests` without what the tests are made of is refused.
+#[test]
+fn value_tests_need_the_skeletons_and_the_traces() {
+    let dir = project("needs", &GO, "value_tests = true\n");
+    let table = dir.join("model/rdra.toml");
+    let text = std::fs::read_to_string(&table).unwrap();
+    for key in ["skeletons", "traces"] {
+        let without: Vec<&str> = text.lines().filter(|l| !l.starts_with(key)).collect();
+        std::fs::write(&table, without.join("\n")).unwrap();
+        let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+        assert!(!ok && all.contains("names `value_tests` without"), "{all}");
+    }
+}

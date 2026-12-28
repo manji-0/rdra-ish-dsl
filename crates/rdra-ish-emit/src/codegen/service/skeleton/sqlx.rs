@@ -1075,6 +1075,11 @@ impl Drop for TestDatabase {
 }
 
 impl TestDatabase {
+    /// The database itself, which a test gives the functions of the service.
+    pub fn database(&self) -> &Database {
+        &self.connected().0
+    }
+
     fn connected(&self) -> &Connected {
         self.0.as_ref().expect("it is taken only when dropped")
     }
@@ -1084,14 +1089,14 @@ impl @Db for TestDatabase {
     type Tx = Tx;
 
     async fn begin(&self) -> Result<Tx, DbError> {
-        self.connected().0.begin().await
+        self.database().begin().await
     }
 }
 
 impl @TestDb for TestDatabase {
     async fn reset(&self) {
         sqlx::raw_sql(EMPTY_TEST_TABLES)
-            .execute(&self.connected().0 .0)
+            .execute(&self.database().0)
             .await
             .expect("the test tables are emptied");
     }
@@ -1173,6 +1178,13 @@ const RS_SQLITE_TEST_USE: &str = "use std::time::Duration;\n\nuse sqlx::sqlite::
 const RS_SQLITE_TEST: &str = r#"
 /// A database the tests may empty, in memory, and the runtime that drives it.
 pub struct TestDatabase(Database, Runtime);
+
+impl TestDatabase {
+    /// The database itself, which a test gives the functions of the service.
+    pub fn database(&self) -> &Database {
+        &self.0
+    }
+}
 
 impl @Db for TestDatabase {
     type Tx = Tx;

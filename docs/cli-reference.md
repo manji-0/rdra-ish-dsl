@@ -1016,6 +1016,7 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `validate` | Experimental: the DTOs whose reader in `dto` also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file, in snake case, and never overwrites it. See [Validate a request](./extending-generated-code.md#validate-a-request). Needs `dto`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
+| `value_tests` | Experimental: `true` writes a test beside each values function of `skeletons`, once, for you to fill in. See [Tests of the values functions](#tests-of-the-values-functions). Needs `skeletons` and `traces`. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `sqlx_checked` | Experimental: `true` has the macros of `sqlx` check each statement against a database when the crate compiles. See [Check the statements when the crate compiles](#check-the-statements-when-the-crate-compiles). Needs `stores = "sqlx"`. Default `false`. |
 | `async` | Rust: `true` makes the contracts, `ConformancePort` and `CommitStore` async, on `&self` with `Send` futures. See [An async Rust service](#an-async-rust-service). Needs `domain`. Default `false`. |
@@ -1027,7 +1028,8 @@ table with `adapter`, `skeletons` in a table with `adapter` or naming the direct
 `stores` without `skeletons`, or `"postgres"` or `"sqlite"` with `async`, `stores = "sqlx"` without
 `dialect` or without `async = true`, `stores = "sqlc"` without `dialect` or outside `[code.go]`,
 `stores = "reylo"` without `dialect` or outside `[code.ts]`,
-`dialect` with other `stores`, `sqlx_checked` without `stores = "sqlx"`,
+`dialect` with other `stores`, `sqlx_checked` without `stores = "sqlx"`, `value_tests` without
+`skeletons` or `traces`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
 `domain` or a `go.mod` that asks for less than Go 1.27,
@@ -1134,7 +1136,10 @@ skeletons = "../src/svc"
   comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
   new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.
 - `db`: the transaction type of your database library, `transaction`, and a test database.
-- Rust also has a `mod.rs`, which is generated on every run.
+- Rust also has a `mod.rs`, which is generated on every run. It declares a `dto`
+  file in the directory too. For a `domain` or `dto` in a directory below, such as `svc/wire/dto.rs`, it declares `wire`,
+  and `svc/wire/mod.rs` is yours to write unless it is the `domain` itself. A `domain` file declares the `dto`
+  and the `skeletons` that are in its own directory of modules, such as `src/domain/dto.rs` below `src/domain.rs`.
 
 The generated `execute<UseCase>` (`execute_pay` in Rust, `ExecutePay` in Go) does the rest: it
 begins the transaction, loads the rows, asks your function for the values, runs the transition
@@ -1181,11 +1186,40 @@ adds to the stock where it should subtract passes. The coverage statement names 
 stores, and the service's own tests are what checks them:
 
 ```
-  not run: 2 hand-written values functions (Pay, Ship2): the traces give the values themselves, so one may compute a wrong value and pass; test them in the service
+  not run: 2 hand-written values functions (Pay, Ship2): the traces give the values themselves, so one may compute a wrong value and pass; test them in the service (`value_tests = true` in [code.ts] writes the tests to fill in)
 ```
 
 A row that an earlier step of a split use case deleted cannot be loaded by a later step that
 names it, and `execute<UseCase>` answers `NotFound` there.
+
+#### Tests of the values functions
+
+`value_tests = true` beside `skeletons` and `traces` writes one test for each values function, once, in the
+directory of `skeletons`: `pay.test.ts`, `pay.test.rs` or `pay_test.go`. It stores the rows of a
+trace of the model that runs the use case, makes the calls that lead there, calls your function, and reads
+back what the store holds. Its last line fails as not implemented: write there what the call must store.
+The comment above it lists the values the model does not decide.
+
+```ts
+  const order = ok(OrderId.parse(101));
+  ok(await pay(db, { order }));
+  const after = await port.snapshot();
+  // Compare `after` with what the call must store, in place of the last line. The model does
+  // not decide:
+  // - orderPaidAt: DateTime. Written to order.paid_at.
+  unwritten("the values of Pay", after);
+```
+
+Change the rows too: those of a trace are the smallest that reach the call, with 1 where a wrong total looks
+right. A use case that no trace runs gets a test with no rows. A function
+that is complete as written, since the store gives its ids, gets none.
+
+Run them as the tests of the service, with `node --test`, `cargo test` or `go test`. `check --code` does not
+run them, and reports one that nobody has written as `CodeSkeletonUnwritten`. Over `"postgres"` they read
+`TEST_DATABASE_URL`, as the probe does. The TypeScript ones import `node:test`, so `tsc` needs `@types/node`,
+and with `"reylo"` Node needs `--import reylo/register`. In Rust, a `db.rs` that an earlier release wrote for a database lacks
+`TestDatabase::database`, which gives a test the `Database` inside: add it, or move the file away and run
+`codegen --code` again.
 
 #### Generated stores
 <!-- derived-from ./design/codegen-skeletons.md -->
