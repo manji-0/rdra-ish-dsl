@@ -55,6 +55,9 @@
 - The comment of a generated `execute<UseCase>` says in a line that starts with `SQL cost:` where the call reads or locks
   a whole table, or runs a statement for each row of a list, and names the rows and the column
   ([What a call costs](docs/codegen.md#what-a-call-costs)).
+- `check --code=build` with `stores = "reylo"` reports `CodeReyloEmpty` where npm installed `reylo` 0.0.0, a
+  placeholder that it picks on a Node older than 24. The type check said only that its `package.json`
+  declares no content mapper. The setup steps now name the version to install.
 - A dispatcher's `NotEnabled` names the conditions that the states of the rows break: `conditions` holds a `Rejected`
   (`condition`, `label`, `site`) for each. An order from a closed shop and one of an unverified customer were refused
   alike, with no reason. The kind stays `NotEnabled`, so traces and HTTP statuses do not change
@@ -257,6 +260,13 @@
 
 ### Fixed
 
+- `codegen` prints a function for a use case that copies a value from a row it creates, such as a bid
+  that sets the price of its listing (`sets(PlaceBid, Listing.price == Bid.amount)`), and for one whose
+  `chooses` lines offer some of a column's values. It left both to the service.
+- A generated function takes only the values that `chooses(UC, E.column, value)` lines list, also on a
+  column no rule reads, and returns `Rejected` (`Choice_<E>_<column>`) for others. It took every value of
+  the type there. Where one value is listed the function writes it and has no parameter for it: drop the
+  argument where your code gives it.
 - `codegen` prints the function of a use case that links a key which a rule keeps null in the state it leaves, such as
   `forbidden(Loan, status == applied, approver_id == present)`. It left the use case out with "a key on a column
   with no field".

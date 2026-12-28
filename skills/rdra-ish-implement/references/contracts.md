@@ -349,7 +349,8 @@ functions are left. Without it, it writes a file for each store to fill in.
 - With `"sqlc"`, run `sqlc generate` in the directory of `skeletons` after each `codegen --code` that
   asks for it, commit `sqlcgen`, and do not edit it. Put a query of your own in another file of
   `sql/queries`.
-- With `"reylo"` the statements are typed `.sql` files. Add `"contentMappers": [{ "package": "reylo" }]` to
+- With `"reylo"` the statements are typed `.sql` files. Use Node 24 and install `reylo@0.13`: on an older Node
+  `npm install reylo` picks 0.0.0, which is empty. Add `"contentMappers": [{ "package": "reylo" }]` to
   `tsconfig.json`, and run the service with `node --import reylo/register`. Make the development database
   from the exported schema and the files of `sql/schema`, name it in `DATABASE_URL` or as `direct_url` in
   `.reylo.yaml`, and bring it up to date before `check --code` when the model changes.
