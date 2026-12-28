@@ -12,8 +12,8 @@ pub(super) enum Fallback {
     Cost,
     /// S runs explicitly without a cap. `crowded`: the pool refused the engine within its
     /// room, which others held, so the classes of the explicit run are not to be cached.
-    /// `work`: the engine stopped at its work budget.
-    Explicit { crowded: bool, work: bool },
+    /// `work`: the engine stopped at its work budget, having counted this many states of S.
+    Explicit { crowded: bool, work: Option<u128> },
 }
 
 /// What `Classes::within_costly` made of an S.
@@ -28,8 +28,10 @@ pub(super) enum Cheap {
 impl Classes {
     /// The first stages of the route of an S of more than `above` states (`Classes::of`), the
     /// engine under its cost guard and then explicit BFS, each held to `most`:
-    /// `Classified::Costly` where neither ends within it. A stop at the memory limit is one
-    /// too, and is not cached, since it may depend on what runs beside.
+    /// `Classified::Costly` where neither ends within it. BFS runs also where the engine spent
+    /// `most` on an S it has not counted past that: its classes then serve every cone that
+    /// reduces by it. A stop at the memory limit is `Costly` too, and is not cached, since it
+    /// may depend on what runs beside.
     pub(super) fn within_costly(
         ext: &Extended,
         sub: &TransitionSystem,
@@ -47,8 +49,12 @@ impl Classes {
             Ok((Classified::OverWork, _)) => return Cheap::Classified(Classified::Costly, false),
             Ok((classified, capped)) => return Cheap::Classified(classified, capped),
             Err(Fallback::Cost) => {}
+            Err(Fallback::Explicit {
+                work: Some(counted),
+                ..
+            }) if counted <= most.units() => {}
             Err(Fallback::Explicit { crowded, work }) => {
-                return Cheap::Classified(Classified::Costly, crowded || !work)
+                return Cheap::Classified(Classified::Costly, crowded || work.is_none())
             }
         }
         let most = usize::try_from(most.units()).unwrap_or(usize::MAX);
@@ -150,7 +156,7 @@ impl Classes {
                 let explicit = |crowded| {
                     Err(Fallback::Explicit {
                         crowded,
-                        work: false,
+                        work: None,
                     })
                 };
                 return match why {
@@ -163,9 +169,9 @@ impl Classes {
                     {
                         Ok((Classified::OverWork, true))
                     }
-                    NoPartition::Work(_) | NoPartition::Unlearned(_) => Err(Fallback::Explicit {
+                    NoPartition::Work(n) | NoPartition::Unlearned(n) => Err(Fallback::Explicit {
                         crowded: false,
-                        work: true,
+                        work: Some(n),
                     }),
                     NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
                     NoPartition::Memory(_) => explicit(seen.crowded),

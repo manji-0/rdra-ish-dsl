@@ -212,6 +212,11 @@
   proves each model again, since older stored proofs do not match (#992).
 - The closure check in `verify` picks up threads that other runs give back while it works. It used
   to stay on the threads it found when it started (#993).
+- `verify` gives up sooner on a reduction that costs more than the cone it is for, and decides that
+  cone unreduced. Over 16 models it runs a third fewer instructions: 10 run 15 to 92% fewer, 4 are
+  unchanged, and 2 run 30 to 36% more. The verdicts do not change. The `Cone_` line of such a cone
+  prints the count of the unreduced cone, a counterexample may take other steps, and the closure of
+  a cone of more than 1,048,576 states is not checked.
 
 ### Fixed
 
