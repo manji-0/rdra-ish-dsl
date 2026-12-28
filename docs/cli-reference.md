@@ -1288,9 +1288,11 @@ again after each change of a statement or of the database.
   number type can show as a plain type error of `stores.rs` instead.
 - Cargo does not see that a database changed. `check --code` compiles the stores again on every run; with
   `cargo check` alone, run `touch src/lib.rs` first.
-- The database does not say whether a value it computes can be null: an amount or a date read as text, a `@derived`
-  column, and in SQLite an integer of the key. The statement states it from the model there
-  (`AS "total!"`), so the build does not notice a column of these that became nullable. A null in it is an error when it is read.
+- The database does not say whether a value it computes can be null: an enum, an amount, a date or a time read
+  as text, a `@derived` column, and in SQLite an integer of the key. The statement states it from the
+  model there (`AS "total!"`), so the build does not notice a column of these that became nullable. A null in
+  it is an error when it is read. On PostgreSQL the name of such a column has at most 62 bytes, since the
+  `!` counts.
 - SQLite gives no types for the parameters. The build compares their number alone.
 
 **By `sqlc`.** `stores = "sqlc"` with `dialect = "postgres"` or `"sqlite"` in `[code.go]` puts the stores
