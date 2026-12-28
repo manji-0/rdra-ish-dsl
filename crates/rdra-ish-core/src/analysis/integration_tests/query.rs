@@ -226,6 +226,41 @@ fn a_timer_started_move_wants_an_index_on_its_state_column() {
     assert!(model.reader_site(&s.readers[0]).is_some());
 }
 
+/// A sweep that moves two entities looks up the rows of each by its own states, also where the
+/// two columns have one name.
+#[test]
+fn a_sweep_of_two_entities_wants_an_index_on_each() {
+    let src = r#"
+entity Contract "Contract" { id: Int @pk  status: Enum(running, in_arrears) }
+entity Installment "Installment" { id: Int @pk  status: Enum(scheduled, late) }
+timer Nightly "Nightly"
+usecase MarkLate "Mark late"
+triggers(Nightly, MarkLate)
+transitions(MarkLate, Installment.status, scheduled -> late)
+transitions(MarkLate, Contract.status, running -> in_arrears)
+"#;
+    let (ast, parse_errors) = parse(src);
+    assert!(parse_errors.is_empty(), "{parse_errors:?}");
+    let (model, _) = build_model(&ast);
+    let mut swept: Vec<(String, Vec<String>)> = model
+        .index_suggestions()
+        .iter()
+        .map(|s| {
+            let (_, states) = s.swept_states().unwrap();
+            let states = states.into_iter().map(str::to_string).collect();
+            (model.entities[s.entity].id.clone(), states)
+        })
+        .collect();
+    swept.sort();
+    assert_eq!(
+        swept,
+        [
+            ("Contract".to_string(), vec!["running".to_string()]),
+            ("Installment".to_string(), vec!["scheduled".to_string()]),
+        ]
+    );
+}
+
 /// An index that leads with the tenant serves a sweep run tenant by tenant.
 #[test]
 fn a_tenant_led_index_serves_a_sweep() {

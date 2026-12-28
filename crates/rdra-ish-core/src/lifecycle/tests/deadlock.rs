@@ -692,6 +692,40 @@ fn a_way_out_that_needs_a_row_nothing_creates_stays_an_error() {
     assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
 }
 
+/// A contract is signed once its lines add up to the amount left.
+const LINES: &str = r#"
+entity Contract "契約" { id: Int @pk  status: Enum(drafting, signed) @default(drafting)  left: Int }
+entity Line "明細" { id: Int @pk  amount: Int @range(1..*) }
+relate(Line, Contract, N:1)
+usecase Draft "起案"
+usecase AddLine "明細を足す"
+usecase Sign "締結"
+creates(Draft, Contract)
+chooses(Draft, Contract.left)
+creates(AddLine, Line)
+chooses(AddLine, Line.amount)
+updates(AddLine, Contract)
+sets(AddLine, Contract.left == Contract.left - Line.amount)
+transitions(Sign, Contract.status, drafting -> signed)
+condition AddsUp "合計が合う"
+holds(AddsUp, Contract.left == 0)
+applies_to(AddsUp, Sign)
+"#;
+
+/// The way out reads a number of the parent, not the child rows: one more row still opens it.
+#[test]
+fn a_way_out_that_needs_a_number_one_more_row_gives_is_at_the_bound() {
+    let text = "deadlock at the bound: Contract#1 stays at status = drafting forever; Sign needs another Line, and AddLine needs a free Line slot within the instance bound";
+    assert_eq!(
+        deadlocks_at_one_row(LINES),
+        [(Severity::Warning, text.to_string())]
+    );
+    // Lines that raise the number take it no nearer to zero, however many there are.
+    let away = LINES.replace("left - Line.amount", "left + Line.amount");
+    let found = deadlocks_at_one_row(&away);
+    assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
+}
+
 /// An order needs two estimates of its own, and `Drop` deletes one for good: its slot is taken
 /// from then on, as a present row's is.
 const TWO_ESTIMATES: &str = r#"

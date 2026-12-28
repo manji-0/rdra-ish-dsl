@@ -1060,3 +1060,34 @@ fn a_created_row_with_a_self_key_belongs_to_the_row_of_the_earlier_step() {
         Some((ParamRole::New, ParamRole::Earlier { .. }))
     ));
 }
+
+/// Bids name their listing and a listing its winning bid: keys both ways.
+const AUCTION: &str = r#"
+entity Listing "出品" { id: Int @pk  bids: Int @default(0) }
+entity Bid "入札" { id: Int @pk }
+relate(Bid, Listing, N:1).role(listing)
+relate(Listing, Bid, N:1).optional().role(top)
+usecase Open "出品する"
+usecase Place "入札する"
+creates(Open, Listing)
+creates(Place, Bid)
+updates(Place, Listing)
+sets(Place, Listing.bids == Listing.bids + 1)
+invariant(Listing).at_most(1, Bid).role(listing)
+"#;
+
+/// A step that creates a row under the row it updates writes the created row's key alone. The
+/// updated row's own key to it is a fact of its own, which only a `links` states. Set without
+/// one, it kept a second bid from ever being made, and `at_most(1, Bid)` held.
+#[test]
+fn a_created_child_does_not_become_its_parents_own_link() {
+    let two_bids = |src: &str| {
+        derive_scoped(&model_from(src), Bounds::VERIFY, &Scope::ALL)
+            .diags
+            .iter()
+            .any(|x| matches!(x.diag, StateDiag::ConstraintViolated { .. }))
+    };
+    assert!(two_bids(AUCTION));
+    let linked = format!("{AUCTION}links(Place, Listing, Bid).role(top)\n");
+    assert!(!two_bids(&linked), "a `links` runs once per listing");
+}

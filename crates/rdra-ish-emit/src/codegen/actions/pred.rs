@@ -173,6 +173,9 @@ pub(super) fn atom(
         let quant_ref: &Option<&mut Quant<'_>> = quant;
         let (c, _, crow) = resolve(child_at, rows, bind, quant_ref).ok_or_else(unsupported)?;
         let (p, _, prow) = resolve(parent_at, rows, bind, quant_ref).ok_or_else(unsupported)?;
+        if crow.always_null.contains(child_col) {
+            return Ok(key_test(Expr::False));
+        }
         let child_field = crow.fields.iter().find(|f| f.wire == *child_col);
         let parent_field = prow.fields.iter().find(|f| f.wire == *parent_col);
         let (Some(child_field), Some(parent_field)) = (child_field, parent_field) else {
@@ -238,6 +241,7 @@ pub(super) fn atom(
                 field: f.clone(),
             },
             Some(_) => Expr::False,
+            None if row.always_null.contains(child_col) => Expr::True,
             None => return Err("a key on a column with no field".into()),
         };
         return match op {
