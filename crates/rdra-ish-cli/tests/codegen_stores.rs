@@ -5,7 +5,7 @@
 //! TypeScript over SQLite needs only Node, so it runs in the test suite. The rest fetches the
 //! drivers that `fixtures/codegen/stores/` pins (npm, crates.io, the Go module proxy), so it runs
 //! only under `RDRA_STORE_DRIVERS=1`, and PostgreSQL only with a server in `TEST_DATABASE_URL`:
-//! CI's `sql-stores` job sets both. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
+//! CI's `sql-stores` job sets both. `RDRA_STORE_MODEL=<name>,..` runs those models alone. `stores = "sqlx"`, Rust's async stores, and `"sqlc"`, Go's,
 //! run the same.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 19] = [
+const MODELS: [&str; 20] = [
     "skeletons/shop",
     "composite_key",
     "nullable_enum_bool",
@@ -49,7 +49,14 @@ const MODELS: [&str; 19] = [
     "key_texts",
     "time_keys",
     "clock_keys",
+    "many_stock",
 ];
+
+/// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
+fn chosen(model: &&str) -> bool {
+    let names = std::env::var("RDRA_STORE_MODEL");
+    names.map_or(true, |names| names.split(',').any(|n| n == *model))
+}
 
 const TS: &str = r#"
 [code.ts]
@@ -597,6 +604,7 @@ fn sqlx_passes_as_written(dialect: &str) {
         .iter()
         .copied()
         .chain(["typed_queries", "reads", "read_rows"])
+        .filter(chosen)
     {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
@@ -812,13 +820,16 @@ fn sqlc_postgres_stores_pass_as_written() {
 /// their statements.
 fn sqlc_passes_as_written(dialect: &str) {
     let fixtures = fixtures();
-    for model in (MODELS.iter().copied()).chain([
-        "typed_queries",
-        "reads",
-        "read_rows",
-        "key_spellings",
-        "stores/sqlc/names",
-    ]) {
+    for model in (MODELS.iter().copied())
+        .chain([
+            "typed_queries",
+            "reads",
+            "read_rows",
+            "key_spellings",
+            "stores/sqlc/names",
+        ])
+        .filter(chosen)
+    {
         let dir = std::env::temp_dir()
             .join(format!("rdra-ish-code-stores-{}", std::process::id()))
             .join(format!("{}-sqlc-{dialect}", model.replace('/', "-")));
@@ -930,7 +941,7 @@ fn reylo_passes_as_written(dialect: &str) {
         "stores/sqlc/names",
         "stores/reylo/names",
     ];
-    for model in MODELS.iter().copied().chain(more) {
+    for model in MODELS.iter().copied().chain(more).filter(chosen) {
         let dir = root.join(model.replace('/', "-"));
         for d in ["model", ".git", "src/ts/svc"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
@@ -1059,7 +1070,7 @@ const RACES: &str = "first ok, second ok\n\
                      first ok, second ok inserted false\n";
 
 fn pass_as_written(stores: &str) {
-    for (i, model) in MODELS.iter().enumerate() {
+    for model in MODELS.iter().copied().filter(chosen) {
         let dir = project(model, stores, &[TS, RUST, GO]);
         std::fs::remove_file(dir.join("node_sqlite.d.ts")).unwrap();
         run(&dir, "npm", &["ci", "--silent", "--prefer-offline"]);
@@ -1067,10 +1078,10 @@ fn pass_as_written(stores: &str) {
         run(&dir, "go", &["vet", "./..."]);
         assert_eq!(run(&dir, "gofmt", &["-l", "."]), "");
         check(&dir, 3, &[]);
-        if i == 0 {
+        if model == MODELS[0] {
             runs_over_the_exported_schema(&dir, stores);
         }
-        if *model == "races" && stores == "postgres" {
+        if model == "races" && stores == "postgres" {
             calls_side_by_side_keep_the_conditions(&dir);
         }
     }

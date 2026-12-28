@@ -568,7 +568,10 @@ pub(super) const CHECK_SEVERAL: &str = r#"  /** Runs a member on several rows, o
       if (numberMany !== undefined) {
         await several("insertMany of the next ids", async (s) => {
           const r = await numberMany(s, c.rows);
-          return r?.ok === true ? insertMany(s, r.value) : r;
+          if (r?.ok !== true) {
+            return r;
+          }
+          return r.value.length === c.rows.length ? insertMany(s, r.value) : { ok: true, value: false };
         }, globalThis.String, "true");
       }
     }

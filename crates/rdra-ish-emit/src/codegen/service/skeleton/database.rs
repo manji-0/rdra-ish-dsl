@@ -926,6 +926,80 @@ fn rs_list(doc: &str, name: &str, all: &[String]) -> String {
     format!("\n/// {doc}\npub const {name}: &[&str] = {list};\n")
 }
 
+/// The one parameter of `q`, for the list `all`: ids, rows, or rows each with the state it must
+/// still be in.
+pub(super) fn rs_rows(
+    domain: &DomainModel,
+    e: &EntityStore<'_>,
+    q: &SeveralQuery,
+    all: &str,
+    paired: bool,
+) -> String {
+    let ids = id_columns(domain, &e.port.key.ty);
+    let cells: String = (q.cells.iter())
+        .map(|source| match source {
+            Source::Column(i) => {
+                let f = &e.port.columns[*i];
+                let at = format!("row.{}", rs::ident(&f.wire));
+                match f.nullable {
+                    true => format!("{at}.as_ref().map(ToString::to_string)"),
+                    false => format!("Some({at}.to_string())"),
+                }
+            }
+            Source::Key(i) => match &ids[*i].1 {
+                Some(f) => format!("Some(id.{}.to_string())", rs::ident(&f.wire)),
+                None => "Some(id.to_string())".to_string(),
+            },
+            Source::From => "Some(from.to_string())".to_string(),
+            _ => unreachable!("a cell is of a row, of its id, or its state before"),
+        })
+        .map(|cell| format!("            {cell},\n"))
+        .collect();
+    let one = match (all, paired) {
+        ("ids", _) => "id",
+        (_, true) if q.cells.contains(&Source::From) => "(row, from)",
+        (_, true) => "(row, _)",
+        _ => "row",
+    };
+    format!(
+        "rows_text({all}.iter().map(|{one}| {{\n            [\n{}            ]\n        }}))",
+        cells.replace("            ", "                ")
+    )
+}
+
+/// The function that [`rs_rows`] calls. It has no `'"'`, which `unmarked_words` takes for the start
+/// of a string.
+pub(super) const RS_ROWS: &str = r#"
+/// Several rows as one parameter: a JSON array, with an array of texts and nulls for each.
+fn rows_text<const N: usize>(rows: impl Iterator<Item = [Option<String>; N]>) -> String {
+    let mut out = String::from("[");
+    for (i, row) in rows.enumerate() {
+        out.push_str(if i == 0 { "[" } else { ",[" });
+        for (j, cell) in row.into_iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            let Some(text) = cell else {
+                out.push_str("null");
+                continue;
+            };
+            out.push('\u{22}');
+            for c in text.chars() {
+                match c {
+                    '\u{22}' | '\\' => out.extend(['\\', c]),
+                    '\0'..='\x1f' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+                    _ => out.push(c),
+                }
+            }
+            out.push('\u{22}');
+        }
+        out.push(']');
+    }
+    out.push(']');
+    out
+}
+"#;
+
 impl Rust<'_> {
     /// `self.query(sql, &[..])?`, a parameter a line.
     fn query(sql: &str, cells: &[String]) -> String {
@@ -967,6 +1041,10 @@ impl Rust<'_> {
         let own = Own::new(self.domain, service, tables);
         let lists = tables_of(self.domain, tables, service, &own);
         let mut out = String::from(RS_QUERY);
+        if tables.dialect == Dialect::Postgres && service.entities.iter().any(|e| e.batch.is_some())
+        {
+            out.push_str(RS_ROWS);
+        }
         out.push_str(&rs_list(
             "Creates the stores' own tables where they are not there: run it beside the schema.",
             "STORE_TABLES",
@@ -998,9 +1076,12 @@ impl Rust<'_> {
             ));
             let bodies = self.database_store(e, tables, &own, &read);
             let mut members = cx.store_members(e);
-            members.extend(cx.locking_members(e));
-            // SQLite has no lock of a row, so its stores leave those out.
-            members.truncate(bodies.len());
+            if tables.dialect == Dialect::Postgres {
+                // SQLite has no lock of a row and no round trip to save, so its stores leave
+                // these out.
+                members.extend(cx.locking_members(e));
+                members.extend(cx.several_members(e).into_iter().map(|(m, _)| m));
+            }
             out.push_str(&self.implemented(&d(&cx.store_name(e)), &members, &bodies));
         }
         if self.domain.keeps_runs() {
@@ -1091,6 +1172,45 @@ impl Rust<'_> {
         out.extend(sql.read.iter().map(one));
         let hold = sql.hold.iter().map(given);
         out.extend(hold.map(|held| format!("        {held};\n        Ok(())\n")));
+
+        let many = &sql.several;
+        let several = |q: &SeveralQuery, all: &str| {
+            let rows = rs_rows(self.domain, e, q, all, all == "rows" && e.sum.is_some());
+            Self::query(&q.query.sql, &[format!("Some({rows})")])
+        };
+        // An insert takes rows alone, whatever an update of the entity takes.
+        let inserted = |q: &SeveralQuery| {
+            let rows = rs_rows(self.domain, e, q, "rows", false);
+            Self::query(&q.query.sql, &[format!("Some({rows})")])
+        };
+        for q in many.load.iter().chain(&many.read) {
+            out.push(format!(
+                "        let rows = {};\n        read(rows, {read})\n",
+                several(q, "ids")
+            ));
+        }
+        if let Some(q) = &many.insert {
+            let insert = inserted(q);
+            out.push(match &many.reused {
+                None => format!("        let stored = {insert};\n        Ok(stored.len() == rows.len())\n"),
+                Some(reused) => format!(
+                    "        let stored = {insert};\n        if stored.len() != rows.len() {{\n            return Ok(false);\n        }}\n        // The insert may have waited for a call that deleted a row of these ids.\n        let reused = {};\n        Ok(reused.is_empty())\n",
+                    inserted(reused)
+                ),
+            });
+        }
+        if let Some(q) = &many.next_ids {
+            out.push(format!(
+                "        let rows = {};\n        read(rows, Cells::value)\n",
+                Self::query(&q.sql, &["Some(count.to_string())".to_string()])
+            ));
+        }
+        if let Some(q) = &many.update {
+            out.push(format!(
+                "        let stored = {};\n        Ok(stored.len() == rows.len())\n",
+                several(q, "rows")
+            ));
+        }
         out
     }
 

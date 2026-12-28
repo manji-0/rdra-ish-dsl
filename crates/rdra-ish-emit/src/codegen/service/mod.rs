@@ -21,7 +21,7 @@ use super::ir::{
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
-const NAMES: [&str; 11] = [
+const NAMES: [&str; 14] = [
     "Db",
     "StoreTx",
     "TestDb",
@@ -36,6 +36,9 @@ const NAMES: [&str; 11] = [
     "StoreCheck",
     // Rust's stores of a call that adds several rows.
     "TxBatch",
+    "TxRows",
+    "TxHeld",
+    "TxWrite",
 ];
 
 /// The section of what only tests call.
