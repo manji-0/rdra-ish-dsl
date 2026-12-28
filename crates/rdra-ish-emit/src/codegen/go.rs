@@ -50,7 +50,8 @@ pub(super) fn print(
     if errors {
         imports.insert("errors");
     }
-    if port {
+    // The commit part of the functions takes one too, in a model that has no port.
+    if port || !domain.fns.is_empty() {
         imports.insert("context");
     }
     if domain.has_marks() {
