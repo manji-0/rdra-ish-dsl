@@ -1023,6 +1023,21 @@ fn a_derived_column_that_is_never_null_says_so() {
     }
 }
 
+/// The null of a column that reads `now` is the null of one that reads it.
+#[test]
+fn a_derived_column_that_reads_a_stored_null_does_not_refuse_it() {
+    let model = "entity Doc \"Doc\" {\n  id: Int @pk\n  due: DateTime @null\n  was: Bool @derived(due > now)\n  x: Bool @derived(was == true)\n}\n";
+    let out = sql(model, Dialect::Postgres);
+    for column in ["was", "x"] {
+        let name = format!("  \"{column}\" ");
+        let line = out
+            .lines()
+            .find(|l| l.starts_with(&name))
+            .expect("a column");
+        assert!(!line.contains("NOT NULL"), "{line}");
+    }
+}
+
 /// The database computes a `@derived` column but one that reads `now`. A column that would hold
 /// a null its type has no room for is refused, and one whose expression has an answer for a null
 /// is not.

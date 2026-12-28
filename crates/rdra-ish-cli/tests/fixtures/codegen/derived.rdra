@@ -1,7 +1,7 @@
 // The @derived columns codegen computes in its functions (codegen_differential.rs): a Bool
 // column derived from an Int, from the state tag, and from a nullable column, written by a
-// create, a transition that copies the operands, and an update that writes one. `total` is
-// arithmetic, which the functions take as an input.
+// create, a transition that copies the operands, and an update that writes one, and an Int one,
+// `total`, that they calculate.
 entity Order "注文" {
   id: Int @pk
   status: Enum(open, paid, shipped) @default(open)

@@ -886,12 +886,22 @@ impl Operand {
     }
 }
 
+/// The number a [`Local`] holds: what the function writes to `column` of the result's `row`, as a
+/// number of type `cast` where it is compared with one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalOf {
+    pub row: String,
+    pub column: String,
+    pub cast: Option<Scalar>,
+}
+
 /// A number the function calculates before it builds its result: a `@derived` column's value, or a
 /// sum another `@derived` column reads. It is null where an operand is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Local {
     /// snake_case.
     pub name: String,
+    pub of: LocalOf,
     pub left: Operand,
     pub op: ArithOp,
     pub right: Operand,

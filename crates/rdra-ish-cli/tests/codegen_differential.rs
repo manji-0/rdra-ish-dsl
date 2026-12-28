@@ -700,7 +700,7 @@ fn expected(
                 }
                 // The derived columns, on the values the checks above expect of the row.
                 let prefix = format!("row.{}.", o.name);
-                let row: BTreeMap<String, Json> = out
+                let mut row: BTreeMap<String, Json> = out
                     .iter()
                     .filter_map(|(path, value, known)| {
                         let wire = path.strip_prefix(&prefix)?;
@@ -719,6 +719,8 @@ fn expected(
                             e.display()
                         )
                     });
+                    // One declared after it may read it.
+                    row.insert(target.wire.clone(), value.clone());
                     out.push((format!("{prefix}{}", target.wire), value, Known::Derived));
                 }
             }
@@ -790,6 +792,14 @@ fn truth(
         _ if ts.contains(&None) => None,
         _ => Some(false),
     };
+    let ints = |op: &CmpOpModel, a: i64, b: i64| match op {
+        CmpOpModel::Eq => a == b,
+        CmpOpModel::Ne => a != b,
+        CmpOpModel::Lt => a < b,
+        CmpOpModel::Le => a <= b,
+        CmpOpModel::Gt => a > b,
+        _ => a >= b,
+    };
     Some(match e {
         CheckExpr::Not(inner) => not(truth(model, columns, inner, row)?),
         CheckExpr::And(a, b) => {
@@ -827,17 +837,12 @@ fn truth(
             match (&prop.op, &prop.rhs) {
                 (CmpOpModel::In | CmpOpModel::NotIn, CmpRhs::IntLit(_)) => return None,
                 (_, CmpRhs::IntLit(_)) if lhs.is_null() => None,
-                (op, CmpRhs::IntLit(n)) => {
-                    let v = lhs.as_i64()?;
-                    Some(match op {
-                        CmpOpModel::Eq => v == *n,
-                        CmpOpModel::Ne => v != *n,
-                        CmpOpModel::Lt => v < *n,
-                        CmpOpModel::Le => v <= *n,
-                        CmpOpModel::Gt => v > *n,
-                        _ => v >= *n,
-                    })
-                }
+                (op, CmpRhs::IntLit(n)) => Some(ints(op, lhs.as_i64()?, *n)),
+                (CmpOpModel::In | CmpOpModel::NotIn, CmpRhs::Column(_)) => return None,
+                (op, CmpRhs::Column(c)) => match (lhs, row.get(c)?) {
+                    (Json::Null, _) | (_, Json::Null) => None,
+                    (a, b) => Some(ints(op, a.as_i64()?, b.as_i64()?)),
+                },
                 (CmpOpModel::Eq | CmpOpModel::In, CmpRhs::Value(v)) => eq(v)?,
                 (CmpOpModel::Ne | CmpOpModel::NotIn, CmpRhs::Value(v)) => not(eq(v)?),
                 (CmpOpModel::Eq | CmpOpModel::In, CmpRhs::Values(vs)) => of(vs)?,
@@ -1759,6 +1764,15 @@ fn printed_code_agrees_on_the_domain_samples() {
 fn printed_code_computes_the_derived_columns() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived.rdra".to_string(),
+    ]);
+}
+
+/// Derived numbers whose names meet each other, a row or a variable of the generated code
+/// (tests/fixtures/codegen/derived_names.rdra).
+#[test]
+fn derived_numbers_keep_their_own_names() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_names.rdra".to_string(),
     ]);
 }
 

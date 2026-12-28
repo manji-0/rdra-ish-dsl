@@ -26,12 +26,13 @@ use tools::{tool, CODEGEN};
 
 /// The models every language builds: the samples, a model whose names are keywords, one
 /// whose functions compute derived columns, one of every form of them over numbers, two whose
-/// Enum, Bool and variation columns hold null, one whose derived `in` reads a null Int, one
-/// whose use cases link, copy and choose (#335), and one whose every action is an entry point:
-/// it has no function, only use-case errors, one whose primary keys are over several columns,
-/// one with a foreign key to such a key, one whose names the generated code uses itself, three
-/// whose conditions compare columns, one whose conditions compare keys, one that needs two rows
-/// of an entity, and one with `@personal` and `@secret` columns.
+/// derived numbers have names that meet, two whose Enum, Bool and variation columns hold null,
+/// one whose derived `in` reads a null Int, one whose use cases link, copy and choose (#335),
+/// and one whose every action is an entry point: it has no function, only use-case errors, one
+/// whose primary keys are over several columns, one with a foreign key to such a key, one whose
+/// names the generated code uses itself, three whose conditions compare columns, one whose
+/// conditions compare keys, one that needs two rows of an entity, and one with `@personal` and
+/// `@secret` columns.
 fn models() -> Vec<String> {
     let mut models = samples();
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/keywords.rdra".to_string());
@@ -39,6 +40,8 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_enum_bool.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_inputs.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_values.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_names.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_amount_names.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/nullable_variation.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/caller_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string());

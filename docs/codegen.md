@@ -393,7 +393,7 @@ which.
 ### Derived columns
 
 A function computes each `@derived` column of the row it writes, from the values it writes to the
-columns the expression reads. The result is the one a database computes:
+columns the expression reads. The result is the one PostgreSQL computes:
 
 - An amount is rounded half away from zero to the scale of its column. An amount the caller gives is
   rounded to the scale of its own column before the function calculates with it, since that is what the
@@ -403,9 +403,12 @@ columns the expression reads. The result is the one a database computes:
   `Int` past 64 bits (in TypeScript past `Number.MAX_SAFE_INTEGER`). A calculation with a number of more than 38
   digits gives it too.
 
+The tables of `export --kind sql` for SQLite compute the same, but for an amount of a column without a
+scale: SQLite rounds that one to 8 digits after the point.
+
 A column the function cannot compute does not stop it. The column is an input, and the function's doc
-says why: the expression reads `now`, compares a key with a number or a `Date` with a `DateTime`, or is a comparison
-that a `drives(..)` sets. The same goes for a column without `@null` whose expression can be null.
+says why: the expression reads `now`, compares a key with a number, a `Date` with a `DateTime`, or a
+`DateTime(local)` with a `DateTime`, or is a comparison that a `drives(..)` sets. The same goes for a column without `@null` whose expression can be null.
 
 ### Comparing amounts and times
 

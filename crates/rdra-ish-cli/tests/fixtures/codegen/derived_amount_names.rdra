@@ -1,0 +1,57 @@
+// As derived_names.rdra, over amounts: a column named as another one's number of another type, an
+// Int calculated from an amount and read again, and marked columns (codegen_builds.rs).
+entity Calc "Calculation" {
+  id: Int @pk
+  a: Int
+  b: Money(10, 2)
+  a_as_money: Money(10, 1) @derived(b + 1)
+  bigger: Bool @derived(a > b)
+  net: Int @derived(a + 1)
+}
+
+entity Written "Written" {
+  id: Int @pk
+  calc_net: Int
+}
+
+relate(Written, Calc, N:1)
+
+entity Left "Left" {
+  id: Int @pk
+  a: Money(10, 2) @null
+  value: Money(10, 2)
+  n: Int @null
+  net: Money(10, 2) @null @derived(a - value)
+  over: Bool @null @derived(a > value)
+  under: Bool @null @derived(value < a)
+}
+
+entity Parcel "Parcel" {
+  id: Int @pk
+  kg: Decimal(8, 3)
+  grams: Int @derived(kg * 1000)
+  gross: Decimal @derived(grams + kg)
+}
+
+entity Payslip "Payslip" {
+  id: Int @pk
+  pay: Money(8, 2) @personal
+  bonus: Money(8, 2) @null @personal
+  gross: Money(8, 2) @null @personal @derived(pay + bonus)
+  large: Bool @null @personal @derived(bonus > 5)
+}
+
+usecase Calculate "Calculate"
+usecase AddLeft "Add a left"
+usecase CountLeft "Count a left"
+usecase Pack "Pack"
+usecase Pay "Pay"
+usecase GiveBonus "Give a bonus"
+
+creates(Calculate, Calc)
+creates(Calculate, Written)
+creates(AddLeft, Left)
+chooses(CountLeft, Left.n)
+creates(Pack, Parcel)
+creates(Pay, Payslip)
+chooses(GiveBonus, Payslip.bonus)

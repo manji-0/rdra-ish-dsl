@@ -383,6 +383,22 @@ impl ActionCx<'_> {
         })
     }
 
+    /// What the names of the numbers a function calculates begin with. No row, input or event of
+    /// any function begins with it, since those are named after the names of the model.
+    fn local_prefix(&self) -> String {
+        let entities = self.model.entities.values();
+        let columns = (entities.clone()).flat_map(|e| e.columns.iter().map(|c| c.name.as_str()));
+        let names: Vec<String> = (entities.map(|e| e.id.as_str()))
+            .chain(self.model.events.values().map(|e| e.id.as_str()))
+            .chain(columns)
+            .map(|name| type_ident(name).to_lowercase())
+            .collect();
+        std::iter::once("written".to_string())
+            .chain((2..).map(|n| format!("written{n}")))
+            .find(|prefix| !names.iter().any(|name| name.starts_with(prefix)))
+            .expect("the numbers do not end")
+    }
+
     /// Says what each input takes: what every column it is written to does.
     fn limit_inputs(&self, outputs: &[RowOut], inputs: &mut [FnInput]) {
         for (limit, _, assigned, _) in self.limited(outputs) {
@@ -1383,6 +1399,7 @@ impl Frame<'_> {
         doc: &mut Vec<String>,
     ) -> Vec<Local> {
         let mut locals = Vec::new();
+        let prefix = self.cx.local_prefix();
         for o in outputs.iter_mut() {
             let OutKind::Row {
                 tag,
@@ -1407,6 +1424,7 @@ impl Frame<'_> {
                     domain: self.cx.domain,
                     key,
                     row: &o.name,
+                    prefix: &prefix,
                     fields,
                     tag: tag.as_ref(),
                     null: always_null,

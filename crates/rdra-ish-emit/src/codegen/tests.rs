@@ -590,6 +590,33 @@ applies_to(Taking, RequestSeat)
 
 /// A name the Go printer derives from a model name steps aside, with a trailing `_`, for a
 /// model type that has it already; the model's type keeps its name.
+/// A column named as another one's number of another type keeps a number of its own, and a literal
+/// TypeScript's numbers do not hold is calculated with as text.
+#[test]
+fn a_derived_number_is_the_one_its_column_asks_for() {
+    let src = r#"
+entity Calc "C" {
+  id: Int @pk
+  a: Int
+  b: Money(10, 2)
+  a_as_money: Money(10, 1) @derived(b + 1)
+  bigger: Bool @derived(a > b)
+  far: Int @derived(a + 9007199254740993)
+}
+usecase Calculate "C"
+creates(Calculate, Calc)
+"#;
+    let ts = generated_from(src, "names.rdra", Lang::TypeScript);
+    for line in [
+        "a_as_money: $written(Money, writtenCalcAAsMoney),",
+        "const writtenCalcAAsMoney2 = $calculate(globalThis.String(calcA), \"+\", \"0\", null, null);",
+        "bigger: $compareDecimals(writtenCalcAAsMoney2, writtenCalcB) > 0,",
+        "$calculate(globalThis.String(calcA), \"+\", \"9007199254740993\", null, 0)",
+    ] {
+        assert!(ts.contains(line), "{line}\n{ts}");
+    }
+}
+
 #[test]
 fn go_derived_names_step_aside_for_model_types() {
     let src = r#"

@@ -10,7 +10,7 @@ use rdra_ish_core::model::{
 };
 use rdra_ish_syntax::ast::ArithOp;
 
-use super::super::ir::Local;
+use super::super::ir::{Local, LocalOf};
 use super::*;
 
 /// What the function writes to one column the expression reads.
@@ -118,6 +118,8 @@ pub(super) struct RowValues<'a> {
     pub(super) key: EntityKey,
     /// The row's name in the result, which the locals are named after.
     pub(super) row: &'a str,
+    /// What the locals' names begin with, and no name of the model does.
+    pub(super) prefix: &'a str,
     pub(super) fields: &'a [(Field, Assigned)],
     pub(super) tag: Option<&'a (String, EnumValue)>,
     pub(super) null: &'a [String],
@@ -203,8 +205,8 @@ impl RowValues<'_> {
 
     /// The number `expr` gives `column`, in a local.
     fn calculated(&mut self, column: &ModelColumn, expr: &ArithExpr) -> Result<Written, String> {
-        let name = self.local_name(&column.name);
-        if let Some(known) = self.locals.iter().find(|l| l.name == name) {
+        let of = self.local_of(&column.name, None);
+        if let Some(known) = self.locals.iter().find(|l| l.of == of) {
             return Ok(Written::Value(known.operand()));
         }
         let ty = match column.col_type {
@@ -233,7 +235,8 @@ impl RowValues<'_> {
                 column.name,
                 DerivedExpr::Arith(expr.clone()).display()
             ),
-            name,
+            name: self.local_name(&of),
+            of,
             left,
             op: expr.op,
             right,
@@ -247,8 +250,26 @@ impl RowValues<'_> {
         Ok(self.hold(local))
     }
 
-    fn local_name(&self, column: &str) -> String {
-        format!("written_{}_{column}", self.row)
+    fn local_of(&self, column: &str, cast: Option<Scalar>) -> LocalOf {
+        LocalOf {
+            row: self.row.to_string(),
+            column: column.to_string(),
+            cast,
+        }
+    }
+
+    /// A name no other local has in any language: a row and a column can spell what another two do.
+    fn local_name(&self, of: &LocalOf) -> String {
+        let mut base = format!("{}_{}_{}", self.prefix, of.row, of.column);
+        if let Some(ty) = of.cast {
+            base.push_str(&format!("_as_{}", snake(ty.name())));
+        }
+        let free =
+            |name: &String| (self.locals.iter()).all(|l| type_ident(&l.name) != type_ident(name));
+        std::iter::once(base.clone())
+            .chain((2..).map(|n| format!("{base}_{n}")))
+            .find(free)
+            .expect("the numbers do not end")
     }
 
     /// The value `of`, of at most `digits` after the point where those are known, as the database
@@ -261,16 +282,25 @@ impl RowValues<'_> {
             Some((ty, scale)) if digits.is_none_or(|n| n > scale) => self.hold(Local {
                 precision: column.detail.precision,
                 scale: Some(scale),
-                ..self.sum(&column.name, of, false, number(0), ty)
+                ..self.sum((&column.name, None), of, false, number(0), ty)
             }),
             _ => Written::Value(of),
         }
     }
 
     /// `left` plus or less `right`: what the column `name` holds.
-    fn sum(&self, name: &str, left: Operand, minus: bool, right: Operand, ty: Scalar) -> Local {
+    fn sum(
+        &self,
+        (name, cast): (&str, Option<Scalar>),
+        left: Operand,
+        minus: bool,
+        right: Operand,
+        ty: Scalar,
+    ) -> Local {
+        let of = self.local_of(name, cast);
         Local {
-            name: self.local_name(name),
+            name: self.local_name(&of),
+            of,
             left,
             op: if minus { ArithOp::Sub } else { ArithOp::Add },
             right,
@@ -294,10 +324,7 @@ impl RowValues<'_> {
             return (a.0, b.0);
         }
         let mut as_type = |(w, name): (Written, &str), ty: Scalar| match w {
-            Written::Value(of) => {
-                let name = format!("{name}_as_{}", snake(ty.name()));
-                self.hold(self.sum(&name, of, false, number(0), ty))
-            }
+            Written::Value(of) => self.hold(self.sum((name, Some(ty)), of, false, number(0), ty)),
             other => other,
         };
         match b_ty {
@@ -307,10 +334,11 @@ impl RowValues<'_> {
     }
 
     fn hold(&mut self, local: Local) -> Written {
-        let of = local.operand();
-        if !self.locals.iter().any(|l| l.name == local.name) {
-            self.locals.push(local);
+        if let Some(known) = self.locals.iter().find(|l| l.of == local.of) {
+            return Written::Value(known.operand());
         }
+        let of = local.operand();
+        self.locals.push(local);
         Written::Value(of)
     }
 
@@ -375,7 +403,7 @@ impl RowValues<'_> {
             Assigned::Sum { row, field, k } => {
                 let by = i64::try_from(k.unsigned_abs()).map_err(|_| "it reads a large sum")?;
                 let of = Operand::Field { row, field };
-                self.hold(self.sum(name, of, k < 0, number(by), Scalar::Int))
+                self.hold(self.sum((name, None), of, k < 0, number(by), Scalar::Int))
             }
             Assigned::SumOf {
                 row,
@@ -393,7 +421,7 @@ impl RowValues<'_> {
                     Amount::Written { .. } => unreachable!("lowering resolves it first"),
                 };
                 let of = Operand::Field { row, field };
-                self.hold(self.sum(name, of, minus, by, Scalar::Int))
+                self.hold(self.sum((name, None), of, minus, by, Scalar::Int))
             }
             Assigned::Switch {
                 row, field, arms, ..

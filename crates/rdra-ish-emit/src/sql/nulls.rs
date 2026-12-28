@@ -20,10 +20,25 @@ const FALSE: Outcomes = 2;
 const NULL: Outcomes = 4;
 const PRESENT: Outcomes = TRUE | FALSE;
 
+/// Whether a column the database does not compute can hold a null.
+type StoredNull<'a> = &'a dyn Fn(&ModelColumn) -> bool;
+
 /// The first nullable column that is null where `expr` can be, or `None` where it never is null.
 pub(crate) fn source<'e>(entity: &'e Entity, expr: &'e DerivedExpr) -> Option<&'e str> {
+    first(entity, expr, &|c| c.is_nullable)
+}
+
+/// Whether the tables take a null in `column`: where the model says so, and where its expression
+/// can be null. That is a null of a column that reads the time too, which the writer computes.
+pub(super) fn may_be_null(entity: &Entity, column: &ModelColumn) -> bool {
+    let expr = column.derived_expr.as_ref();
+    column.is_nullable
+        || expr.is_some_and(|e| first(entity, e, &|c| may_be_null(entity, c)).is_some())
+}
+
+fn first<'e>(entity: &'e Entity, expr: &'e DerivedExpr, stored: StoredNull) -> Option<&'e str> {
     let mut read = Vec::new();
-    nullable(entity, expr, &mut BTreeSet::new(), &mut read);
+    nullable(entity, expr, stored, &mut BTreeSet::new(), &mut read);
     if read.len() > MOST {
         return Some(read[0]);
     }
@@ -50,6 +65,7 @@ pub(crate) fn source<'e>(entity: &'e Entity, expr: &'e DerivedExpr) -> Option<&'
 fn nullable<'e>(
     entity: &'e Entity,
     expr: &'e DerivedExpr,
+    stored: StoredNull,
     through: &mut BTreeSet<&'e str>,
     out: &mut Vec<&'e str>,
 ) {
@@ -61,8 +77,8 @@ fn nullable<'e>(
             continue;
         }
         match computed(column) {
-            Some(inner) => nullable(entity, inner, through, out),
-            None if column.is_nullable => out.push(name),
+            Some(inner) => nullable(entity, inner, stored, through, out),
+            None if stored(column) => out.push(name),
             None => {}
         }
     }

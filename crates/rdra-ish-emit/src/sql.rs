@@ -836,10 +836,7 @@ impl<'m> Script<'m> {
 
     fn nullable(&self, entity: &Entity, column: &str) -> bool {
         let column = entity.columns.iter().find(|c| c.name == column);
-        column.is_none_or(|c| {
-            let computed = c.derived_expr.as_ref();
-            c.is_nullable || computed.is_some_and(|e| nulls::source(entity, e).is_some())
-        })
+        column.is_none_or(|c| nulls::may_be_null(entity, c))
     }
 
     /// `lhs op rhs` as a rule reads it: a null operand satisfies `!=` and nothing else.

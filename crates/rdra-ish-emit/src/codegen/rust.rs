@@ -1679,6 +1679,16 @@ fn print_result(f: &FnDecl, out: &mut String) {
     out.push_str("}\n\n");
 }
 
+/// The name of a closure's parameter: `name`, or another where the body reads a row or an input
+/// of that name.
+fn closure_param(name: &str, body: &str) -> String {
+    let mut words = body.split(|c: char| !c.is_alphanumeric() && c != '_');
+    match words.any(|word| word == name) {
+        true => format!("rdra_{name}"),
+        false => name.to_string(),
+    }
+}
+
 /// The number `l`, which returns the error `invalid` where it does not fit.
 fn local_value(
     l: &Local,
@@ -1714,7 +1724,7 @@ fn local_value(
             (_, place) => format!("&{}.0", place.unwrap_or(&of)),
         }
     };
-    let (left, right) = (side(&l.left, "left_value"), side(&l.right, "right_value"));
+    let (left, right) = (side(&l.left, "rdra_left"), side(&l.right, "rdra_right"));
     let digits = |n: Option<u32>| match n {
         Some(n) => format!("{OPTION}::Some({n})"),
         None => format!("{OPTION}::None"),
@@ -1734,7 +1744,7 @@ fn local_value(
             };
             format!("i64::{op}({left}, {right})")
         }
-        Scalar::Int => format!("{calculated}.and_then(|text| text.parse().ok())"),
+        Scalar::Int => format!("{calculated}.and_then(|text| text.parse::<i64>().ok())"),
         ty => format!("{calculated}.map({})", ty.name()),
     };
     let value = format!("{value}.ok_or({invalid})?");
@@ -2512,16 +2522,22 @@ fn expr(
                 (false, false) => {
                     format!("{} {op} {}", value(&l, l_wrapped), value(&r, r_wrapped))
                 }
-                (true, false) => format!(
-                    "{}.{test}(|left| *left {op} {})",
-                    opt(&l, l_wrapped),
-                    value(&r, r_wrapped)
-                ),
-                (false, true) => format!(
-                    "{}.{test}(|right| {} {op} *right)",
-                    opt(&r, r_wrapped),
-                    value(&l, l_wrapped)
-                ),
+                (true, false) => {
+                    let other = value(&r, r_wrapped);
+                    let left = closure_param("left", &other);
+                    format!(
+                        "{}.{test}(|{left}| *{left} {op} {other})",
+                        opt(&l, l_wrapped)
+                    )
+                }
+                (false, true) => {
+                    let other = value(&l, l_wrapped);
+                    let right = closure_param("right", &other);
+                    format!(
+                        "{}.{test}(|{right}| {other} {op} *{right})",
+                        opt(&r, r_wrapped)
+                    )
+                }
                 (true, true) => format!(
                     "{}.zip({}).{test}(|(left, right)| left {op} right)",
                     opt(&l, l_wrapped),

@@ -1593,7 +1593,9 @@ fn print_local(
     input: &dyn Fn(usize) -> (String, bool),
     out: &mut String,
 ) {
-    let whole = l.is_whole();
+    // A literal past the safe integers is no number of TypeScript's.
+    let safe = |o: &Operand| !matches!(o, Operand::Number { n, .. } if !(-LARGEST_INT..=LARGEST_INT).contains(n));
+    let whole = l.is_whole() && safe(&l.left) && safe(&l.right);
     let mut nulls = Vec::new();
     let mut side = |o: &Operand| {
         let (at, wrapped) = match o {
@@ -1909,25 +1911,33 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                         Assigned::Null => "null".to_string(),
                         Assigned::Derived { expr: e, fails, .. } => {
                             let test = |e| expr(cx.domain, e, &row, &compared_input);
-                            let v = match fails {
+                            match fails {
+                                // Each value has its own wrapper, since only a name narrows.
+                                Some(fails) if target.wrapped => format!(
+                                    "{} ? {SENSITIVE}.of<boolean>(true) : {} ? {SENSITIVE}.of<boolean>(false) : null",
+                                    test(e),
+                                    test(fails)
+                                ),
                                 Some(fails) => format!("$truth({}, {})", test(e), test(fails)),
-                                None => test(e),
-                            };
-                            rewrap(v, fails.is_some(), false, target.wrapped)
+                                None => rewrap(test(e), false, false, target.wrapped),
+                            }
                         }
                         Assigned::Local { name, nullable, .. } => {
                             let name = local(name);
                             let v = match domain.scalar(&target.ty) {
                                 Some(ty @ (Scalar::Money | Scalar::Decimal)) => {
-                                    let v = format!("$written({}, {name})", ty.name());
-                                    match nullable {
-                                        true => format!("{name} === null ? null : {v}"),
-                                        false => v,
-                                    }
+                                    format!("$written({}, {name})", ty.name())
                                 }
-                                _ => name,
+                                _ => name.clone(),
                             };
-                            rewrap(v, *nullable, false, target.wrapped)
+                            match (*nullable, v == name && !target.wrapped) {
+                                (_, true) => v,
+                                (false, _) => rewrap(v, false, false, target.wrapped),
+                                (true, _) => format!(
+                                    "{name} === null ? null : {}",
+                                    rewrap(v, false, false, target.wrapped)
+                                ),
+                            }
                         }
                     };
                     out.push_str(&format!("        {}: {v},\n", dprop(target)));
