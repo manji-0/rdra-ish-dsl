@@ -220,7 +220,8 @@ Write stores:
     AND (<keyset>) ORDER BY <order> LIMIT $n`).
   - A parameter of `<name>_after` is null only where its sort column is `@null` and the last row
     holds a null there. The predicate then compares with `IS NOT DISTINCT FROM` (`IS` in SQLite)
-    and puts nulls where the dialect's `ORDER BY` does.
+    and puts nulls where the dialect's `ORDER BY` does. Where the first sort column is `@null`, no one range
+    fits both a value and a null, so the page is a `UNION ALL` of three ranges with the page's `LIMIT` each.
   - Avoiding `($cursor IS NULL OR ...)` keeps every other SQL parameter non-null for `sqlc` / `sqlx`
     / content mappers and lets PostgreSQL pick the optimal index scan on both pages.
 - **Output type**:
