@@ -40,6 +40,12 @@
   condition refuses is an error, such as `String(20) @default(uuid())`. `check` and `verify` keep a number column in
   its range, and a generated domain function returns `Rejected` (`Range_<E>_<col>`, `Length_<E>_<col>`) for a write
   outside; such a column needs no key in `[code.ceilings]`.
+- `@format(email)` on a `String` says that a column or a DTO field holds an email address, as `<input type="email">`
+  takes it. The generated DTO readers and domain functions (`Format_<E>_<col>`) refuse other text, PostgreSQL holds it
+  with a `CHECK`, and `openapi` and `json-schema` write `format: email`. A DTO field takes the format of the column it
+  maps to.
+- A `sets` that copies between two columns whose ranges, lengths or formats no value meets together, such as
+  `String(4..8)` to `String(12..*)`, is the error `CopyOutsideCondition`.
 - The SQL export ends the name of a constraint or an index longer than 63 bytes in a hash. PostgreSQL cut two such
   names to one, and refused the table.
 - The SQL export for SQLite holds a `String(n)` to its length with a `CHECK`; SQLite ignores the `n` of `VARCHAR(n)`.

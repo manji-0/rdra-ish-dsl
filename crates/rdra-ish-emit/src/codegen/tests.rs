@@ -259,6 +259,79 @@ fn a_write_outside_a_columns_range_or_length_is_refused() {
     }
 }
 
+/// A function refuses text without the `@format` of its column on its own condition, beside the
+/// length's.
+#[test]
+fn a_write_without_a_columns_format_is_refused() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_formats.rdra");
+    for (lang, texts) in [
+        (
+            Lang::TypeScript,
+            [
+                "if (!($isEmail(memberEmail))) {",
+                "memberBackup === null || $isEmail(memberBackup.expose())",
+                "$isEmail(parentMember.backup.expose())",
+            ],
+        ),
+        (
+            Lang::Rust,
+            [
+                "if !(self::rdra_is_email(member_email.get())) {",
+                ".is_none_or(|x| self::rdra_is_email(x))",
+                "parent_member.backup.as_ref()",
+            ],
+        ),
+        (
+            Lang::Go,
+            [
+                "if !(isEmailText(string(memberEmail))) {",
+                "memberBackup == nil || isEmailText(memberBackup.Expose())",
+                "isEmailText(parentMember.Backup.Expose())",
+            ],
+        ),
+    ] {
+        let code = generated_from(src, "value_formats.rdra", lang);
+        for text in texts.into_iter().chain([
+            "Length_Member_email",
+            "Format_Member_email",
+            "Format_Notice_sent_to",
+            "Member.email is an email address",
+        ]) {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+    }
+}
+
+/// Each value the traces have a service refuse for a column with a length and a `@format` breaks
+/// one of the two alone, so a service that lost either check fails them.
+#[test]
+fn a_refused_text_breaks_the_length_or_the_format_alone() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/value_formats.rdra");
+    let model = model_from(src);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let states = conformance::DEFAULT_STATES;
+    let traces = conformance::traces(&model, &domain, &Bounds::STATES, states, &[]).unwrap();
+    let refused: std::collections::BTreeSet<&str> = (traces.text.lines())
+        .filter(|line| line.starts_with("X Rejected AddIs "))
+        .filter_map(|line| line.split(' ').next_back())
+        .collect();
+    let found: Vec<(&str, bool, bool)> = (refused.into_iter())
+        .map(|text| {
+            let format = rdra_ish_core::model::TextFormat::Email.takes(text);
+            (text, (5..=12).contains(&text.len()), format)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("x@example.com", false, true),
+            ("xx@b", false, true),
+            ("xxxx@", true, false),
+            ("xxxxx", true, false),
+        ]
+    );
+}
+
 /// A number the caller passes for a nullable Int is refused past the column's ceiling, and a
 /// null satisfies no ordering and no `==`, in every language.
 #[test]

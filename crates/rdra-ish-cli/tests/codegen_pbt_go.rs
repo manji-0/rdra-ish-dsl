@@ -129,7 +129,7 @@ fn pbt_go_leaves_the_domain_package_as_it_is() {
         "func (pbtM *ModelPort) PreparePay(_ context.Context, order OrderId, orderPaidAt DateTime) (PayOutcome, error) {",
         "\tpbtOut, pbtErr := RunPay(pbtOk(OrderFromRow(pbtR0.(OrderRow))), orderPaidAt)\n",
         "\tif pbtErr == nil && !pbtM.raised(func(pbtE any) bool {\n\t\tpbtX, pbtOK := pbtE.(EvShipped)\n\t\treturn pbtOK && pbtX.ShipmentId == evShipped.ShipmentId\n\t}) {\n\t\treturn pbtZero, pbtAny(\"Send\")\n",
-        "\tpbtAct(\"Place\", true, []bool{true, true, false, false}, []pbtCreate{{1, \"Order\"}}, -1, []string{\"Customer\"}, func(k int) [][]string {\n\t\treturn [][]string{pbtIds(0, 1, k, true), pbtIds(100, 1, k, false), []string{\"card\", \"cash\"}, []string{\"s0\", \"s1\", \"é'\\\"😀\"}}\n",
+        "\tpbtAct(\"Place\", true, []bool{true, true, false, false}, []pbtCreate{{1, \"Order\"}}, -1, []string{\"Customer\"}, func(k int) [][]string {\n\t\treturn [][]string{pbtIds(0, 1, k, \"\", true), pbtIds(100, 1, k, \"\", false), []string{\"card\", \"cash\"}, []string{\"s0\", \"s1\", \"é'\\\"😀\"}}\n",
         "func confPrepare(confP ConformancePort, call []string) (func() error, error, error) {",
         "func confAbstract(s StoreSnapshot) []string {",
         "func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (PbtReport, error) {",
@@ -780,6 +780,7 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
     for (name, model) in [
         ("offsets", fixtures().join("offsets.rdra")),
         ("value-limits", fixtures().join("value_limits.rdra")),
+        ("value-formats", fixtures().join("value_formats.rdra")),
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("quorum", fixtures().join("quorum")),
         ("compare_keys", fixtures().join("compare_keys")),

@@ -14,7 +14,8 @@ use super::go::{from_row, key_of, local};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod};
 use super::ts_pbt::{
     absent_key, band, composite_entities, created_entity, entity_of, every_column, input_values,
-    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, PartValues, Pbt,
+    key_input, key_parts, list_entity, mark_decl, scalar_values, unsupported, Band, PartValues,
+    Pbt,
 };
 use super::{go_port, string_literal, type_ident, writes};
 
@@ -612,7 +613,7 @@ fn print_actions(
 fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -> String {
     let Some(parts) = key_parts(domain, port, id_ty) else {
         let band = band(domain, port, id_ty);
-        return format!("pbtIds({}, {}, k, {absent})", band.before, band.width);
+        return ids_call(&band, absent);
     };
     let none = absent_key(port, &parts)
         .filter(|_| absent)
@@ -622,12 +623,18 @@ fn id_domain(domain: &DomainModel, port: &PortDecl, id_ty: &str, absent: bool) -
     format!("pbtKeys({})", args.join(", "))
 }
 
+fn ids_call(band: &Band, absent: bool) -> String {
+    let suffix = string_literal(band.suffix);
+    format!(
+        "pbtIds({}, {}, k, {suffix}, {absent})",
+        band.before, band.width
+    )
+}
+
 /// The values of one column of a key over several.
 fn part_domain(values: &PartValues) -> String {
     match values {
-        PartValues::Slots(band) => {
-            format!("pbtIds({}, {}, k, false)", band.before, band.width)
-        }
+        PartValues::Slots(band) => ids_call(band, false),
         PartValues::Values(values) => string_list(values),
     }
 }
@@ -727,11 +734,11 @@ func pbtOk[T any](v T, err error) T {
 }
 
 // pbtIds is the ids of the rows of the entity at band in slots slots, band+1 .. in width digits
-// at least, and, with absent, one id no row has.
-func pbtIds(band, width, slots int, absent bool) []string {
+// at least with suffix behind, and, with absent, one id no row has.
+func pbtIds(band, width, slots int, suffix string, absent bool) []string {
 	out := make([]string, 0, slots+1)
 	for i := 1; i <= slots; i++ {
-		out = append(out, fmt.Sprintf("%0*d", width, band+i))
+		out = append(out, fmt.Sprintf("%0*d", width, band+i)+suffix)
 	}
 	if absent {
 		out = append(out, strconv.Itoa(pbtAbsent))

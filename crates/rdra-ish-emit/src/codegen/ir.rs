@@ -3,7 +3,7 @@
 
 use rdra_ish_core::model::{DerivedExpr, Sensitivity, TypeDetail};
 
-use super::limit::LARGEST_INT;
+use super::limit::{email_domain, LARGEST_INT};
 pub use super::limit::{ColumnLimit, Limit};
 
 /// The type that holds the value of a `@personal` or `@secret` column in a domain type.
@@ -1943,8 +1943,13 @@ impl PortEntity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowIds {
     /// The number `first` for the row in slot 0, and the next ones for the others, each written
-    /// with zeros in front to `width` digits.
-    From { first: i64, width: usize },
+    /// with zeros in front to `width` digits and with `suffix` behind: what makes an email
+    /// address of it where the column holds those.
+    From {
+        first: i64,
+        width: usize,
+        suffix: &'static str,
+    },
     /// The number the model writes to the key of each row: `sets(Open, Ledger.id == 1)`.
     Written(i64),
 }
@@ -1957,7 +1962,7 @@ impl RowIds {
         const ROWS: i64 = 9;
         // The most digits every language pads to.
         const WIDEST: usize = u16::MAX as usize;
-        let (mut first, mut width) = (band, 1);
+        let (mut first, mut width, mut suffix) = (band, 1, "");
         if let Some(limit) = limit {
             match limit {
                 Limit::Range(range) => {
@@ -1966,15 +1971,25 @@ impl RowIds {
                         first = range.first_positive().unwrap_or(first);
                     }
                 }
-                Limit::Length { min, max } => {
-                    width = min.map_or(1, |n| (n as usize).clamp(1, WIDEST));
-                    if max.is_some_and(|max| (first + ROWS).to_string().len() > max as usize) {
+                Limit::Text { min, max, format } => {
+                    let digits = |first: i64| (first + ROWS).to_string().len();
+                    let shortest = if format.is_some() { "@b".len() } else { 0 };
+                    if max.is_some_and(|max| digits(first) + shortest > max as usize) {
                         first = 1;
                     }
+                    if format.is_some() {
+                        suffix = email_domain(*max, digits(first));
+                    }
+                    let digits = (*min as usize).saturating_sub(suffix.len());
+                    width = digits.clamp(1, WIDEST);
                 }
             }
         }
-        Self::From { first, width }
+        Self::From {
+            first,
+            width,
+            suffix,
+        }
     }
 
     /// The number of the id of the row in slot 0.
@@ -1992,17 +2007,29 @@ impl RowIds {
         }
     }
 
+    /// What an id has behind its digits.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::From { suffix, .. } => suffix,
+            Self::Written(_) => "",
+        }
+    }
+
     /// The text of the id of the row at `slot`.
     pub fn at(self, slot: usize) -> String {
         match self {
-            Self::From { first, width } => format!("{:0width$}", first + slot as i64),
+            Self::From {
+                first,
+                width,
+                suffix,
+            } => format!("{:0width$}{suffix}", first + slot as i64),
             Self::Written(n) => n.to_string(),
         }
     }
 
     /// The slot `id` names, of the first `slots`.
     pub fn slot(self, id: &str, slots: usize) -> Option<usize> {
-        let n: i64 = id.parse().ok()?;
+        let n: i64 = id.strip_suffix(self.suffix())?.parse().ok()?;
         let slot = usize::try_from(n.checked_sub(self.first())?).ok()?;
         let named = match self {
             Self::From { .. } => slot < slots,

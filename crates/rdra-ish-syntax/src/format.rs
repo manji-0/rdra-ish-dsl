@@ -666,6 +666,7 @@ fn format_annotation(annotation: &Annotation) -> String {
         Annotation::IndexComposite(columns) => format!("@index({})", columns.join(", ")),
         Annotation::Check(expr) => format!("@check({})", format_column_expr(expr)),
         Annotation::Range { min, max } => format_range(min.as_deref(), max.as_deref()),
+        Annotation::Format(name) => format!("@format({name})"),
         Annotation::Null => "@null".to_string(),
         // As written: `@default(0)` stays bare, `@default("0")` stays quoted.
         Annotation::Default { value, quoted } => {

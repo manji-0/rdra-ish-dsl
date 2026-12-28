@@ -501,6 +501,7 @@ fn ast_column_to_model(
         label: None,
         check_constraints: Vec::new(),
         range: None,
+        format: None,
         is_soft_delete: false,
         is_history: false,
         is_tenant_scope: false,
@@ -535,7 +536,7 @@ fn ast_column_to_model(
                         ctx,
                         diags,
                         col.span.clone(),
-                        RdraError::InvalidColumnRange {
+                        RdraError::InvalidColumnCondition {
                             entity: inst.id.clone(),
                             col: col.name.clone(),
                             written: format_range(min.as_deref(), max.as_deref()),
@@ -546,6 +547,28 @@ fn ast_column_to_model(
                         },
                     ),
                 }
+            }
+            Annotation::Format(name) => {
+                let reason = match TextFormat::parse(name) {
+                    _ if mc.format.is_some() => "is the second on the column; keep one",
+                    None => "is not one of `@format(email)`",
+                    Some(_) if mc.col_type != ColumnType::String => "needs a `String` column",
+                    Some(format) => {
+                        mc.format = Some(format);
+                        continue;
+                    }
+                };
+                push_error(
+                    ctx,
+                    diags,
+                    col.span.clone(),
+                    RdraError::InvalidColumnCondition {
+                        entity: inst.id.clone(),
+                        col: col.name.clone(),
+                        written: format!("@format({name})"),
+                        reason: reason.to_string(),
+                    },
+                );
             }
             Annotation::Null => mc.is_nullable = true,
             Annotation::Default { value: v, quoted } => {
@@ -746,15 +769,22 @@ fn ast_column_to_model(
             },
         ),
     }
-    if let Some(range) = (mc.range.as_ref()).filter(|range| !range.admits(mc.detail)) {
+    let unmeetable = (mc.range.as_ref())
+        .filter(|range| !range.admits(mc.detail))
+        .map(ValueRange::to_string)
+        .or_else(|| {
+            let format = (mc.format).filter(|format| !format.admits(mc.detail))?;
+            Some(format.display())
+        });
+    if let Some(written) = unmeetable {
         push_error(
             ctx,
             diags,
             col.span.clone(),
-            RdraError::InvalidColumnRange {
+            RdraError::InvalidColumnCondition {
                 entity: inst.id.clone(),
                 col: col.name.clone(),
-                written: range.to_string(),
+                written,
                 reason: format!("holds no value of `{}`", written_type(col)),
             },
         );
@@ -785,6 +815,11 @@ fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
         let held = column.detail.takes_characters(characters);
         Some((value, column.detail.length_words().filter(|_| !held)?))
     };
+    // No generated id has a format.
+    let made = |value: String, characters: usize| {
+        let format = (column.format).map(|format| (value.clone(), format.words().to_string()));
+        text(value, characters).or(format)
+    };
     if let Some(how) = column.generated {
         let written = format!("@generated({})", how.as_str());
         return match how {
@@ -792,17 +827,21 @@ fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
             IdGeneration::Identity => (column.range.as_ref())
                 .filter(|range| range.first_positive().is_none())
                 .map(|range| (written, range.words())),
-            IdGeneration::Uuid => text(written, 36),
-            IdGeneration::Ulid => text(written, 26),
+            IdGeneration::Uuid => made(written, 36),
+            IdGeneration::Ulid => made(written, 26),
         };
     }
     if column.default_fn == Some(DefaultFn::Uuid) {
-        return text(DefaultFn::Uuid.as_str().to_string(), 36);
+        return made(DefaultFn::Uuid.as_str().to_string(), 36);
     }
     match column.default_val.as_deref() {
         Some("null") if column.is_nullable => None,
         Some(value) => (Number::parse(value).and_then(|n| number(value.to_string(), &n)))
-            .or_else(|| text(value.to_string(), value.chars().count())),
+            .or_else(|| text(value.to_string(), value.chars().count()))
+            .or_else(|| {
+                let format = column.format.filter(|format| !format.takes(value))?;
+                Some((value.to_string(), format.words().to_string()))
+            }),
         None if column.is_version => number("1".to_string(), &Number::from(1)),
         None => None,
     }

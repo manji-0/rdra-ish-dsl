@@ -5,6 +5,7 @@
 //! panics. Standard types are written by path, so a model type named `String`, `Option` or
 //! `Error` shadows nothing.
 
+use rdra_ish_core::model::TextFormat;
 use std::collections::BTreeMap;
 
 use super::ir::{
@@ -77,6 +78,21 @@ pub(super) fn print(
     }
 
     out.push_str(COMPARE_DECIMALS);
+    let emails = |c: &super::ir::CondGuard| match &c.expr {
+        super::ir::Expr::Takes { column, .. } => {
+            matches!(
+                column.limit,
+                Limit::Text {
+                    format: Some(_),
+                    ..
+                }
+            )
+        }
+        _ => false,
+    };
+    if (domain.fns.iter()).any(|f| f.conditions.iter().any(emails)) {
+        out.push_str(IS_EMAIL);
+    }
     out.push_str(ORDER_OF_SCALARS);
 
     let ceilings = domain.ceilings();
@@ -304,6 +320,22 @@ fn rdra_decimal(text: &str) -> (bool, &str, &str) {
 }
 
 "#;
+
+/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
+pub(super) const IS_EMAIL: &str = r##"/// Whether `text` is an email address as the HTML standard defines one for `<input type="email">`.
+fn rdra_is_email(text: &str) -> bool {
+    let atom = |b: u8| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&b);
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    text.split_once('@')
+        .is_some_and(|(local, domain)| !local.is_empty() && local.bytes().all(atom) && domain.split('.').all(label))
+}
+
+"##;
 
 /// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
 /// texts write one value and the order of the texts is not the order of the values.
@@ -1114,7 +1146,7 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 }
 
 /// The private functions of the module that are not named after something of the model.
-pub(super) const HELPERS: [&str; 33] = [
+pub(super) const HELPERS: [&str; 34] = [
     "rdra_check_stores_in",
     "rdra_commit_tx",
     "conf_abstract",
@@ -1145,6 +1177,7 @@ pub(super) const HELPERS: [&str; 33] = [
     "rdra_is_date_time",
     "rdra_is_decimal",
     "rdra_is_digits",
+    "rdra_is_email",
     "rdra_is_groups",
     "rdra_pbt",
     "rdra_scaled",
@@ -2369,21 +2402,32 @@ fn expr(
                     (false, false) => x.to_string(),
                 };
                 match &column.limit {
-                    Limit::Length { min, max } => {
+                    Limit::Text {
+                        format: Some(TextFormat::Email),
+                        ..
+                    } => {
+                        let text = match (id, reference) {
+                            (true, _) => format!("{x}.get()"),
+                            (false, true) => x.to_string(),
+                            (false, false) => format!("&{x}"),
+                        };
+                        format!("self::rdra_is_email({text})")
+                    }
+                    Limit::Text { min, max, .. } => {
                         // The characters, as the DTO and the database count them.
                         let chars = match id {
                             true => format!("{x}.get().chars().count()"),
                             false => format!("{x}.chars().count()"),
                         };
                         match (min, max) {
-                            (Some(min), Some(max)) => format!("({min}..={max}).contains(&{chars})"),
-                            (Some(1), None) => format!(
+                            (0, None) => "true".to_string(),
+                            (0, Some(max)) => format!("{chars} <= {max}"),
+                            (min, Some(max)) => format!("({min}..={max}).contains(&{chars})"),
+                            (1, None) => format!(
                                 "!{}.is_empty()",
                                 chars.trim_end_matches(".chars().count()")
                             ),
-                            (Some(min), None) => format!("{chars} >= {min}"),
-                            (None, Some(max)) => format!("{chars} <= {max}"),
-                            (None, None) => "true".to_string(),
+                            (min, None) => format!("{chars} >= {min}"),
                         }
                     }
                     Limit::Range(_) if *ty == Scalar::Int => match column.limit.ints() {

@@ -4,7 +4,7 @@
 
 use rdra_ish_core::model::{
     CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, Dto, DtoKey, DtoOrder, EffectValue,
-    NodeRef, RelKind, TypeDetail, ValueRange,
+    NodeRef, RelKind, TextFormat, TypeDetail, ValueRange,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -151,6 +151,8 @@ pub struct DtoField {
     pub detail: TypeDetail,
     /// The numbers it holds beside null: its own `@range` and that of the column it maps to.
     pub range: Option<ValueRange>,
+    /// What its text spells beside null: its own `@format`, or that of the column it maps to.
+    pub format: Option<TextFormat>,
 }
 
 impl DtoField {
@@ -211,6 +213,7 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
                     },
                     detail: column.detail,
                     range: column.range.clone(),
+                    format: column.format,
                 })
                 .collect();
             Some(DtoDecl {

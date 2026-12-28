@@ -485,10 +485,11 @@ impl Gen {
             15 => Annotation::End(self.names()),
             16 => Annotation::DefaultCall(self.rng.pick(&["now", "uuid"]).to_string()),
             17 => Annotation::Generated(self.rng.pick(&["identity", "uuid", "ulid"]).to_string()),
-            _ => match self.rng.below(4) {
+            _ => match self.rng.below(5) {
                 0 => Annotation::Personal,
                 1 => Annotation::Secret,
                 2 => Annotation::OnUpdate("now".into()),
+                3 => Annotation::Format("email".into()),
                 _ => Annotation::Version,
             },
         };
@@ -498,6 +499,7 @@ impl Gen {
             Annotation::Index | Annotation::IndexComposite(_) => "ann:index",
             Annotation::Check(_) => "ann:check",
             Annotation::Range { .. } => "ann:range",
+            Annotation::Format(_) => "ann:format",
             Annotation::Null => "ann:null",
             Annotation::Default { .. } => "ann:default",
             Annotation::Label(_) => "ann:label",
@@ -843,6 +845,7 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
         "ann:check",
         "ann:null",
         "ann:range",
+        "ann:format",
         "typearg:range",
         "ann:default",
         "ann:label",

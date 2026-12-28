@@ -201,7 +201,7 @@ spell the values they make up. The Verus crate keeps plain types. A model with n
 `[code.<lang>] dto` in `rdra.toml` names a file for the DTOs of the model's APIs, which
 `codegen --code` writes and `check --code` keeps fresh. `check --code=build` builds it, also in a
 table with no `probe`. It is experimental. A DTO read from JSON has passed
-what the model says of each field: `String(1..50)`, `@range(1..100)` and `Decimal(p, s)`, the calendar
+what the model says of each field: `String(1..50)`, `@range(1..100)`, `@format(email)` and `Decimal(p, s)`, the calendar
 of a date, the values of an `Enum`, and the
 [value condition](./language-reference.md#value-conditions) of the column that `maps_field` ties it to. Once every field is right, the value has to meet each `@check` on a field too:
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
@@ -288,9 +288,9 @@ would refuse values the model runs. On a raised column the conformance traces do
 the calls the model refuses past its checked top, which the code runs; the coverage counts
 them on a line of its own ("calls past a raised ceiling").
 
-A column with a [`@range` or a length](./language-reference.md#value-conditions) has no ceiling:
+A column with a [`@range`, a length or a `@format`](./language-reference.md#value-conditions) has no ceiling:
 the condition says which values it takes. Every write to it is held to the condition, and returns
-`Rejected` outside (`Range_<E>_<col>`, `Length_<E>_<col>`): a value the caller gives, an id among
+`Rejected` outside (`Range_<E>_<col>`, `Length_<E>_<col>`, `Format_<E>_<col>`): a value the caller gives, an id among
 them, a sum on the row's value, and a copy. The error names the condition and never the value. With
 `quantity: Int @range(1..100)`, TypeScript has:
 
@@ -308,8 +308,8 @@ is not checked either: a row written before the condition was added still loads.
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).
 
-The traces and the property test give each input values that meet its conditions, and one value past
-each end, which the function must refuse. On a column whose range goes below 0 or past the checked
+The traces and the property test give each input values that meet its conditions, one value past
+each end, and text without the format, which the function must refuse. On a column whose range goes below 0 or past the checked
 top, the calls the model refuses there and the code runs count as "calls past a raised ceiling".
 
 The errors are values: no transition function or dispatcher throws or panics, and only

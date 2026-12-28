@@ -28,6 +28,7 @@ relation, and whether a relation crosses systems.
    | `@index`, `@index(a, b)` | Index for a read shape; with a direction or over some rows, the statement `index(E, a, b.desc).where(c == v)` |
    | `@check(expr)` | Invariant `Check_<Entity>_<column>_<n>`; a created row must meet it, so give a `@default` or a creating `sets` |
    | `@range(a..b)` | The numbers of an `Int`, `Money` or `Decimal`, `*` for an open end: `@range(1..100)`. Held by the DTO readers, the domain functions and the SQL schema; `verify` runs no step that would leave a number column outside |
+   | `@format(email)` | The text of a `String` is an email address, as `<input type="email">` takes it. Held as a `@range` is, but not by SQLite; `verify` does not read it |
    | `@null`, `@default(v)` | Nullable; start value, one of the column's values |
    | `@derived(expr)` | Not stored; a `sets` on it is an error, and a rule that reads an arithmetic one is `DerivedColumnRead` |
    | `@end(v)` | An end state: an instance may stay there |

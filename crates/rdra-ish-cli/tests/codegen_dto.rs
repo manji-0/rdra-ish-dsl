@@ -184,10 +184,10 @@ const BROKEN: [Case; 38] = [
 ];
 
 /// A `Ranges` that meets every value condition.
-const RANGES: &str = r#"{"qty":3,"temp":0,"price":"1.5","debt":"-1","name":"abc","memo":"LEAK","pin":98765,"code":"abc","level":2,"fee":"2","tier":3}"#;
+const RANGES: &str = r#"{"qty":3,"temp":0,"price":"1.5","debt":"-1","name":"abc","memo":"LEAK","pin":98765,"code":"abc","level":2,"fee":"2","tier":3,"contact":"LEAK@b.c","reader":"b@c"}"#;
 
 /// `RANGES` with one text in it replaced, and the fields whose condition it breaks.
-const OUTSIDE: [Case; 40] = [
+const OUTSIDE: [Case; 64] = [
     ("", "", &[]),
     ("\"qty\":3", "\"qty\":100", &[]),
     ("\"qty\":3", "\"qty\":101", &["qty"]),
@@ -228,6 +228,38 @@ const OUTSIDE: [Case; 40] = [
     ("\"fee\":\"2\"", "\"fee\":\"0.99\"", &["fee"]),
     ("\"tier\":3", "\"tier\":0", &["tier"]),
     ("\"tier\":3", "\"tier\":4", &["tier"]),
+    ("\"b@c\"", "\"a.b+c@x-1.example.com\"", &[]),
+    ("\"b@c\"", "\".!#$%&'*+/=?^_`{|}~-@b\"", &[]),
+    (
+        "\"b@c\"",
+        "\"b@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.d\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.d\"",
+        &["reader"],
+    ),
+    ("\"b@c\"", "\"\"", &["reader"]),
+    ("\"b@c\"", "\"b\"", &["reader"]),
+    ("\"b@c\"", "\"@c\"", &["reader"]),
+    ("\"b@c\"", "\"b@\"", &["reader"]),
+    ("\"b@c\"", "\"b@c@d\"", &["reader"]),
+    ("\"b@c\"", "\"b@c.\"", &["reader"]),
+    ("\"b@c\"", "\"b@.c\"", &["reader"]),
+    ("\"b@c\"", "\"b@-c\"", &["reader"]),
+    ("\"b@c\"", "\"b@c-\"", &["reader"]),
+    ("\"b@c\"", "\"b @c\"", &["reader"]),
+    ("\"b@c\"", "\"b@c\\n\"", &["reader"]),
+    ("\"b@c\"", "\"b@é\"", &["reader"]),
+    ("\"b@c\"", "\"é@c\"", &["reader"]),
+    ("\"b@c\"", "\"b@c\\u0000\"", &["reader"]),
+    ("\"LEAK@b.c\"", "\"LE@b.c\"", &[]),
+    ("\"LEAK@b.c\"", "\"LEAK@b\"", &[]),
+    ("\"LEAK@b.c\"", "\"L@b.c\"", &["contact"]),
+    ("\"LEAK@b.c\"", "\"LEAKLEAKLEAK@b.cd\"", &["contact"]),
+    ("\"LEAK@b.c\"", "\"LEAKLEAK\"", &["contact"]),
+    (",\"contact\":\"LEAK@b.c\"", "", &[]),
 ];
 
 /// A text of a JSON object, what stands in its place, and the fields that are wrong then.

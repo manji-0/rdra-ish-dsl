@@ -6,7 +6,8 @@ use super::*;
 #[derive(Debug, Clone)]
 pub struct InheritedCondition<'a> {
     pub mapping: &'a DtoMapping,
-    /// The condition as the model writes it, `@range(1..100)` or `String(1..50)`: the column's,
+    /// The condition as the model writes it, `@range(1..100)`, `String(1..50)`
+    /// or `@format(email)`: the column's,
     /// and the field's own of that kind, or its type where that alone limits its numbers.
     pub inherited: std::string::String,
     pub own: Option<std::string::String>,
@@ -32,9 +33,38 @@ fn wider<T: Ord>(own: (Option<T>, Option<T>), inherited: (Option<T>, Option<T>))
         || past(own.1, inherited.1, std::cmp::Ordering::Greater)
 }
 
+impl ModelColumn {
+    /// Whether some value beside null meets the conditions of both columns, which are of one type.
+    pub fn shares_a_value_with(&self, other: &ModelColumn) -> bool {
+        let (a, b) = (self.detail, other.detail);
+        if self.range.is_some() || other.range.is_some() {
+            let range = |c: &ModelColumn| c.range.clone().unwrap_or_default();
+            let both = range(self).and(&range(other));
+            return both.admits(a) && both.admits(b);
+        }
+        let both = TypeDetail {
+            min_length: a.min_length.max(b.min_length),
+            length: [a.length, b.length].into_iter().flatten().min(),
+            ..TypeDetail::default()
+        };
+        let long_enough = both.length.is_none_or(|max| Some(max) >= both.min_length);
+        let mut formats = self.format.into_iter().chain(other.format);
+        long_enough && formats.all(|format| format.admits(both))
+    }
+
+    /// The conditions of the column as the model writes them, `String(4..8) @format(email)`.
+    pub fn conditions_display(&self) -> std::string::String {
+        let range = self.range.as_ref().map(ValueRange::to_string);
+        let parts = (self.detail.length_display().into_iter())
+            .chain(range)
+            .chain(self.format.map(TextFormat::display));
+        parts.collect::<Vec<_>>().join(" ")
+    }
+}
+
 impl SemanticModel {
-    /// The fields of the DTO as its readers hold them: each with the `@range` and the length of
-    /// the column it maps to as well as its own.
+    /// The fields of the DTO as its readers hold them: each with the `@range`, the length and
+    /// the `@format` of the column it maps to as well as its own.
     pub fn dto_fields(&self, dto: DtoKey) -> Vec<ModelColumn> {
         let mut fields = self.dtos[dto].fields.clone();
         for condition in self.inherited_conditions(dto) {
@@ -46,6 +76,7 @@ impl SemanticModel {
             if fit == ConditionFit::OtherType {
                 continue;
             }
+            field.format = field.format.or(column.format);
             if let Some(range) = &column.range {
                 field.range = Some(field.range.take().unwrap_or_default().and(range));
             }
@@ -61,34 +92,46 @@ impl SemanticModel {
         columns.iter().find(|c| c.name == mapping.column)
     }
 
-    /// The `@range` or length of each column a field of the DTO maps to.
+    /// The `@range`, or the length and the `@format`, of each column a field of the DTO maps to.
     pub fn inherited_conditions(&self, dto: DtoKey) -> Vec<InheritedCondition<'_>> {
-        (self.dto_mappings.iter().filter(|m| m.dto == dto))
-            .filter_map(|mapping| {
-                let mut fields = self.dtos[dto].fields.iter();
-                let field = fields.find(|f| f.name == mapping.field)?;
-                let column = self.mapped_column(mapping)?;
-                let (inherited, own, fit) = match &column.range {
-                    Some(range) => (
-                        range.to_string(),
-                        (field.range.as_ref().map(ValueRange::to_string))
-                            .or_else(|| decimal_display(field)),
-                        range_fit(field, column, range),
-                    ),
-                    None => (
-                        column.detail.length_display()?,
-                        field.detail.length_display(),
-                        self.length_fit(field, column.detail)?,
-                    ),
-                };
-                Some(InheritedCondition {
+        let mut out = Vec::new();
+        for mapping in self.dto_mappings.iter().filter(|m| m.dto == dto) {
+            let mut fields = self.dtos[dto].fields.iter();
+            let field = fields.find(|f| f.name == mapping.field);
+            let (Some(field), Some(column)) = (field, self.mapped_column(mapping)) else {
+                continue;
+            };
+            let mut add = |inherited, own, fit| {
+                out.push(InheritedCondition {
                     mapping,
                     inherited,
                     own,
                     fit,
-                })
-            })
-            .collect()
+                });
+            };
+            if let Some(range) = &column.range {
+                let own = (field.range.as_ref().map(ValueRange::to_string))
+                    .or_else(|| decimal_display(field));
+                add(range.to_string(), own, range_fit(field, column, range));
+            }
+            let length = column.detail.length_display();
+            if let Some((length, fit)) = length.zip(self.length_fit(field, column.detail)) {
+                let own = (field.detail.length_display())
+                    .or_else(|| field.format.map(TextFormat::display));
+                add(length, own, fit);
+            }
+            if let Some(format) = column.format {
+                let fit = if field.col_type != ColumnType::String {
+                    ConditionFit::OtherType
+                } else if !format.admits(field.detail) {
+                    ConditionFit::Unmeetable
+                } else {
+                    ConditionFit::Held
+                };
+                add(format.display(), field.detail.length_display(), fit);
+            }
+        }
+        out
     }
 
     /// `None` where the field's type holds the length by itself: each value of a value set does.
@@ -102,6 +145,7 @@ impl SemanticModel {
             ConditionFit::OtherType
         } else if matches!((own.min_length, theirs.length), (Some(min), Some(max)) if min > max)
             || matches!((own.length, theirs.min_length), (Some(max), Some(min)) if min > max)
+            || field.format.is_some_and(|format| !format.admits(theirs))
         {
             ConditionFit::Unmeetable
         } else if wider(
