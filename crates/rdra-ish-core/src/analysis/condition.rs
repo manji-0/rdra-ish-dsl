@@ -12,8 +12,8 @@ use rdra_ish_syntax::ast::*;
 
 use super::arg_resolve::{resolve_arg, resolve_entity_name, resolve_namespaced_variation};
 use super::constraint::{
-    add_condition_entities_to_scope, along_scope, report_leading_same, resolve_cross_condition,
-    resolve_entity_qref, resolve_related_quantifier, same_columns, selectors,
+    add_condition_entities_to_scope, along_scope, peer_columns, report_leading_peers,
+    resolve_cross_condition, resolve_entity_qref, resolve_related_quantifier, selectors,
 };
 use super::predicate_process::predicate_arg_display;
 use super::qref_util::qref_display;
@@ -183,7 +183,7 @@ pub fn condition_body_display(
         };
         text.push_str(&format!(".{method}({}{arg})", q.kind.count_arg()));
         text.push_str(&crate::rules::by_display(&q.by));
-        text.push_str(&crate::rules::same_display(&q.same));
+        text.push_str(&crate::rules::peers_display(&q.peers));
     }
     Some(text)
 }
@@ -489,29 +489,30 @@ pub(crate) fn process_holds_predicate(
     let mut anchors = Vec::new();
     add_condition_entities_to_scope(&mut anchors, &body);
     let mut quantifiers = Vec::new();
-    report_leading_same(&pred.chain, ctx, diags);
+    report_leading_peers(&pred.chain, ctx, diags);
     for (at, cc) in pred.chain.iter().enumerate() {
         if crate::model::QuantifierKind::METHODS.contains(&cc.name.as_str()) {
             let Some(anchor) = anchors.first().copied() else {
                 break;
             };
             let by = selectors(&pred.chain, Some(at));
-            let same = same_columns(&pred.chain, at, ctx, diags);
+            let peers = peer_columns(&pred.chain, at, ctx, diags);
             let Some(mut q) = resolve_related_quantifier(model, anchor, cc, by, ctx, diags) else {
                 continue;
             };
-            if !same.is_empty() && !anchors.contains(&q.related) {
+            if let Some(first) = peers.first().filter(|_| !anchors.contains(&q.related)) {
+                let method = first.cmp.method().to_string();
                 let id = &model.entities[q.related].id;
                 let reason = format!("the body reads no row of {id} to compare with; name {id} beside the other conditions");
                 push_error(
                     ctx,
                     diags,
                     cc.span.clone(),
-                    RdraError::SameColumns { reason },
+                    RdraError::SameColumns { method, reason },
                 );
                 continue;
             }
-            q.same = same;
+            q.peers = peers;
             quantifiers.push(q);
         }
     }

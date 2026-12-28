@@ -1,0 +1,5 @@
+[model]
+name = "peer_amount"
+
+[check]
+instances = { Bid = 2 }

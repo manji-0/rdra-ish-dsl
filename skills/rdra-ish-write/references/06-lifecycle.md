@@ -77,6 +77,10 @@ nothing is `UnbindableCondition`.
   compare the other rows with the new one: `.none(Follow).same(follower_id, followee_id)` counts
   only other rows with the same values in these columns. `.has` and the counts take `.same` too.
   A `String` column in it is `UnsupportedComparison`.
+- To act on the first or the last of several rows, compare the others by order:
+  `holds(First, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`
+  lets `Call` take the lowest waiting ticket of its queue. `.above(amount)` is the other way round, for the
+  highest bid or the latest version.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.

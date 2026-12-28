@@ -310,7 +310,8 @@ action:
   linked through the key [Joins](#joins) picks. `.has(Related)` and `.none(Related)` read the
   owner and the existence only. `.same(col, ..)` adds that the counted row is not the body's row
   of that entity and equals it in each column, a key column by its owner; no key of the entity
-  to itself links the two.
+  to itself links the two. `.below(col)` and `.above(col)` add in its place that the counted row's value is less,
+  or greater, than the body's row's.
 - `applies_to(Condition, System)` adds no guard, and a condition with no body is a trace link.
   A body applied to a use case that writes nothing is `UnbindableCondition`.
 

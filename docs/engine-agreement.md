@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 115 cases with 290 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 116 cases with 293 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -285,6 +285,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_null_derived_in` | `in` / `not in` in a logical `@derived` are null while the column is; a list with `null` holds there; rules and guards read a null as in no list |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4`, `Required_Item_0`, `Forbidden_Box_6` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_2`, `Forbidden_Item_5`, `Forbidden_Box_7` cex, z3 refuted |
 | `safety_null_enum_bool_columns` | Two `@null` Enum or Bool columns that both hold null are not equal; a column with null and one without compare value by value |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4` cex, z3 refuted; `Forbidden_Item_2`, `Required_Item_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_null_enum_bool_literals` | A `@null` Enum or Bool column starts null and holds null as a value |  | `Forbidden_Item_0`, `Forbidden_Item_3`, `Required_Item_3` cex, z3 refuted; `Forbidden_Item_1`, `Forbidden_Item_2`, `Forbidden_Item_4`, `Forbidden_Item_5`, `Required_Item_0`, `Required_Item_1`, `Required_Item_2`, `Unique_Tag_color` ok, z3 proved, BFS ok/ok/ok |
+| `safety_peer_order` | `.below(col)` and `.above(col)` count the other rows by a strict order, never the row itself | `--int-range-max 3` | `MultiForbidden_Entry_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Entry_1` cex, z3 refuted, BFS ok/cex/cex; `Quantifier_Queue_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_precedes_latch` | `precedes` reads a latch, not the current state |  | `ShippedAfterPaid` ok; `ShippedAfterAudit` cex |
 | `safety_primary_keys` | A `@pk` as a unique column set: composite, one foreign key, on soft-deleted rows, and none on pre-existing rows |  | `Unique_Enrollment_student_id_course_id`, `Unique_Memo_room_id`, `Unique_Seat_line_side` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_self_key` | A key from an entity to itself: a written row is the child, not its own parent |  | `Forbidden_Task_0` ok, z3 proved, BFS ok/ok/ok; `MinCard_Folder_shelf`, `Unique_Page_prev` cex, z3 refuted |

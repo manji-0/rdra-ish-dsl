@@ -463,8 +463,8 @@ pub enum RdraError {
     #[error("`.role(...)` on `{pred}` takes the names of keys\n  hint: write `.role(ship_to)`: a key's role, or its parent id when it has none; an expression, a dotted name or an empty `.role()` names no key")]
     RoleArguments { pred: String },
 
-    #[error("`.same(...)`: {reason}\n  hint: write `holds(Cond, Follow).none(Follow).same(follower_id, followee_id)`: no other Follow row holds the values of the body's row in these columns")]
-    SameColumns { reason: String },
+    #[error("`.{method}(...)`: {reason}\n  hint: write {}", peer_hint(method))]
+    SameColumns { method: String, reason: String },
 
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
@@ -1070,6 +1070,15 @@ fn relate_option_takes(method: &str) -> &'static str {
         "references" => "one or more names of the parent's columns",
         "on_delete" | "on_update" => "one action",
         _ => "one name",
+    }
+}
+
+/// What a `.same`, `.below` or `.above` looks like in full.
+fn peer_hint(method: &str) -> &'static str {
+    match method {
+        "same" => "`holds(Cond, Follow).none(Follow).same(follower_id, followee_id)`: no other Follow row holds the values of the body's row in these columns",
+        "above" => "`holds(Cond, Bid).none(Bid).same(listing_id).above(amount)`: no other Bid row of the listing holds a higher amount than the body's row",
+        _ => "`holds(Cond, Entry.status == waiting).none(Entry.status == waiting).same(queue_id).below(ticket)`: no other waiting Entry row of the queue holds a lower ticket than the body's row",
     }
 }
 

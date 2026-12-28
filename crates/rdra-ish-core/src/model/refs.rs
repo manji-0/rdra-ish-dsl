@@ -259,6 +259,20 @@ pub enum ColumnType {
     Variation(VariationKey),
 }
 
+impl ColumnType {
+    /// Whether two values of the column compare with `<`.
+    pub fn is_ordered(&self) -> bool {
+        matches!(
+            self,
+            ColumnType::Int
+                | ColumnType::Money
+                | ColumnType::Decimal
+                | ColumnType::Date
+                | ColumnType::DateTime
+        )
+    }
+}
+
 /// カラム
 #[derive(Debug, Clone)]
 pub struct ModelColumn {
