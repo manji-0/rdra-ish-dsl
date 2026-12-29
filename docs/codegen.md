@@ -213,7 +213,7 @@ of a date, the values of an `Enum`, and the
 [value condition](./language-reference.md#value-conditions) of the column that `maps_field` ties it to. Once every field is right, the value has to meet each `@check` on a field too:
 `last_on: Date @check(last_on >= first_on)` refuses `last_on` with `must hold: last_on >= first_on`. A field the DTO lacks is refused, and so is text with a NUL character, which PostgreSQL cannot hold. A field that `maps_field` ties to a key has the id type of
 the key, and a `@personal` or `@secret` field is `Sensitive`. No error holds the value of a marked field, and a
-name that is no field is cut after 100 characters.
+name that is no field is cut after 100 characters. A reader names the first ten such fields.
 
 `lines: List(OrderLineRequest, 1..50)` reads into a list of the inner DTO, each item with the same checks. An error names the
 item by its place: `lines[2].qty` in Rust and Go, the path `["lines", 2, "qty"]` in TypeScript. TypeScript and Go name the
@@ -233,6 +233,10 @@ refused.
 | The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
+
+A body that is none of several DTOs is refused with what is wrong with it as the closest one:
+`not one of AcceptedResponse, OrderResponse; closest to OrderResponse`, and then the faults of `status`. The closest is the
+DTO of which the body lacks the fewest fields and has the fewest others.
 
 Make the routes of the service with the function in the table. It takes `ApiHandlers`, which has a handler for each
 API that has a `method` and a `path`, so a service that leaves one out does not compile, nor does one that

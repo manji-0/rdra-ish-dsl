@@ -94,11 +94,11 @@ const HELPERS: &[(&str, &str)] = &[
         r#"/// The `T` a JSON object holds. The `Deserialize` serde derives takes an array of the values too.
 fn rdra_object<'de, T, D>(from: D) -> ::core::result::Result<T, D::Error>
 where
-    T: ::serde::Deserialize<'de>,
+    T: ::serde::Deserialize<'de> + RdraFields,
     D: ::serde::Deserializer<'de>,
 {
     struct Object<T>(::core::marker::PhantomData<T>);
-    impl<'de, T: ::serde::Deserialize<'de>> ::serde::de::Visitor<'de> for Object<T> {
+    impl<'de, T: ::serde::Deserialize<'de> + RdraFields> ::serde::de::Visitor<'de> for Object<T> {
         type Value = T;
 
         fn expecting(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -106,7 +106,9 @@ where
         }
 
         fn visit_map<A: ::serde::de::MapAccess<'de>>(self, map: A) -> ::core::result::Result<T, A::Error> {
-            T::deserialize(::serde::de::value::MapAccessDeserializer::new(map)).map_err(rdra_short)
+            let mut map = RdraMap { map, named: false };
+            T::deserialize(::serde::de::value::MapAccessDeserializer::new(&mut map))
+                .map_err(|error| rdra_refused::<T, A>(error, map))
         }
     }
     from.deserialize_map(Object(::core::marker::PhantomData))
@@ -115,16 +117,230 @@ where
 "#,
     ),
     (
-        "rdra_short)",
-        r#"/// `error`, cut where it is long: `serde` writes the name of an unknown field and a value of another type
-/// into it, and a request can hold a megabyte of either.
-fn rdra_short<E: ::serde::de::Error>(error: E) -> E {
+        "RdraMap",
+        r#"/// An object that is read, and whether a name is read whose value is not: after an error in a name.
+struct RdraMap<A> {
+    map: A,
+    named: bool,
+}
+
+impl<'de, A: ::serde::de::MapAccess<'de>> ::serde::de::MapAccess<'de> for RdraMap<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: ::serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> ::core::result::Result<::core::option::Option<K::Value>, A::Error> {
+        self.named = true;
+        let name = self.map.next_key_seed(seed)?;
+        self.named = name.is_some();
+        ::core::result::Result::Ok(name)
+    }
+
+    fn next_value_seed<V: ::serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> ::core::result::Result<V::Value, A::Error> {
+        self.named = false;
+        self.map.next_value_seed(seed)
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_refused::<",
+        r#"/// `error`, which reading a `T` from `map` gave. Where it is of a field that is not of `T`, it names the
+/// first ten: `serde` stops at one. It is cut where it is long: `serde` writes the name of such a
+/// field and a value of another type into it, and a request can hold a megabyte of either.
+fn rdra_refused<'de, T: RdraFields, A: ::serde::de::MapAccess<'de>>(error: A::Error, mut map: RdraMap<A>) -> A::Error {
+    use ::serde::de::MapAccess;
     let text = error.to_string();
     // What `serde` expected comes last, and is as long as the model makes it.
-    let tail = text.rfind(", expected ").unwrap_or(text.len());
-    match text[..tail].char_indices().nth(150) {
-        ::core::option::Option::Some((cut, _)) => E::custom(::std::format!("{}…{}", &text[..cut], &text[tail..])),
-        ::core::option::Option::None => error,
+    let last = [", expected ", ", there are no fields"].iter().filter_map(|tail| text.rfind(tail)).max();
+    let (head, tail) = text.split_at(last.unwrap_or(text.len()));
+    // The error of a field inside a value of this object reads the same, and leaves no value to go on from.
+    let name = head.strip_prefix("unknown field ").filter(|_| map.named);
+    let short = rdra_short(head, 150);
+    let mut more = ::std::string::String::new();
+    let mut names = 1;
+    while name.is_some() && names < 10 && map.next_value::<::serde::de::IgnoredAny>().is_ok() {
+        let ::core::result::Result::Ok(::core::option::Option::Some(name)) = map.next_key::<::std::string::String>() else {
+            break;
+        };
+        if !T::FIELDS.iter().any(|(field, _)| *field == name) {
+            more += &::std::format!(", `{}`", rdra_short(&name, 100));
+            names += 1;
+        }
+    }
+    match name {
+        ::core::option::Option::Some(name) if names > 1 => {
+            ::serde::de::Error::custom(::std::format!("unknown fields {}{more}{tail}", rdra_short(name, 100)))
+        }
+        _ if short.len() == head.len() => error,
+        _ => ::serde::de::Error::custom(::std::format!("{short}{tail}")),
+    }
+}
+
+"#,
+    ),
+    (
+        "rdra_short(",
+        r#"/// `text`, cut after `most` characters.
+fn rdra_short(text: &str, most: usize) -> ::std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(most) {
+        ::core::option::Option::Some((cut, _)) => ::std::format!("{}…", &text[..cut]).into(),
+        ::core::option::Option::None => text.into(),
+    }
+}
+
+"#,
+    ),
+    (
+        "RdraFields",
+        r#"/// The fields of a DTO as the wire names them, and whether one can not be left out.
+trait RdraFields {
+    const FIELDS: &'static [(&'static str, bool)];
+}
+
+"#,
+    ),
+    (
+        "rdra_closest(",
+        r#"/// The name of a DTO, its fields, and why it refused a value.
+type RdraRefusal<'a> = (&'a str, &'a [(&'a str, bool)], ::serde::de::value::Error);
+
+/// Why `value` is none of the DTOs that refused it: the error of the closest, of which it lacks the
+/// fewest fields and has the fewest others.
+fn rdra_closest(value: &RdraJson, refusals: &[RdraRefusal]) -> ::std::string::String {
+    let fields = match value {
+        RdraJson::Object(fields) => fields.as_slice(),
+        _ => return refusals.first().map(|(_, _, error)| error.to_string()).unwrap_or_default(),
+    };
+    let has = |name: &str| fields.iter().any(|(field, _)| field == name);
+    let wrong = |of: &[(&str, bool)]| {
+        of.iter().filter(|(name, needed)| *needed && !has(name)).count()
+            + fields.iter().filter(|(field, _)| !of.iter().any(|(name, _)| name == field)).count()
+    };
+    let names: ::std::vec::Vec<&str> = refusals.iter().map(|(name, _, _)| *name).collect();
+    let closest = refusals.iter().min_by_key(|(_, of, _)| wrong(of));
+    closest.map_or_else(::std::string::String::new, |(name, _, error)| {
+        ::std::format!("not one of {}; closest to {name}: {error}", names.join(", "))
+    })
+}
+
+"#,
+    ),
+    (
+        "RdraJson",
+        r#"/// A JSON value that is kept to be read as one DTO after another.
+enum RdraJson {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Large(u64),
+    Float(f64),
+    Text(::std::string::String),
+    List(::std::vec::Vec<RdraJson>),
+    Object(::std::vec::Vec<(::std::string::String, RdraJson)>),
+}
+
+impl<'de> ::serde::Deserialize<'de> for RdraJson {
+    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<Self, D::Error> {
+        struct Json;
+        impl<'de> ::serde::de::Visitor<'de> for Json {
+            type Value = RdraJson;
+
+            fn expecting(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str("a JSON value")
+            }
+
+            fn visit_unit<E>(self) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Null)
+            }
+
+            fn visit_none<E>(self) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Null)
+            }
+
+            fn visit_some<D: ::serde::Deserializer<'de>>(self, from: D) -> ::core::result::Result<RdraJson, D::Error> {
+                ::serde::Deserialize::deserialize(from)
+            }
+
+            fn visit_bool<E>(self, value: bool) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Bool(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Int(value))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Large(value))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Float(value))
+            }
+
+            fn visit_str<E>(self, value: &str) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Text(value.into()))
+            }
+
+            fn visit_string<E>(self, value: ::std::string::String) -> ::core::result::Result<RdraJson, E> {
+                ::core::result::Result::Ok(RdraJson::Text(value))
+            }
+
+            fn visit_seq<A: ::serde::de::SeqAccess<'de>>(self, mut items: A) -> ::core::result::Result<RdraJson, A::Error> {
+                let mut list = ::std::vec::Vec::new();
+                while let ::core::option::Option::Some(item) = items.next_element()? {
+                    list.push(item);
+                }
+                ::core::result::Result::Ok(RdraJson::List(list))
+            }
+
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(self, mut map: A) -> ::core::result::Result<RdraJson, A::Error> {
+                let mut fields = ::std::vec::Vec::new();
+                while let ::core::option::Option::Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                ::core::result::Result::Ok(RdraJson::Object(fields))
+            }
+        }
+        from.deserialize_any(Json)
+    }
+}
+
+impl<'de> ::serde::de::IntoDeserializer<'de> for &'de RdraJson {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+impl<'de> ::serde::Deserializer<'de> for &'de RdraJson {
+    type Error = ::serde::de::value::Error;
+
+    fn deserialize_any<V: ::serde::de::Visitor<'de>>(self, visitor: V) -> ::core::result::Result<V::Value, Self::Error> {
+        match self {
+            RdraJson::Null => visitor.visit_unit(),
+            RdraJson::Bool(value) => visitor.visit_bool(*value),
+            RdraJson::Int(value) => visitor.visit_i64(*value),
+            RdraJson::Large(value) => visitor.visit_u64(*value),
+            RdraJson::Float(value) => visitor.visit_f64(*value),
+            RdraJson::Text(value) => visitor.visit_borrowed_str(value),
+            RdraJson::List(items) => visitor.visit_seq(::serde::de::value::SeqDeserializer::new(items.iter())),
+            RdraJson::Object(fields) => visitor.visit_map(::serde::de::value::MapDeserializer::new(
+                fields.iter().map(|(name, value)| (name.as_str(), value)),
+            )),
+        }
+    }
+
+    fn deserialize_option<V: ::serde::de::Visitor<'de>>(self, visitor: V) -> ::core::result::Result<V::Value, Self::Error> {
+        match self {
+            RdraJson::Null => visitor.visit_none(),
+            value => visitor.visit_some(value),
+        }
+    }
+
+    ::serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit unit_struct
+        newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
     }
 }
 
@@ -222,7 +438,7 @@ where
         r#"/// An item of a list, which is an object like the DTO that holds it.
 struct RdraItem<T>(T);
 
-impl<'de, T: ::serde::Deserialize<'de>> ::serde::Deserialize<'de> for RdraItem<T> {
+impl<'de, T: ::serde::Deserialize<'de> + RdraFields> ::serde::Deserialize<'de> for RdraItem<T> {
     fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> ::core::result::Result<Self, D::Error> {
         rdra_object(from).map(Self)
     }
@@ -234,7 +450,7 @@ impl<'de, T: ::serde::Deserialize<'de>> ::serde::Deserialize<'de> for RdraItem<T
         "\"rdra_items\"",
         r#"fn rdra_items<'de, T, D>(from: D) -> ::core::result::Result<::std::vec::Vec<T>, D::Error>
 where
-    T: ::serde::Deserialize<'de>,
+    T: ::serde::Deserialize<'de> + RdraFields,
     D: ::serde::Deserializer<'de>,
 {
     let items = <::std::vec::Vec<RdraItem<T>> as ::serde::Deserialize>::deserialize(from)?;
@@ -247,7 +463,7 @@ where
         "\"rdra_items_or_null\"",
         r#"fn rdra_items_or_null<'de, T, D>(from: D) -> ::core::result::Result<::core::option::Option<::std::vec::Vec<T>>, D::Error>
 where
-    T: ::serde::Deserialize<'de>,
+    T: ::serde::Deserialize<'de> + RdraFields,
     D: ::serde::Deserializer<'de>,
 {
     let items = <::core::option::Option<::std::vec::Vec<RdraItem<T>>> as ::serde::Deserialize>::deserialize(from)?;
@@ -618,6 +834,13 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
         print_debug(&wire, dto, domain, out);
     }
 
+    let names: String = (dto.wire_fields().iter())
+        .map(|(name, needed)| format!("({}, {needed}), ", quoted(name)))
+        .collect();
+    out.push_str(&format!(
+        "impl RdraFields for {wire} {{\n    const FIELDS: &'static [(&'static str, bool)] = &[{}];\n}}\n\n",
+        names.trim_end_matches(", ")
+    ));
     out.push_str(&format!(
         "impl<'de> ::serde::Deserialize<'de> for {n} {{\n    fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> {RESULT}<Self, D::Error> {{\n        let wire: {wire} = rdra_object(from)?;\n        wire.try_into().map_err(::serde::de::Error::custom)\n    }}\n}}\n\n"
     ));
@@ -938,7 +1161,7 @@ fn print_api(op: &ApiDecl, binding: &DtoBinding, out: &mut String) {
             )),
             many => {
                 out.push_str(&format!(
-                    "\n    /// {what}: one of these. A value read is the first that takes it.\n    #[allow(clippy::enum_variant_names, clippy::large_enum_variant)] // named after the DTOs\n    #[derive(Debug, Clone, PartialEq, Eq, {SERDE})]\n    #[serde(untagged)]\n    pub enum {name} {{\n"
+                    "\n    /// {what}: one of these. A value read is the first that takes it.\n    #[allow(clippy::enum_variant_names, clippy::large_enum_variant)] // named after the DTOs\n    #[derive(Debug, Clone, PartialEq, Eq, ::serde::Serialize)]\n    #[serde(untagged)]\n    pub enum {name} {{\n"
                 ));
                 for dto in many {
                     out.push_str(&format!(
@@ -946,6 +1169,17 @@ fn print_api(op: &ApiDecl, binding: &DtoBinding, out: &mut String) {
                     ));
                 }
                 out.push_str("    }\n");
+                let tries: String = (many.iter())
+                    .map(|dto| {
+                        format!(
+                            "                match <super::{dto} as ::serde::Deserialize>::deserialize(&value) {{\n                    {RESULT}::Ok(dto) => return {RESULT}::Ok(Self::{dto}(dto)),\n                    {RESULT}::Err(error) => ({}, <super::{dto}Wire as super::RdraFields>::FIELDS, error),\n                }},\n",
+                            quoted(dto)
+                        )
+                    })
+                    .collect();
+                out.push_str(&format!(
+                    "\n    impl<'de> ::serde::Deserialize<'de> for {name} {{\n        fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> {RESULT}<Self, D::Error> {{\n            let value = <super::RdraJson as ::serde::Deserialize>::deserialize(from)?;\n            let refusals = [\n{tries}            ];\n            {RESULT}::Err(::serde::de::Error::custom(super::rdra_closest(&value, &refusals)))\n        }}\n    }}\n"
+                ));
             }
         }
     }

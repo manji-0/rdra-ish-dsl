@@ -80,7 +80,7 @@ pub(super) fn print(
             }
         }
         claim(&mut names, &format!("api {}", op.id), taken)?;
-        print_api(op, &mut apis);
+        print_api(op, &api.dtos, &mut apis);
         if !op.path_params.is_empty() {
             print_path_params(op, domain, &mut paths);
         }
@@ -118,6 +118,7 @@ pub(super) fn print(
             }
     };
     let std: Vec<(&str, String)> = [
+        ("bytes", "bytes"),
         ("cmp", "cmp"),
         ("encoding/json/jsontext", "jsontext"),
         ("encoding/json/v2", "json"),
@@ -126,6 +127,7 @@ pub(super) fn print(
         ("log/slog", "slog"),
         ("math", "math"),
         ("net/http", "http"),
+        ("slices", "slices"),
         ("strconv", "strconv"),
         ("strings", "strings"),
         ("unicode/utf8", "utf8"),
@@ -207,27 +209,102 @@ func (e *DtoError) Error() string {
     ),
     (
         "rdraDecode(",
-        r#"// rdraDecode reads the fields of data into wire: each by its exact name, once, and no other.
+        r#"// rdraDecode reads the fields of data into wire: each by its exact name, once.
 // The errors of encoding/json/v2 can hold the value, so a DtoError stands for one.
 func rdraDecode(data []byte, wire any) error {
 	if jsontext.Value(data).Kind() != jsontext.KindBeginObject {
 		return &DtoError{Reason: "not an object"}
 	}
-	err := json.Unmarshal(data, wire, json.RejectUnknownMembers(true))
+	err := json.Unmarshal(data, wire)
 	if err == nil {
 		return nil
 	}
 	var semantic *json.SemanticError
 	var syntactic *jsontext.SyntacticError
 	switch {
-	case errors.Is(err, json.ErrUnknownName) && errors.As(err, &semantic):
-		return &DtoError{Field: rdraShort(semantic.JSONPointer.LastToken()), Reason: "not a field"}
 	case errors.Is(err, jsontext.ErrDuplicateName) && errors.As(err, &syntactic):
 		return &DtoError{Field: rdraShort(rdraPath(syntactic.JSONPointer)), Reason: "given twice"}
 	case errors.As(err, &semantic):
 		return &DtoError{Field: semantic.JSONPointer.LastToken(), Reason: "a value of another JSON type"}
 	}
 	return &DtoError{Reason: "not JSON"}
+}
+
+"#,
+    ),
+    (
+        "rdraOthers(",
+        r#"// rdraOthers adds to errs the first ten of the fields that are not of the DTO: a request can hold
+// a million.
+func rdraOthers(errs *[]error, others jsontext.Value) {
+	if others == nil {
+		return
+	}
+	fields := jsontext.NewDecoder(bytes.NewReader(others))
+	if _, err := fields.ReadToken(); err != nil {
+		return
+	}
+	for range 10 {
+		name, err := fields.ReadToken()
+		if err != nil || name.Kind() != jsontext.KindString {
+			return
+		}
+		*errs = append(*errs, &DtoError{Field: rdraShort(name.String()), Reason: "not a field"})
+		if fields.SkipValue() != nil {
+			return
+		}
+	}
+}
+
+"#,
+    ),
+    (
+        "rdraClosest(",
+        r#"// rdraRefusal is why a value is not the DTO name, which has the fields takes and cannot lack needs.
+type rdraRefusal struct {
+	name         string
+	err          error
+	takes, needs []string
+}
+
+// rdraClosest is reason and the errors of the closest DTO: the one of which data lacks the fewest
+// fields and has the fewest others, then the one with the fewest errors.
+func rdraClosest(data []byte, reason string, refusals ...rdraRefusal) error {
+	var fields map[string]jsontext.Value
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return refusals[0].err
+	}
+	closest, least := refusals[0], math.MaxInt
+	for _, of := range refusals {
+		wrong := 0
+		for name := range fields {
+			if !slices.Contains(of.takes, name) {
+				wrong++
+			}
+		}
+		for _, name := range of.needs {
+			if _, ok := fields[name]; !ok {
+				wrong++
+			}
+		}
+		if wrong < least || wrong == least && len(rdraEach(of.err)) < len(rdraEach(closest.err)) {
+			closest, least = of, wrong
+		}
+	}
+	first := &DtoError{Reason: reason + "; closest to " + closest.name}
+	return errors.Join(append([]error{first}, rdraEach(closest.err)...)...)
+}
+
+"#,
+    ),
+    (
+        "rdraEach(",
+        r#"// rdraEach is the errors that err joins, or err alone.
+func rdraEach(err error) []error {
+	if several, ok := err.(interface{ Unwrap() []error }); ok {
+		return several.Unwrap()
+	}
+	return []error{err}
 }
 
 "#,
@@ -292,11 +369,7 @@ func rdraList[T any, P interface {
 		if err == nil {
 			continue
 		}
-		each := []error{err}
-		if several, ok := err.(interface{ Unwrap() []error }); ok {
-			each = several.Unwrap()
-		}
-		for _, err := range each {
+		for _, err := range rdraEach(err) {
 			at := &DtoError{Field: fmt.Sprintf("%s[%d]", field, i), Reason: err.Error()}
 			if own, ok := err.(*DtoError); ok {
 				at.Reason = own.Reason
@@ -944,35 +1017,48 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
     let intro = format!(
         "// UnmarshalJSON reads v, or leaves it as it is and says what is wrong in a *DtoError, one for each\n// field when the JSON has the DTO's shape.\nfunc (v *{n}) UnmarshalJSON(data []byte) error {{\n"
     );
-    if dto.is_empty() {
-        out.push_str(&format!(
-            "{intro}\treturn rdraDecode(data, &struct{{}}{{}})\n}}\n\n"
-        ));
-    } else {
-        let mut wire: Vec<Line> = (dto.fields.iter())
-            .map(|f| {
-                Line::Cells(vec![
-                    f.field.pascal.clone(),
-                    format!("*{}", wire_type(f)),
-                    tag(f),
-                ])
-            })
-            .collect();
-        wire.extend(lists(&|_| "*[]jsontext.Value".to_string()));
-        let mut checks: String = (dto.checks.iter())
-            .map(|c| {
-                format!(
-                    "\tif {} {{\n\t\terrs = append(errs, &DtoError{{Field: {}, Reason: {}}})\n\t}}\n",
-                    holds(&c.holds.clone().negated(), &dto.fields),
-                    quoted(&c.field),
-                    quoted(&c.reason())
-                )
-            })
-            .collect();
-        if !checks.is_empty() {
-            checks.push_str("\tif len(errs) > 0 {\n\t\treturn errors.Join(errs...)\n\t}\n");
-        }
-        let validated = match dto.validated {
+    let mut wire: Vec<Line> = (dto.fields.iter())
+        .map(|f| {
+            Line::Cells(vec![
+                f.field.pascal.clone(),
+                format!("*{}", wire_type(f)),
+                tag(f),
+            ])
+        })
+        .collect();
+    wire.extend(lists(&|_| "*[]jsontext.Value".to_string()));
+    // encoding/json/v2 puts the fields that no other member has here.
+    let mut others = "Others".to_string();
+    let taken = |name: &str| {
+        dto.fields.iter().any(|f| f.field.pascal == name)
+            || dto.lists.iter().any(|l| l.pascal == name)
+    };
+    while taken(&others) {
+        others.push('_');
+    }
+    wire.push(Line::Cells(vec![
+        others.clone(),
+        "jsontext.Value".to_string(),
+        "`json:\",embed\"`".to_string(),
+    ]));
+    let members = match dto.is_empty() {
+        true => String::new(),
+        false => format!("\n{}\t", keyed(&assigned(&|f| read(f, domain), &read_list))),
+    };
+    let mut checks: String = (dto.checks.iter())
+        .map(|c| {
+            format!(
+                "\tif {} {{\n\t\terrs = append(errs, &DtoError{{Field: {}, Reason: {}}})\n\t}}\n",
+                holds(&c.holds.clone().negated(), &dto.fields),
+                quoted(&c.field),
+                quoted(&c.reason())
+            )
+        })
+        .collect();
+    if !checks.is_empty() {
+        checks.push_str("\tif len(errs) > 0 {\n\t\treturn errors.Join(errs...)\n\t}\n");
+    }
+    let validated = match dto.validated {
             false => String::new(),
             true => format!(
                 "\t// In {}.go.\n\tfor _, err := range {}(read) {{\n\t\terrs = append(errs, &err)\n\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n",
@@ -980,12 +1066,10 @@ fn print_dto(dto: &DtoDecl, domain: &str, out: &mut String) {
                 validators::function(dto)
             ),
         };
-        out.push_str(&format!(
-            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\tread := {n}{{\n{}\t}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}{validated}\t*v = read\n\treturn nil\n}}\n\n",
-            nested(&wire),
-            keyed(&assigned(&|f| read(f, domain), &read_list))
+    out.push_str(&format!(
+            "{intro}\tvar wire struct {{\n{}\t}}\n\tif err := rdraDecode(data, &wire); err != nil {{\n\t\treturn err\n\t}}\n\tvar errs []error\n\trdraOthers(&errs, wire.{others})\n\tread := {n}{{{members}}}\n\tif len(errs) > 0 {{\n\t\treturn errors.Join(errs...)\n\t}}\n{checks}{validated}\t*v = read\n\treturn nil\n}}\n\n",
+            nested(&wire)
         ));
-    }
 
     let marked = dto.redacts();
     let wire = format!("{n}Wire");
@@ -1076,7 +1160,7 @@ fn alternatives(op: &ApiDecl) -> [(String, &[String]); 3] {
     ]
 }
 
-fn print_api(op: &ApiDecl, out: &mut String) {
+fn print_api(op: &ApiDecl, all: &[DtoDecl], out: &mut String) {
     let n = &op.name;
     let mut lines = vec![format!(
         "is the operation of the API {}: {}",
@@ -1128,11 +1212,31 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         }
         let tries: String = (dtos.iter().enumerate())
             .map(|(i, dto)| {
-                format!("\tvar v{i} {dto}\n\tif v{i}.UnmarshalJSON(data) == nil {{\n\t\treturn v{i}, nil\n\t}}\n")
+                format!("\tvar v{i} {dto}\n\terr{i} := v{i}.UnmarshalJSON(data)\n\tif err{i} == nil {{\n\t\treturn v{i}, nil\n\t}}\n")
+            })
+            .collect();
+        let texts = |names: Vec<String>| match names.is_empty() {
+            true => "nil".to_string(),
+            false => format!("[]string{{{}}}", names.join(", ")),
+        };
+        let refusals: String = (dtos.iter().enumerate())
+            .filter_map(|(i, name)| Some((i, all.iter().find(|dto| dto.name == *name)?)))
+            .map(|(i, dto)| {
+                let fields = dto.wire_fields();
+                let takes = fields.iter().map(|(name, _)| quoted(name)).collect();
+                let needs = (fields.iter().filter(|(_, needed)| *needed))
+                    .map(|(name, _)| quoted(name))
+                    .collect();
+                format!(
+                    "\t\trdraRefusal{{{}, err{i}, {}, {}}},\n",
+                    quoted(&dto.name),
+                    texts(takes),
+                    texts(needs)
+                )
             })
             .collect();
         out.push_str(&format!(
-            "// Parse{name} returns the first of them that data is.\nfunc Parse{name}(data []byte) ({name}, error) {{\n{tries}\treturn nil, &DtoError{{Reason: {}}}\n}}\n\n",
+            "// Parse{name} returns the first of them that data is.\nfunc Parse{name}(data []byte) ({name}, error) {{\n{tries}\treturn nil, rdraClosest(data, {},\n{refusals}\t)\n}}\n\n",
             quoted(&format!("not one of {}", dtos.join(", ")))
         ));
     }

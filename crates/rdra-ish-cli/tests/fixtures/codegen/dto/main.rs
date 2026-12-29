@@ -64,6 +64,41 @@ fn main() {
     }
 
     let read = |text: &str| serde_json::from_str::<create_order::Response>(text);
+    for (text, says) in [
+        (
+            r#"{"order_id":1,"customer_id":2,"status":"late"}"#,
+            "not one of AcceptedResponse, OrderResponse; closest to OrderResponse: status: not a value of ",
+        ),
+        (
+            r#"{"order_id":"1"}"#,
+            "not one of AcceptedResponse, OrderResponse; closest to AcceptedResponse: not an integer",
+        ),
+        (
+            r#"{"order_id":1,"customer_id":2,"status":"paid","note":1,"x":[2]}"#,
+            "not one of AcceptedResponse, OrderResponse; closest to OrderResponse: unknown fields `note`, `x`, expected one of `order_id`, ",
+        ),
+        (r#"[1]"#, "invalid type: sequence, expected an object"),
+    ] {
+        let error = read(text).expect_err("none of them").to_string();
+        assert!(error.starts_with(says), "{error}");
+    }
+    // An unknown field of an item is no field of the object that holds the item.
+    for (text, says) in [
+        (r#"{"lines":[{"product_id":1,"qty":2,"price":1}],"coupon":null}"#, "unknown field `price`, expected one of `product_id`, "),
+        (r#"{"lines":[{"product_id":1,"qty":2,"price":1,"b":2}],"zz":1}"#, "unknown fields `price`, `b`, expected one of `product_id`, "),
+        (r#"{"zz":1,"lines":[],"y":2}"#, "unknown fields `zz`, `y`, expected one of "),
+    ] {
+        let one = serde_json::from_str::<OrderLinesRequest>(text).expect_err("no field").to_string();
+        assert!(one.starts_with(says), "{one}");
+        let several = serde_json::from_str::<shop::api::dto::dto::Request>(text).expect_err("no field").to_string();
+        assert!(several.contains(&format!("closest to OrderLinesRequest: {says}")), "{several}");
+    }
+    let many: String = (0..20).map(|i| format!(r#","k{i}":{{"a":[{i}]}}"#)).collect();
+    let error = serde_json::from_str::<Bag>(&format!(r#"{{"x":1,"items":[]{many}}}"#)).map(|_| ()).expect_err("no fields").to_string();
+    assert!(
+        error.starts_with("unknown fields `x`, `k0`, `k1`, `k2`, `k3`, `k4`, `k5`, `k6`, `k7`, `k8`, expected `items` at line 1"),
+        "{error}"
+    );
     assert!(matches!(
         read(r#"{"order_id":1,"customer_id":2,"status":"paid"}"#),
         Ok(create_order::Response::OrderResponse(_))

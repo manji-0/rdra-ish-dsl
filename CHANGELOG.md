@@ -267,6 +267,10 @@
 
 ### Changed
 
+- A body that is none of the several DTOs an API takes or returns is refused with what is wrong with it as the closest
+  DTO. The error said that it was none of them, and no field.
+- The generated DTO readers in Rust and Go name the first ten fields that are not of the DTO, as the one in TypeScript
+  does. They named the first alone. Go names the other wrong fields beside them too.
 - The generated DTO readers are faster, and take and refuse what they did. For a request of 13 fields on one
   machine, `parse` in TypeScript reads 1.7 times as many a second and `parseJson` 1.5 times, and Rust takes 0.39 µs
   in place of 0.57, with 9 allocations in place of 20. Most of it is the check of a `Date` and a `DateTime`, which the domain code uses too.

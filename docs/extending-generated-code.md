@@ -97,8 +97,8 @@ func validateCreateOrderRequest(value CreateOrderRequest) []DtoError {
 - It runs last. Every field has its type, and each `@check` that the reader makes holds. `check` warns of one that
   no reader makes, such as a comparison with `now` (`DtoCheckNotRead`): that rule goes in the use case.
 - An API with several request bodies takes the first DTO that accepts the value. A value one validator refuses can
-  still be read as the next DTO, so name each DTO that the rule is for. When none accepts it, the error says only that
-  it is none of them.
+  still be read as the next DTO, so name each DTO that the rule is for. When none accepts it, the error has the
+  faults it has as the closest of them.
 - It judges the value and does not change it. Trim or normalize text in the use case.
 - It reads no database, no clock and no caller. A rule such as "this address is not taken" is out of date
   by the time the use case runs: put it in the model as `@unique`, or in the use case.

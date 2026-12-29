@@ -109,6 +109,23 @@ func main() {
 	if _, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":"1"}`)); err == nil {
 		panic("one with a wrong id is neither")
 	}
+	for text, says := range map[string]string{
+		`{"order_id":1,"customer_id":2,"status":"late"}`: "not one of AcceptedResponse, OrderResponse; closest to OrderResponse; status: not a value of",
+		`{"order_id":"1"}`: "not one of AcceptedResponse, OrderResponse; closest to AcceptedResponse; order_id: not",
+		`{"order_id":1,"customer_id":2,"status":"paid","note":1,"x":[2]}`: "not one of AcceptedResponse, OrderResponse; closest to OrderResponse; note: not a field; x: not a field",
+		`[1]`: "not an object",
+	} {
+		if _, err := api.ParseCreateOrderResponseBody([]byte(text)); err == nil || !strings.HasPrefix(strings.ReplaceAll(err.Error(), "\n", "; "), says) {
+			panic(fmt.Sprint(text, " is refused by the closest DTO: ", err))
+		}
+	}
+	var many strings.Builder
+	for i := range 20 {
+		fmt.Fprintf(&many, `,"k%d":{"a":[%d]}`, i, i)
+	}
+	if err := json.Unmarshal([]byte(`{"x":1`+many.String()+`}`), &bag); err == nil || strings.Count(err.Error(), ": not a field") != 10 || !strings.HasPrefix(err.Error(), "x: not a field\nk0: ") || !strings.HasSuffix(err.Error(), "\nitems: missing") {
+		panic(fmt.Sprint("the first ten fields that are none are named: ", err))
+	}
 	at, err := api.ReadCreateOrderPathParams(func(name string) string { return strconv.Itoa(len(name)) })
 	if err != nil || at.TenantId != "9" || at.Id != 2 {
 		panic("the path's parameters by their names")

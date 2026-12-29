@@ -210,16 +210,30 @@ function $has(object: $Object, name: string): boolean {
     ),
     (
         "$oneOf<",
-        r#"/** The value of the first of `schemas` that takes it. */
-function $oneOf<T, Wire>(names: string, schemas: readonly DtoSchema<T, Wire>[]): DtoSchema<T, Wire> {
+        r#"/**
+ * The value of the first of `schemas` that takes it, or the issues of the closest: the one of which the value lacks the
+ * fewest fields and has the fewest others, then the one with the fewest issues.
+ */
+function $oneOf<T, Wire>(schemas: readonly (readonly [string, DtoSchema<T, Wire>])[]): DtoSchema<T, Wire> {
   return $schema<T, Wire>((value) => {
-    for (const schema of schemas) {
+    let closest: Readonly<{ name: string; issues: readonly DtoIssue[]; fields: number }> | null = null;
+    for (const [name, schema] of schemas) {
       const parsed = schema.parse(value);
       if (parsed.ok) {
         return parsed;
       }
+      const issues = parsed.error;
+      if (issues[0]?.message === "not an object" && issues[0].path.length === 0) {
+        return parsed;
+      }
+      const fields = issues.filter((i) => i.path.length === 1 && (i.message === "missing" || i.message === "not a field")).length;
+      if (closest === null || fields < closest.fields || (fields === closest.fields && issues.length < closest.issues.length)) {
+        closest = { name, issues, fields };
+      }
     }
-    return { ok: false, error: [{ message: `not one of ${names}`, path: [] }] };
+    const names = schemas.map(([name]) => name).join(", ");
+    const message = `not one of ${names}; closest to ${closest?.name}`;
+    return { ok: false, error: [{ message, path: [] }, ...(closest?.issues ?? [])] };
   });
 }
 
@@ -906,12 +920,14 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         [one] => one.clone(),
         many => {
             let wires: Vec<String> = many.iter().map(|d| format!("{d}Wire")).collect();
+            let schemas: Vec<String> = (many.iter())
+                .map(|d| format!("[{}, {d}]", quoted(d)))
+                .collect();
             format!(
-                "$oneOf<{}, {}>({}, [{}])",
+                "$oneOf<{}, {}>([{}])",
                 many.join(" | "),
                 wires.join(" | "),
-                quoted(&many.join(", ")),
-                many.join(", ")
+                schemas.join(", ")
             )
         }
     };
