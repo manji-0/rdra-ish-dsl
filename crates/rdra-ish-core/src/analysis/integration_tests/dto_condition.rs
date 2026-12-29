@@ -60,6 +60,12 @@ fn a_field_takes_the_condition_of_its_column() {
             "String(9) @format(email)",
             "Wider",
         ),
+        (
+            "String @format(guid)",
+            "String @format(uuid)",
+            "@format(uuid)",
+            "",
+        ),
         ("Enum(ab, cd)", "String @format(email)", "", "NotInherited"),
         ("Enum(ab, cd)", "String(1..2)", "", ""),
         ("Enum(ab, cde)", "String(1..2)", "", "NotInherited"),
@@ -82,6 +88,7 @@ fn a_field_no_value_can_fill_is_an_error() {
         ("Money(3, 2)", "Money(8, 2) @range(100..*)"),
         ("String(2)", "String @format(email)"),
         ("String @format(email)", "String(2)"),
+        ("String @format(ulid)", "String @format(uuid)"),
     ] {
         assert_eq!(mapped(field, column).1, "Unmeetable", "{field} to {column}");
     }

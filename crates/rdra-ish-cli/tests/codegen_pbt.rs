@@ -751,6 +751,7 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "many_total",
         "value_limits",
         "value_formats",
+        "id_formats",
         "nullable_inputs",
         "caller_values",
         "deadlines",

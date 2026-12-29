@@ -399,15 +399,28 @@ impl TypeScript<'_> {
         ));
         if e.numbers {
             let id = d_val(&e.port.key.ty);
-            let Numbering { first, width } = numbering(self.domain, e);
+            let Numbering {
+                first,
+                width,
+                suffix,
+                ..
+            } = numbering(self.domain, e);
+            let highest = match suffix {
+                "" => "highest(t)".to_string(),
+                _ => format!("highest(t, {})", string_literal(suffix)),
+            };
             let next = match (first, width) {
-                (1, _) => "highest(t) + 1".to_string(),
-                _ => format!("Math.max(highest(t) + 1, {first})"),
+                (1, _) => format!("{highest} + 1"),
+                _ => format!("Math.max({highest} + 1, {first})"),
             };
             let next = match width {
                 _ if counts(self.domain, e) => next,
                 1 => format!("String({next})"),
                 _ => format!("String({next}).padStart({width}, \"0\")"),
+            };
+            let next = match suffix {
+                "" => next,
+                _ => format!("{next} + {}", string_literal(suffix)),
             };
             out.push_str(&format!(
                 "  nextId: async () => ok(must({id}.parse({next}))),\n"
@@ -539,9 +552,9 @@ const oneInstant = (value: string): string => {
 "#;
 
 const TS_HIGHEST: &str = r#"
-/** The highest number that is or was an id. */
-const highest = <Row>(t: MemoryTable<Row>): number =>
-  [...t.rows.keys(), ...t.gone].map((key) => Number(JSON.parse(key))).filter(Number.isSafeInteger).reduce((a, b) => Math.max(a, b), 0);
+/** The highest number that is or was an id, or the text of one before `suffix`. */
+const highest = <Row>(t: MemoryTable<Row>, suffix = ""): number =>
+  [...t.rows.keys(), ...t.gone].map((key) => Number(String(JSON.parse(key)).replace(suffix, ""))).filter(Number.isSafeInteger).reduce((a, b) => Math.max(a, b), 0);
 "#;
 
 const TS_UPDATE: &str = r#"
@@ -880,19 +893,27 @@ impl Rust<'_> {
         out.push(format!("{rows}        Ok(rows.filter(|_| true))\n"));
         out.push(format!("{row}{held}        Ok(rows.insert({key}, row))\n"));
         if e.numbers {
-            let Numbering { first, width } = numbering(self.domain, e);
+            let Numbering {
+                first,
+                width,
+                suffix,
+                ..
+            } = numbering(self.domain, e);
             let int = counts(self.domain, e);
-            let number = if int {
-                "Some(id.get())"
-            } else {
-                "id.get().parse().ok()"
+            let number = match suffix {
+                _ if int => "Some(id.get())".to_string(),
+                "" => "id.get().parse().ok()".to_string(),
+                _ => format!(
+                    "id.get().strip_suffix({}).and_then(|id| id.parse().ok())",
+                    string_literal(suffix)
+                ),
             };
             let next = format!("(rows.highest(|id| {number}) + 1)");
             let next = match (first, width) {
                 (1, 1) if int => next,
                 (_, 1) if int => format!("{next}.max({first})"),
                 (_, 1) => format!("{next}.to_string()"),
-                _ => format!("format!(\"{{:0{width}}}\", rows.highest(|id| {number}) + 1)"),
+                _ => format!("format!(\"{{:0{width}}}{suffix}\", rows.highest(|id| {number}) + 1)"),
             };
             out.push(format!("{rows}        Ok({next}.into())\n"));
         }
@@ -1371,6 +1392,9 @@ impl Go<'_> {
         if texts().next().is_some() {
             std.push("strconv");
         }
+        if texts().any(|e| !numbering(self.domain, e).suffix.is_empty()) {
+            std.push("strings");
+        }
         if texts().any(|e| numbering(self.domain, e).width > 1) {
             std.push("fmt");
         }
@@ -1461,15 +1485,21 @@ impl Go<'_> {
                     1 => "last + 1".to_string(),
                     first => format!("max(last+1, {first})"),
                 };
-                ("return int64(id)", next)
+                ("return int64(id)".to_string(), next)
             } else {
-                (
-                    "n, _ := strconv.ParseInt(string(id), 10, 64)\n\t\treturn n",
-                    match numbering(self.domain, e).width {
-                        1 => "strconv.FormatInt(last+1, 10)".to_string(),
-                        width => format!("fmt.Sprintf(\"%0{width}d\", last+1)"),
-                    },
-                )
+                let Numbering { width, suffix, .. } = numbering(self.domain, e);
+                let number = match suffix {
+                    "" => "n, _ := strconv.ParseInt(string(id), 10, 64)\n\t\treturn n".to_string(),
+                    _ => format!(
+                        "n, _ := strconv.ParseInt(strings.TrimSuffix(string(id), {}), 10, 64)\n\t\treturn n",
+                        string_literal(suffix)
+                    ),
+                };
+                let next = match width {
+                    1 => "strconv.FormatInt(last+1, 10)".to_string(),
+                    width => format!("fmt.Sprintf(\"%0{width}d{suffix}\", last+1)"),
+                };
+                (number, next)
             };
             out.push(format!(
                 "\tlast := s.rows.highest(func(id {id}) int64 {{\n\t\t{number}\n\t}})\n\treturn {id}({next}), nil\n"

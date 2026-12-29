@@ -5,7 +5,6 @@
 //! panics. Standard types are written by path, so a model type named `String`, `Option` or
 //! `Error` shadows nothing.
 
-use rdra_ish_core::model::TextFormat;
 use std::collections::BTreeMap;
 
 use rdra_ish_syntax::ast::ArithOp;
@@ -15,7 +14,7 @@ use super::ir::{
     Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
-use super::{header_lines, obligation_lines, one_line, string_literal, Options};
+use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
@@ -81,20 +80,8 @@ pub(super) fn print(
     }
 
     out.push_str(COMPARE_DECIMALS);
-    let emails = |c: &super::ir::CondGuard| match &c.expr {
-        super::ir::Expr::Takes { column, .. } => {
-            matches!(
-                column.limit,
-                Limit::Text {
-                    format: Some(_),
-                    ..
-                }
-            )
-        }
-        _ => false,
-    };
-    if (domain.fns.iter()).any(|f| f.conditions.iter().any(emails)) {
-        out.push_str(IS_EMAIL);
+    for format in text_format::checked(domain) {
+        out.push_str(text_format::rust(format).code);
     }
     if (domain.fns.iter()).any(|f| f.locals.iter().any(|l| !l.is_whole())) {
         out.push_str(CALCULATE);
@@ -383,22 +370,6 @@ fn rdra_calculate(
 }
 
 "#;
-
-/// Whether text is an email address, by the grammar of HTML's `<input type="email">`.
-pub(super) const IS_EMAIL: &str = r##"/// Whether `text` is an email address as the HTML standard defines one for `<input type="email">`.
-fn rdra_is_email(text: &str) -> bool {
-    let atom = |b: u8| b.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&b);
-    let label = |label: &str| {
-        (1..=63).contains(&label.len())
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    };
-    text.split_once('@')
-        .is_some_and(|(local, domain)| !local.is_empty() && local.bytes().all(atom) && domain.split('.').all(label))
-}
-
-"##;
 
 /// What `Money`, `Decimal` and `DateTime` are compared and hashed by: the value, since several
 /// texts write one value and the order of the texts is not the order of the values.
@@ -1240,7 +1211,7 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 }
 
 /// The private functions of the module that are not named after something of the model.
-pub(super) const HELPERS: [&str; 35] = [
+pub(super) const HELPERS: [&str; 39] = [
     "rdra_calculate",
     "rdra_check_stores_in",
     "rdra_commit_tx",
@@ -1272,8 +1243,12 @@ pub(super) const HELPERS: [&str; 35] = [
     "rdra_is_date_time",
     "rdra_is_decimal",
     "rdra_is_digits",
+    "rdra_is_base64",
     "rdra_is_email",
     "rdra_is_groups",
+    "rdra_is_guid",
+    "rdra_is_ulid",
+    "rdra_is_uuid",
     "rdra_pbt",
     "rdra_scaled",
 ];
@@ -2705,7 +2680,7 @@ fn expr(
                 };
                 match &column.limit {
                     Limit::Text {
-                        format: Some(TextFormat::Email),
+                        format: Some(format),
                         ..
                     } => {
                         let text = match (id, reference) {
@@ -2713,7 +2688,7 @@ fn expr(
                             (false, true) => x.to_string(),
                             (false, false) => format!("&{x}"),
                         };
-                        format!("self::rdra_is_email({text})")
+                        format!("self::{}({text})", text_format::rust(*format).name)
                     }
                     Limit::Text { min, max, .. } => {
                         // The characters, as the DTO and the database count them.

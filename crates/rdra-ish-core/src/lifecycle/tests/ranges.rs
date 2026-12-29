@@ -170,6 +170,7 @@ fn a_copy_between_conditions_no_value_meets_together_is_an_error() {
     for (from, to) in [
         ("String(1..2)", "String @format(email)"),
         ("String @format(email)", "String(2)"),
+        ("String @format(email)", "String @format(base64)"),
         ("String(4..8)", "String(12..*)"),
         ("Int @range(1..3)", "Int @range(4..*)"),
         ("Decimal(3, 0)", "Decimal(8, 0) @range(1000..*)"),

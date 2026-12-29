@@ -1538,7 +1538,7 @@ For every database:
   SQLite runs in the process of the service, so its stores leave them out.
 - SQLite takes the write lock when a transaction begins, so transactions run one at a time.
 - A new row's id is the next value of a sequence in PostgreSQL, which leaves gaps, and one more than
-  the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one.
+  the highest id in SQLite. An id that is a `String` gets a UUID where the column has room for one, and a ULID where its key is a [`ulid`](./language-reference.md#text-formats).
 - A rule only the database checks, such as a unique index over a name, fails the call as
   `StoreFailed`. The rows of one commit are written one after another, and PostgreSQL checks a unique
   index at each statement: a use case that moves a unique value from one row to another fails where
@@ -2313,7 +2313,7 @@ sample's script loads into SQLite and PostgreSQL 16.
   `.sum(col)` select `count(*) AS count` and `sum("col") AS sum`. A read by an API selects the columns its
   response DTO maps, any other read every column by name.
 - **Not enforced.** A multi-entity rule (`MultiForbidden_*`, `MultiInv_*`), a `.has` / `.none`
-  (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, for SQLite a `@format(email)`, and a
+  (`Quantifier_*`, but for **At most one child**), a minimum cardinality (`MinCard_*`), a rule with `.when(Condition)`, for SQLite a `@format`, and a
   rule that reads `now` have no `CHECK`. A closing comment lists each by name, reason, label,
   and rule, as an obligation of the application or a trigger.
 - **Layout.** `-- Types` (PostgreSQL), `-- Tables`, `-- Foreign keys` (PostgreSQL). A variation's

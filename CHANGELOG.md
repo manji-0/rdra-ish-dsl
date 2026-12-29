@@ -143,6 +143,11 @@
   takes it. The generated DTO readers and domain functions (`Format_<E>_<col>`) refuse other text, PostgreSQL holds it
   with a `CHECK`, and `openapi` and `json-schema` write `format: email`. A DTO field takes the format of the column it
   maps to.
+- `@format(uuid)`, `@format(guid)`, `@format(ulid)` and `@format(base64)`, held as `@format(email)` is
+  ([Text formats](docs/language-reference.md#text-formats)). The generated checks read the text once, with no library. The
+  generated stores give a new row a UUID or a ULID where its key has the format or is `@generated(uuid)` or
+  `@generated(ulid)`; a `@generated(ulid)` key got a UUID, or a number. The Go check of an email address no longer runs a
+  regular expression.
 - A `sets` that copies between two columns whose ranges, lengths or formats no value meets together, such as
   `String(4..8)` to `String(12..*)`, is the error `CopyOutsideCondition`.
 - The SQL export ends the name of a constraint or an index longer than 63 bytes in a hash. PostgreSQL cut two such

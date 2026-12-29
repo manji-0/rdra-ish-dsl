@@ -118,6 +118,10 @@ dto Ranges "Ranges" {
   tier: Int @check(tier <= qty)
   contact: String(6..16) @null @personal @format(email)
   reader: String
+  uuid: String @null @format(uuid)
+  guid: String @null @secret @format(guid)
+  ulid: String @null @format(ulid)
+  blob: String(8) @null @format(base64)
 }
 maps_field(Ranges.code, Badge.code)
 maps_field(Ranges.level, Badge.level)

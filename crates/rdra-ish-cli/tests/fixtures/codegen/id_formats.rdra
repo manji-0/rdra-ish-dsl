@@ -1,0 +1,44 @@
+// Keys that are UUIDs, GUIDs and ULIDs, which a store gives new rows, one at a time and several in
+// one call; references to them; and base64 text beside a length.
+entity Account "Account" {
+  id: String @pk @format(uuid)
+  avatar: String(4..12) @format(base64) @null
+  is_uuid_text: String @format(uuid) @null
+}
+entity Device "Device" {
+  id: String(36) @pk @generated(uuid) @format(guid)
+  serial: String(36..40) @format(guid)
+}
+entity Post "Post" {
+  id: String(26) @pk @format(ulid)
+  state: Enum(draft, live) @default(draft)
+}
+entity Block "Block" {
+  id: String @pk @generated(ulid)
+  data: String @format(base64)
+}
+entity Tag "Tag" {
+  id: String @pk @format(uuid)
+  name: String(8)
+}
+relate(Post, Account, N:1)
+relate(Block, Post, N:1)
+relate(Tag, Post, N:1)
+usecase Register "Register"
+creates(Register, Account)
+chooses(Register, Account.avatar)
+chooses(Register, Account.is_uuid_text)
+usecase Pair "Pair a device"
+creates(Pair, Device)
+chooses(Pair, Device.serial)
+usecase Write "Write a post of blocks"
+reads(Write, Account)
+creates(Write, Post)
+creates(Write, Block).many()
+chooses(Write, Block.data)
+creates(Write, Tag).many()
+chooses(Write, Tag.name)
+usecase Publish "Publish"
+transitions(Publish, Post.state, draft -> live)
+usecase Forget "Forget a tag"
+deletes(Forget, Tag)

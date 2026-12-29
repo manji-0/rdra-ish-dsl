@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use super::super::super::ir::{DomainModel, Scalar, UUID_LENGTH};
+use rdra_ish_core::model::UUID_LENGTH;
+
+use super::super::super::ir::{DomainModel, Issue, Scalar};
 use super::super::batch::Batch;
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
@@ -707,8 +709,8 @@ struct SeveralParts<'a> {
     own: &'a [String],
     /// What an insert returns where the store numbers the rows.
     moved: Option<&'a (String, ResultColumn)>,
-    /// The value of a next id, where one says nothing of another.
-    next: Option<String>,
+    /// A next id, where one says nothing of another.
+    next: Option<NextId>,
 }
 
 /// The cells of one of several rows, in a statement on them.
@@ -904,10 +906,12 @@ impl EntityQueries<'_> {
                 let mut b = self.query();
                 let count = b.argument("count", ValueType::Text);
                 let id = &self.e.port.key.parts[0].wire;
-                let sql = format!(
-                    "SELECT {next} AS {} FROM generate_series(1, {count}::text::integer)",
-                    self.key[0].name
-                );
+                let rows = format!("generate_series(1, {count}::text::integer)");
+                let from = match next.from.strip_prefix(" FROM ") {
+                    Some(digits) => format!("{rows} n, {digits} GROUP BY n"),
+                    None => rows,
+                };
+                let sql = format!("SELECT {} AS {} FROM {from}", next.value, self.key[0].name);
                 let result = vec![ResultColumn {
                     name: id.clone(),
                     ty: self.value_type(id),
@@ -919,7 +923,7 @@ impl EntityQueries<'_> {
     }
 }
 
-/// The value of [`next_id`] where one id says nothing of the next: a sequence's, or a UUID. The
+/// [`next_id`] where one id says nothing of the next: a sequence's, a UUID or a ULID. The
 /// highest number plus one is the same for every row of a statement.
 fn next_ids(
     domain: &DomainModel,
@@ -927,16 +931,15 @@ fn next_ids(
     column: &StoreColumn,
     sequence: Option<&str>,
     wire: Wire,
-) -> Option<String> {
+) -> Option<NextId> {
     if !e.numbers {
         return None;
     }
-    let select = next_id(domain, Dialect::Postgres, "", column, sequence, e, wire);
-    let value = select.strip_prefix("SELECT ")?;
-    ["nextval(", "gen_random_uuid("]
-        .iter()
-        .any(|f| value.starts_with(f))
-        .then(|| value.to_string())
+    let next = next_id(domain, Dialect::Postgres, "", column, sequence, e, wire);
+    let own = ["nextval(", "gen_random_uuid(", "string_agg("];
+    own.iter()
+        .any(|f| next.value.starts_with(f))
+        .then_some(next)
 }
 
 pub(super) fn statements(
@@ -1180,9 +1183,9 @@ pub(super) fn statements(
         named("next_id"),
         Cardinality::One,
         match wire {
-            Wire::Text => next,
+            Wire::Text => format!("SELECT {}{}", next.value, next.from),
             Wire::Native | Wire::Sqlx | Wire::Sqlc | Wire::Reylo => {
-                format!("{next} AS {}", q.key[0].name)
+                format!("SELECT {} AS {}{}", next.value, q.key[0].name, next.from)
             }
         },
         vec![ResultColumn {
@@ -1276,8 +1279,30 @@ fn sequence_name(table: &str) -> String {
     format!("{}_rdra_id\"", table.trim_end_matches('"'))
 }
 
+/// The value that a store selects as the id of a new row.
+struct NextId {
+    value: String,
+    /// ` FROM ..`, for a value that reads rows made for it.
+    from: &'static str,
+}
+
+/// A ULID of the rows 0 to 25 of `i`, a digit each: ten of the time, the highest first, and
+/// sixteen of five random bits, which the server's UUIDs have in their first byte.
+const POSTGRES_ULID: &str = "string_agg(substr('0123456789ABCDEFGHJKMNPQRSTVWXYZ', 1 + (CASE WHEN i < 10 THEN ((extract(epoch FROM now()) * 1000)::bigint >> (45 - 5 * i)) & 31 ELSE get_byte(uuid_send(gen_random_uuid()), 0) & 31 END)::integer, 1), '' ORDER BY i)::text";
+
+/// The same in one row, since SQLite does not promise the order of an aggregate.
+fn sqlite_ulid() -> NextId {
+    let time = (0..10).map(|i| format!("substr(d, 1 + ((ms >> {}) & 31), 1)", 45 - 5 * i));
+    let random = (0..16).map(|_| "substr(d, 1 + (random() & 31), 1)".to_string());
+    let digits: Vec<String> = time.chain(random).collect();
+    NextId {
+        value: format!("upper({})", digits.join(" || ")),
+        from: " FROM (SELECT '0123456789ABCDEFGHJKMNPQRSTVWXYZ' AS d, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS ms) AS t",
+    }
+}
+
 /// The next id of `e`: a sequence's value, or one more than the highest number; a UUID for a text
-/// that has room for one.
+/// that has room for one, or a ULID.
 fn next_id(
     domain: &DomainModel,
     dialect: Dialect,
@@ -1286,7 +1311,8 @@ fn next_id(
     sequence: Option<&str>,
     e: &EntityStore<'_>,
     wire: Wire,
-) -> String {
+) -> NextId {
+    let alone = |value: String| NextId { value, from: "" };
     let int = domain.id_repr(&e.port.key.ty) == Scalar::Int;
     let ty = match wire {
         Wire::Native | Wire::Sqlx | Wire::Reylo if int => column.bare.as_str(),
@@ -1295,14 +1321,25 @@ fn next_id(
         _ => "TEXT",
     };
     if let Some(sequence) = sequence {
-        return format!("SELECT nextval({sequence})::{}", ty.to_lowercase());
+        return alone(format!("nextval({sequence})::{}", ty.to_lowercase()));
     }
-    let width = domain.numbering(&e.port.key.ty).map_or(1, |n| n.width);
-    if !int && width <= UUID_LENGTH && column.length.is_none_or(|n| n as usize >= UUID_LENGTH) {
+    let numbering = domain.numbering(&e.port.key.ty);
+    let issue = numbering.map_or(Issue::Number, |n| n.issue);
+    if issue == Issue::Ulid {
         return match dialect {
-            Dialect::Postgres => "SELECT gen_random_uuid()::text".to_string(),
-            Dialect::Sqlite => "SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))".to_string(),
+            Dialect::Postgres => NextId {
+                value: POSTGRES_ULID.to_string(),
+                from: " FROM generate_series(0, 25) i",
+            },
+            Dialect::Sqlite => sqlite_ulid(),
         };
+    }
+    let width = numbering.map_or(1, |n| n.width);
+    if !int && width <= UUID_LENGTH && column.length.is_none_or(|n| n as usize >= UUID_LENGTH) {
+        return alone(match dialect {
+            Dialect::Postgres => "gen_random_uuid()::text".to_string(),
+            Dialect::Sqlite => "lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))".to_string(),
+        });
     }
     let number = |c: &str| match dialect {
         Dialect::Postgres => {
@@ -1344,7 +1381,7 @@ fn next_id(
         ),
         Dialect::Sqlite => format!("printf('%0{width}d', {next})"),
     };
-    format!("SELECT CAST({next} AS {ty})")
+    alone(format!("CAST({next} AS {ty})"))
 }
 
 /// The tables of the tests, one statement each: no rule but the primary key, since the tests
