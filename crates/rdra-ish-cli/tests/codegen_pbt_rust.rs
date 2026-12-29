@@ -686,6 +686,7 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         ("sum-columns", "sum_columns.rdra"),
         ("created-copies", "created_copies.rdra"),
         ("given-values", "given_values.rdra"),
+        ("given-fields", "given_fields.rdra"),
         ("many-total", "many_total.rdra"),
         ("value-limits", "value_limits.rdra"),
         ("value-formats", "value_formats.rdra"),

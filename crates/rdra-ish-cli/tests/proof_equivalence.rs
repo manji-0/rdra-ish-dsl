@@ -476,7 +476,9 @@ fn no_proved_rule_has_a_bounded_counterexample_in_the_corpus() {
             not_compared.extend(assert_no_proved_rule_violated(&case, &verdicts, bounds));
         }
     }
-    report_skipped("the corpus", &not_compared, 0);
+    // The one is `safety_many_totals`' invoices at 3 instances with the default Int range, wider
+    // than the case's own flags, at which engine_corpus.rs holds BFS to `ok` on 1 to 3 instances.
+    report_skipped("the corpus", &not_compared, 1);
     assert!(proved_total > 0, "no corpus rule was proved");
 }
 
