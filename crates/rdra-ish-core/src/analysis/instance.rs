@@ -560,7 +560,7 @@ fn ast_column_to_model(
             Annotation::Format(name) => {
                 let reason = match TextFormat::parse(name) {
                     _ if mc.format.is_some() => "is the second on the column; keep one",
-                    None => "is not one of `@format(email)`",
+                    None => "is not one of `email`, `uuid`, `guid`, `ulid`, `base64`",
                     Some(_) if mc.col_type != ColumnType::String => "needs a `String` column",
                     Some(format) => {
                         mc.format = Some(format);
@@ -824,9 +824,9 @@ fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
         let held = column.detail.takes_characters(characters);
         Some((value, column.detail.length_words().filter(|_| !held)?))
     };
-    // No generated id has a format.
-    let made = |value: String, characters: usize| {
-        let format = (column.format).map(|format| (value.clone(), format.words().to_string()));
+    let made = |value: String, id: TextFormat, characters: usize| {
+        let other = column.format.filter(|format| format.and(id) != Some(id));
+        let format = other.map(|format| (value.clone(), format.words().to_string()));
         text(value, characters).or(format)
     };
     if let Some(how) = column.generated {
@@ -836,12 +836,13 @@ fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
             IdGeneration::Identity => (column.range.as_ref())
                 .filter(|range| range.first_positive().is_none())
                 .map(|range| (written, range.words())),
-            IdGeneration::Uuid => made(written, 36),
-            IdGeneration::Ulid => made(written, 26),
+            IdGeneration::Uuid => made(written, TextFormat::Uuid, UUID_LENGTH),
+            IdGeneration::Ulid => made(written, TextFormat::Ulid, ULID_LENGTH),
         };
     }
     if column.default_fn == Some(DefaultFn::Uuid) {
-        return made(DefaultFn::Uuid.as_str().to_string(), 36);
+        let written = DefaultFn::Uuid.as_str().to_string();
+        return made(written, TextFormat::Uuid, UUID_LENGTH);
     }
     match column.default_val.as_deref() {
         Some("null") if column.is_nullable => None,

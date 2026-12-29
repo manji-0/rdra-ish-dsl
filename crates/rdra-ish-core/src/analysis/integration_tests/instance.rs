@@ -534,7 +534,7 @@ fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
         ),
         (
             "x: String @format(phone)",
-            "`@format(phone)` is not one of `@format(email)`",
+            "`@format(phone)` is not one of `email`, `uuid`, `guid`, `ulid`, `base64`",
         ),
         ("x: Int @format(email)", "needs a `String` column"),
         (
@@ -552,6 +552,18 @@ fn a_type_argument_or_function_the_column_cannot_take_is_an_error() {
         (
             "x: String @format(email) @pk @generated(uuid)",
             "the default `@generated(uuid)` breaks the column's own condition, an email address",
+        ),
+        (
+            "x: String @format(ulid) @pk @generated(uuid)",
+            "the default `@generated(uuid)` breaks the column's own condition, a ULID",
+        ),
+        (
+            "x: String(40..50) @format(uuid)",
+            "`@format(uuid)` holds no value of `String(40..50)`",
+        ),
+        (
+            "x: String(5..7) @format(base64)",
+            "`@format(base64)` holds no value of `String(5..7)`",
         ),
         ("x: Decimal(2, 3)", "no larger than the precision"),
         ("x: DateTime(utc)", "`DateTime` takes `tz` or `local`"),
@@ -580,6 +592,9 @@ fn a_default_that_meets_the_condition_is_no_error() {
         "x: String(36) @default(uuid())",
         "x: String(3) @format(email) @default(\"a@b\")",
         "x: String(26) @pk @generated(ulid)",
+        "x: String @pk @generated(ulid) @format(ulid)",
+        "x: String @pk @generated(uuid) @format(uuid)",
+        "x: String @format(guid) @default(uuid())",
         "x: Int @pk @generated(identity) @range(100..200)",
         "x: Int @version @range(1..*)",
     ] {

@@ -10,7 +10,9 @@ use super::super::api_ir::{
 };
 use super::super::go::{block, doc, import_group, scalar, struct_decl, Line, COMPARE_DECIMALS};
 use super::super::ir::{FieldType, ListDecl, Scalar};
-use super::super::{one_line, string_literal as quoted, type_ident, CodegenError, Lang, Names};
+use super::super::{
+    one_line, string_literal as quoted, text_format, type_ident, CodegenError, Lang, Names,
+};
 use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
 
 /// The first Go release with `encoding/json/v2`.
@@ -93,9 +95,8 @@ pub(super) fn print(
         .replace("decimalOf", "rdraDecimalOf");
     let mut all = HELPERS.to_vec();
     all.push(("rdraCompareDecimals", &decimals));
-    let is_email = (super::super::go::is_email().replace("emailText", "rdraEmail"))
-        .replace("isEmailText", "rdraIsEmail");
-    all.push(("rdraIsEmail", &is_email));
+    let formats = TextFormat::ALL.map(text_format::go_dto);
+    all.extend(formats.iter().map(|(name, code)| (*name, code.as_str())));
     let helpers = called(&all, &format!("{dtos}{apis}{paths}"));
 
     let mut out = header.to_string();
@@ -125,7 +126,6 @@ pub(super) fn print(
         ("log/slog", "slog"),
         ("math", "math"),
         ("net/http", "http"),
-        ("regexp", "regexp"),
         ("strconv", "strconv"),
         ("strings", "strings"),
         ("unicode/utf8", "utf8"),
@@ -737,9 +737,10 @@ fn parse(f: &DtoField, domain: &str) -> String {
             quoted(&out_of_range(range))
         );
     }
-    if let Some(TextFormat::Email) = f.format {
-        let reason = quoted(&not_spelled(TextFormat::Email));
-        read = format!("rdraHeld({read}, rdraIsEmail, {reason})");
+    if let Some(format) = f.format {
+        let reason = quoted(&not_spelled(format));
+        let (is, _) = text_format::go_dto(format);
+        read = format!("rdraHeld({read}, {is}, {reason})");
     }
     if f.marked() {
         read = format!("rdraMarked({read})");

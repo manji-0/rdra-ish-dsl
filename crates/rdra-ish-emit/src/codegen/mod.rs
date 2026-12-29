@@ -33,6 +33,7 @@ mod slice;
 pub use service::skeleton;
 pub use slice::JsonSlice;
 mod states;
+mod text_format;
 mod ts;
 pub mod ts_pbt;
 mod ts_port;
@@ -46,14 +47,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use rdra_ish_core::lifecycle::{ActionOrigin, CheckRun};
 use rdra_ish_core::location::LocatedSpan;
 use rdra_ish_core::model::{
-    ColumnType, DtoKey, DtoList, Entity, EntityKey, Max, Min, ModelColumn, RefAction,
+    ColumnType, DtoKey, DtoList, Entity, EntityKey, IdGeneration, Max, Min, ModelColumn, RefAction,
+    TextFormat, ULID_LENGTH, UUID_LENGTH,
 };
 use rdra_ish_core::SemanticModel;
 
 use ir::{
-    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, ListDecl, Numbering, Obligation,
-    ObligationSubject, RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl, VariantDecl,
-    UUID_LENGTH,
+    DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Issue, ListDecl, Numbering,
+    Obligation, ObligationSubject, RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl,
+    VariantDecl, UUID_AFTER_A_NUMBER,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1243,18 +1245,40 @@ fn value_type(model: &SemanticModel, col_type: &ColumnType) -> FieldType {
 
 /// How a store numbers new rows by the key `column`, within its range or length.
 fn numbering(column: &ModelColumn) -> Option<Numbering> {
+    let spelled = |issue, width, suffix| Numbering {
+        first: 1,
+        width,
+        suffix,
+        issue,
+    };
+    let made = match column.generated {
+        Some(IdGeneration::Uuid) => Some(TextFormat::Uuid),
+        Some(IdGeneration::Ulid) => Some(TextFormat::Ulid),
+        _ => column.format,
+    };
     match column.col_type {
         ColumnType::Int => Some(Numbering {
             first: column.range.clone().unwrap_or_default().first_positive()?,
             width: 1,
+            suffix: "",
+            issue: Issue::Number,
         }),
-        // No number is an email address.
-        ColumnType::String if column.format.is_some() => None,
+        ColumnType::String if made.is_some() => match made? {
+            TextFormat::Uuid | TextFormat::Guid => {
+                Some(spelled(Issue::Uuid, 8, UUID_AFTER_A_NUMBER))
+            }
+            TextFormat::Ulid => Some(spelled(Issue::Ulid, ULID_LENGTH, "")),
+            // No number is an email address, and none is the base64 of anything a row is known by.
+            TextFormat::Email | TextFormat::Base64 => None,
+        },
         ColumnType::String => {
             let width = column.detail.min_length.unwrap_or(1) as usize;
             // The database reads up to 18 digits back as a number.
-            (width <= 18 || column.detail.takes_characters(UUID_LENGTH))
-                .then_some(Numbering { first: 1, width })
+            (width <= 18 || column.detail.takes_characters(UUID_LENGTH)).then_some(spelled(
+                Issue::Number,
+                width,
+                "",
+            ))
         }
         _ => None,
     }

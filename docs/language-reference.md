@@ -1055,7 +1055,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@index`, `@index(a, b)` | An index, single or composite. One with a sort direction or over some rows is an [`index(...)`](#indexes-over-some-rows-index-unique) statement. |
 | `@check(expr)` | A check over the entity's own columns (`and`, `or`, `not` over comparisons), typed like a `forbidden` comparison. A missing column is `UnknownColumn`; arithmetic is `ArithNotInCheck`. Checked as `Check_<Entity>_<column>_<n>` ([Checks](./state-derivation.md#checks)). |
 | `@range(a..b)` | The numbers an `Int`, `Money` or `Decimal` holds, both ends included, with `*` for an open end: `@range(1..100)`, `@range(0.01..*)`, `@range(-5..5)` ([Value conditions](#value-conditions)). |
-| `@format(email)` | The text of a `String` is an email address ([Value conditions](#value-conditions)). |
+| `@format(email)`, `@format(uuid)`, `@format(guid)`, `@format(ulid)`, `@format(base64)` | What the text of a `String` spells ([Text formats](#text-formats)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation. Another type is `InvalidColumnFunction`. |
@@ -1082,7 +1082,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 
 #### Value conditions
 
-`@range(1..100)`, the lengths of `String(1..50)` and `@format(email)` say which values a column of an entity or a field
+`@range(1..100)`, the lengths of `String(1..50)` and a `@format` such as `@format(email)` say which values a column of an entity or a field
 of a DTO holds. They are about a value, so a null breaks none:
 
 ```rdra
@@ -1097,13 +1097,8 @@ entity OrderLine "Order line" {
 
 - The [generated DTO readers](./codegen.md#the-dtos-of-an-api) refuse a value outside, the SQL export
   writes a `CHECK`, and the OpenAPI and JSON Schema exports write `minimum`, `maximum`, `minLength`,
-  `maxLength` and `format`.
+  `maxLength`, and a `format` or a `pattern`.
 - A length counts characters (Unicode code points). A space is one, so `String(1..50)` takes `" "`.
-- **`@format(email)`** takes what a browser takes in `<input type="email">`: `ann@example.com` and
-  `ann@localhost`, and neither `Ann <ann@example.com>`, a quoted part before the `@`, nor a letter
-  past ASCII. It says nothing of whether the address exists, and has no longest length: give the
-  column one, `String(254)`. `email` is the one format there is. SQLite has no regular expressions,
-  so its schema lists the condition as not enforced.
 - **A DTO field takes the condition of its column.** With `maps_field(AddLineRequest.quantity,
   OrderLine.quantity)` the readers hold the field to `@range(1..100)`, and to its own condition as
   well. A bound of its own that lies outside the column's has no effect, which is the warning
@@ -1113,13 +1108,15 @@ entity OrderLine "Order line" {
 - A `@check` compares columns, and a null meets none of its comparisons but `!=`; it stays with the
   entity or the DTO it is written on.
 - A range that holds no number of the column's type, has no bound, or has a fraction on an `Int` is
-  an error, and so is `@format(email)` on a `String(2)`. So is a first value outside the column's own
-  condition: a `@default`, the 1 of a `@version`, the 36 characters of a `uuid`, the 26 of a `ulid`.
-  Neither a `uuid` nor a `ulid` is an email address.
+  an error, and so is a `@format` on a `String` with no room for it, such as `@format(email)` on a
+  `String(2)`. So is a first value outside the column's own condition: a `@default`, the 1 of a
+  `@version`, the 36 characters of a `uuid`, the 26 of a `ulid`. `@generated(uuid)` meets
+  `@format(uuid)` and `@format(guid)`, `@generated(ulid)` meets `@format(ulid)`, and neither meets
+  another.
 - **New ids start in the range.** The generated stores and `@generated(identity)` number the rows of
   `id: Int @pk @range(100..*)` from 100, and the text ids of `String(4..8)` from `0001`. SQLite's own
-  numbering of an `INTEGER` key does not read the range. No number is an email address, so the
-  caller of a use case gives the key of a new row where that has the format.
+  numbering of an `INTEGER` key does not read the range. A key with a `@format` of an id gets
+  [one of its own](#text-formats).
 - A database can take a value that the readers refuse. SQLite compares numbers as floating point, so
   a digit past the 15th can pass; PostgreSQL cuts spaces at the end of a text that is too long, and
   takes `NaN` above a lower bound.
@@ -1135,6 +1132,49 @@ entity OrderLine "Order line" {
   `Range_<Entity>_<column>`, `Length_<Entity>_<column>` or `Format_<Entity>_<column>` ([Code
   generation](./codegen.md#transition-functions-dispatchers-and-contracts)). The generated tests give
   them values inside, and one value past each end.
+
+#### Text formats
+
+<!-- constrained-by #value-conditions -->
+
+`@format(..)` says what the text of a `String` spells. It is a [value condition](#value-conditions), on a column of an
+entity or a field of a DTO:
+
+```rdra
+entity Post "Post" {
+  id: String(26) @pk @format(ulid)
+  request_id: String @format(uuid) @unique
+  contact: String(254) @format(email)
+  thumbnail: String(20000) @format(base64)
+}
+```
+
+| Format | Takes | Refuses |
+|---|---|---|
+| `email` | what a browser takes in `<input type="email">`: `ann@example.com`, `ann@localhost` | `Ann <ann@example.com>`, a quoted part before the `@`, a letter past ASCII |
+| `uuid` | a UUID of RFC 9562: a version from 1 to 8 with the variant of the RFC, and the nil and the max UUID | another version or variant, braces, a text without its hyphens |
+| `guid` | 32 hex digits grouped as a UUID groups them, whatever the version and the variant. Every `uuid` is a `guid` | braces, a text without its hyphens |
+| `ulid` | 26 digits of Crockford's base 32, the first one up to `7`: 128 bits | `I`, `L`, `O` and `U`, which that base leaves out |
+| `base64` | base64 of RFC 4648, section 4, with its padding, and the empty text | the URL-safe `-` and `_`, a text without its padding, a line break, a bit set past the last byte (`Zh==`) |
+
+- **One pass over the text.** The generated readers and functions check a format without a parser or a library. They take
+  time that grows with the length alone, whatever the text.
+- **Case.** A `uuid`, a `guid` and a `ulid` take capital and small letters, as their standards ask of a reader. A key and a
+  `@unique` compare the text, so `0190C2E5-..` and `0190c2e5-..` are two keys. Change the case where the value comes in if
+  callers send both.
+- **Lengths** count the characters of the text: `String(20000) @format(base64)` holds 15,000 bytes. An email address has
+  no longest length, so give the column one, `String(254)`.
+- **New ids.** The generated stores give a new row an id of the key's format, one at a time or for each row of a `.many()`:
+  a random UUID (version 4) for `uuid` and `guid`, and for `ulid` the time in milliseconds and 80 random bits. ULIDs made in
+  one millisecond are in no order. The database makes them, so servers whose clocks differ agree on the time.
+  `@generated(uuid)` and `@generated(ulid)` on the key say the same without the condition on the text. A store in memory
+  numbers the rows in the format instead (`00000001-0000-4000-8000-000000000000`), so that a test runs alike each time. The
+  caller gives a key that is an `email` or `base64`, and any key that a use case `chooses`.
+- **Two formats that meet.** A DTO field mapped to a column has to have one text in both formats. `uuid` and `guid` do, and
+  the field is a `uuid`; any other two are the error `DtoConditionUnmeetable`.
+- **Exports.** PostgreSQL holds the column with a `CHECK` on a regular expression. SQLite has none, so its schema lists the
+  condition as not enforced. `openapi` and `json-schema` write `format` for `email` and `uuid`, and a `pattern` for the
+  others, which have no format there.
 
 #### Personal data and secrets
 

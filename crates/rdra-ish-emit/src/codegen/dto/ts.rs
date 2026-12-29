@@ -8,10 +8,8 @@ use rdra_ish_core::model::{DtoOrder, TextFormat};
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl, DtoField, Operand, Test};
 use super::super::ir::{FieldType, ListDecl, Scalar};
 use super::super::string_literal as quoted;
-use super::super::ts::{
-    doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS, IS_EMAIL,
-};
-use super::super::{CodegenError, Lang, Names};
+use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
+use super::super::{text_format, CodegenError, Lang, Names};
 use super::{
     called, claim, not_spelled, out_of_range, refusal, routes, validators, wrong_length, DtoBinding,
 };
@@ -61,7 +59,8 @@ pub(super) fn print(
     let mut helpers = HELPERS.to_vec();
     helpers.push(("$compareDateTimes)", &times));
     helpers.push(("$compareDecimals", COMPARE_DECIMALS));
-    helpers.push(("$isEmail", IS_EMAIL));
+    let formats = TextFormat::ALL.map(text_format::ts);
+    helpers.extend(formats.map(|c| (c.name, c.code)));
     out.push_str(&called(&helpers, &body));
     out.push_str(&body);
     Ok(out)
@@ -579,9 +578,10 @@ fn read(f: &DtoField) -> String {
             quoted(&reason)
         );
     }
-    if let Some(TextFormat::Email) = f.format {
-        let reason = quoted(&not_spelled(TextFormat::Email));
-        read = format!("$held({read}, $isEmail, {reason})");
+    if let Some(format) = f.format {
+        let reason = quoted(&not_spelled(format));
+        let is = text_format::ts(format).name;
+        read = format!("$held({read}, {is}, {reason})");
     }
     if f.marked() {
         read = format!("$marked({read})");

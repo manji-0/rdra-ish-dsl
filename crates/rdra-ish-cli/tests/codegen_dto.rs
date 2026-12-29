@@ -187,7 +187,7 @@ const BROKEN: [Case; 38] = [
 const RANGES: &str = r#"{"qty":3,"temp":0,"price":"1.5","debt":"-1","name":"abc","memo":"LEAK","pin":98765,"code":"abc","level":2,"fee":"2","tier":3,"contact":"LEAK@b.c","reader":"b@c"}"#;
 
 /// `RANGES` with one text in it replaced, and the fields whose condition it breaks.
-const OUTSIDE: [Case; 64] = [
+const OUTSIDE: [Case; 106] = [
     ("", "", &[]),
     ("\"qty\":3", "\"qty\":100", &[]),
     ("\"qty\":3", "\"qty\":101", &["qty"]),
@@ -260,6 +260,148 @@ const OUTSIDE: [Case; 64] = [
     ("\"LEAK@b.c\"", "\"LEAKLEAKLEAK@b.cd\"", &["contact"]),
     ("\"LEAK@b.c\"", "\"LEAKLEAK\"", &["contact"]),
     (",\"contact\":\"LEAK@b.c\"", "", &[]),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-42d3-a456-426614174000\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123E4567-E89B-42D3-A456-426614174000\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"00000000-0000-0000-0000-000000000000\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"ffffffff-ffff-ffff-ffff-ffffffffffff\"",
+        &[],
+    ),
+    ("\"b@c\"", "\"b@c\",\"uuid\":\"\"", &["uuid"]),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-02d3-a456-426614174000\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-42d3-c456-426614174000\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567e89b42d3a456426614174000\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"{123e4567-e89b-42d3-a456-426614174000}\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-42d3-a456-42661417400g\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-42d3-a456-426614174000\\n\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567-e89b-42d3-a456-4266141740é\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"uuid\":\"123e4567_e89b_42d3_a456_426614174000\"",
+        &["uuid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"guid\":\"123e4567-e89b-02D3-c456-426614174000\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"guid\":\"LEAK4567-e89b-42d3-a456-426614174000\"",
+        &["guid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"guid\":\"123e4567-e89b-42d3-a456-42661417400\"",
+        &["guid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"guid\":\"123e45670e89b042d30a4560426614174000\"",
+        &["guid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5FAV\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01arz3ndektsv4rrffq69g5fav\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"7ZZZZZZZZZZZZZZZZZZZZZZZZZ\"",
+        &[],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"80000000000000000000000000\"",
+        &["ulid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5FA\"",
+        &["ulid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5FAU\"",
+        &["ulid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5FAl\"",
+        &["ulid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5FA-\"",
+        &["ulid"],
+    ),
+    (
+        "\"b@c\"",
+        "\"b@c\",\"ulid\":\"01ARZ3NDEKTSV4RRFFQ69G5Fé\"",
+        &["ulid"],
+    ),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zg==\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm8=\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"+/+/\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm9vYg==\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm9vZm9v\"", &[]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm9vZm9vZm9v\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zg\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zh==\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm9=\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"====\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"=\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zg==Zg==\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"-_-_\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zm9\\n\"", &["blob"]),
+    ("\"b@c\"", "\"b@c\",\"blob\":\"Zmé\"", &["blob"]),
 ];
 
 /// An `OrderLinesRequest`, whose marked values hold `LEAK`.
