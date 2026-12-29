@@ -637,6 +637,18 @@ fn values(
     own.chain(more).collect()
 }
 
+/// Where the function that gives the values of `a` finds what it has to keep to. The comment there
+/// is written again with the model, and this file is not.
+fn rules(
+    domain: &DomainModel,
+    a: &ActionPlan<'_>,
+    indent: &str,
+    spelled: fn(&str) -> String,
+) -> String {
+    let execute = spelled(&name(domain, &format!("Execute{}", a.method.name)));
+    format!("{indent}// This runs in the transaction, before the conditions are checked. The comment of {execute}\n{indent}// says what it must not do, and when it needs another isolation level.\n")
+}
+
 /// The lists of further rows `a` takes, as `(name, type, doc)`: the name as `member` spells it,
 /// the type of a list of `T` as `list` does.
 fn further(
@@ -809,7 +821,11 @@ impl Printer for TypeScript<'_> {
             &ts_store(Some(e)),
             &d(&super::ts::store_name(self.domain, e)),
             &super::ts::store_members(e),
-            &format!("Reads and writes the {} rows in `tx`.", e.port.entity),
+            &format!(
+                "Reads and writes the {} rows in `tx`.{}",
+                e.port.entity,
+                super::hold_note(e, "`hold`")
+            ),
         );
         self.file(&self.binding.module, about, TS_DB, &body)
     }
@@ -850,8 +866,9 @@ impl Printer for TypeScript<'_> {
             ));
         }
         out.push_str(&format!(
-            "}});\n\n/** The database of the service. */\nexport const openDb = (): {}<DbError> => ({{\n  // Begin a transaction, run `body(stores(tx))`, commit when its result is ok, and roll back when\n  // it is not or `body` rejects. Return its result.\n  transaction: async (body) => {},\n}});\n",
+            "}});\n\n/** The database of the service. */\nexport const openDb = (): {}<DbError> => ({{\n  // Begin a transaction, run `body(stores(tx))`, commit when its result is ok, and roll back when\n  // it is not or `body` rejects. Return its result. The comment of `{}` says which\n  // isolation level it needs.\n  transaction: async (body) => {},\n}});\n",
             self.name("Db"),
+            name(self.domain, "Db"),
             self.unwritten("Db.transaction", &["stores", "body"])
         ));
         if harness {
@@ -886,7 +903,7 @@ impl Printer for TypeScript<'_> {
             ));
             pass.push_str(", args");
         }
-        let given = self.open_values(a, "    ");
+        let given = self.open_values(a, "    ") + &rules(self.domain, a, "    ", ts::fn_name);
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             format!("async () => {{\n    // Every value may be left out. An error of your own (add it to the return type) refuses the call.\n{given}    return {{ ok: true, value: {{}} }};\n  }}")
@@ -1054,7 +1071,12 @@ impl Printer for Rust<'_> {
 
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let cx = super::rust::cx(self.domain).expect("a skeleton is of a service");
-        let body = self.members(&d(&cx.store_name(e)), &cx.store_members(e));
+        let hold = super::hold_note(e, &format!("`{}`", super::rust::hold(e)));
+        let note = match hold.is_empty() {
+            true => String::new(),
+            false => format!("//{hold}\n"),
+        };
+        let body = note + &self.members(&d(&cx.store_name(e)), &cx.store_members(e));
         self.file(about, RS_DB, &body)
     }
 
@@ -1076,9 +1098,10 @@ impl Printer for Rust<'_> {
             "Give it the lifetime `'t` of `Db::Tx` to borrow the connection."
         };
         let mut out = format!(
-            "/// What your database library fails with.\npub type DbError = std::io::Error;\n\n/// A transaction of your database library. {own}\n///\n/// Dropping it rolls it back. Every store is implemented for it.\npub struct Tx;\n\nimpl {} for Tx {{\n    type Error = DbError;\n\n    {fun} commit(self) -> Result<(), DbError> {{\n        {RS_UNWRITTEN}\n    }}\n}}\n\n/// The database of the service.\npub struct Database;\n\nimpl {} for Database {{\n    type Tx{of} = Tx;\n\n    {fun} begin({me}) -> Result<Self::Tx{life}, DbError> {{\n        {RS_UNWRITTEN}\n    }}\n}}\n",
+            "/// What your database library fails with.\npub type DbError = std::io::Error;\n\n/// A transaction of your database library. {own}\n///\n/// Dropping it rolls it back. Every store is implemented for it.\npub struct Tx;\n\nimpl {} for Tx {{\n    type Error = DbError;\n\n    {fun} commit(self) -> Result<(), DbError> {{\n        {RS_UNWRITTEN}\n    }}\n}}\n\n/// The database of the service.\npub struct Database;\n\nimpl {} for Database {{\n    type Tx{of} = Tx;\n\n    // The comment of `{db}` says which isolation level it needs.\n    {fun} begin({me}) -> Result<Self::Tx{life}, DbError> {{\n        {RS_UNWRITTEN}\n    }}\n}}\n",
             self.name("StoreTx"),
-            self.name("Db")
+            self.name("Db"),
+            db = name(self.domain, "Db")
         );
         if harness {
             out.push_str(&format!(
@@ -1141,7 +1164,7 @@ impl Printer for Rust<'_> {
             |ty| format!("Vec<{ty}>"),
             "`Vec::new()` for none.",
         );
-        let given = self.open_values(a, indent);
+        let given = self.open_values(a, indent) + &rules(self.domain, a, indent, snake);
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             let fields: String = (a.numbered.iter())
@@ -1294,7 +1317,11 @@ impl Printer for Go<'_> {
 
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let cx = super::go::cx(self.domain).expect("a skeleton is of a service");
-        let line = format!("reads and writes the {} rows in tx.", e.port.entity);
+        let line = format!(
+            "reads and writes the {} rows in tx.{}",
+            e.port.entity,
+            super::hold_note(e, "Hold")
+        );
         self.file(
             about,
             &self.members(&go_store(Some(e)), &cx.store_members(e), &line),
@@ -1332,8 +1359,9 @@ impl Printer for Go<'_> {
             ));
         }
         out.push_str(&format!(
-            "\n// Database is the database of the service.\ntype Database struct{{}}\n\n// Transaction begins a transaction, runs body(ctx, txStores{{tx}}), commits when it returns nil, and\n// rolls back when it returns an error, which it returns, or panics.\nfunc (d Database) Transaction(ctx context.Context, body func(ctx context.Context, stores {all}) error) error {{\n\treturn {}\n}}\n",
-            self.unwritten()
+            "\n// Database is the database of the service.\ntype Database struct{{}}\n\n// Transaction begins a transaction, runs body(ctx, txStores{{tx}}), commits when it returns nil, and\n// rolls back when it returns an error, which it returns, or panics. The comment of {db} says which\n// isolation level it needs.\nfunc (d Database) Transaction(ctx context.Context, body func(ctx context.Context, stores {all}) error) error {{\n\treturn {}\n}}\n",
+            self.unwritten(),
+            db = name(self.domain, "Db")
         ));
         if harness {
             let port = self.name("ServicePort");
@@ -1374,7 +1402,7 @@ impl Printer for Go<'_> {
             pass.push_str(&format!(", {n}"));
         }
         let new_values = self.name(&format!("New{}Values", m.name));
-        let given = self.open_values(a, "\t\t");
+        let given = self.open_values(a, "\t\t") + &rules(self.domain, a, "\t\t", str::to_string);
         let written = if a.all_numbered() {
             // Complete as it is: nothing is left to the caller.
             format!("\t\t// Every value may be left out. An error of your own refuses the call.\n{given}\t\treturn {new_values}(), nil\n")

@@ -126,6 +126,10 @@ yourself through the stores is another matter: the rows found are locked, and a 
 --code` warns of it over PostgreSQL (`CodeReadUnlocked`). State such a rule as a condition of the model. A check in the
 handler, before `execute<UseCase>`, reads another transaction's rows.
 
+The comments of the generated code say what each has to keep to. In the values type, a value has the columns
+it goes to and the conditions, ranges and formats that refuse the call for it. `execute<UseCase>` has the rules of
+the transaction, and `Db` the isolation level.
+
 - Keep the arithmetic in a pure function that the values function calls, and test that function. No run
   of `check --code` calls a values function: one that computes a wrong total passes.
 - Cause no effect outside the database there. The transaction can still fail, and in TypeScript and Go

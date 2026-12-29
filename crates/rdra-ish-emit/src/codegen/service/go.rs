@@ -202,7 +202,13 @@ impl Cx<'_> {
         out.push_str("}\n\n");
         out.push_str(&doc(
             &self.db,
-            &["is the database of the service.".to_string()],
+            &[
+                vec!["is the database of the service.".to_string()],
+                super::isolation_doc(&self.service)
+                    .map(|l| l.replace('`', ""))
+                    .to_vec(),
+            ]
+            .concat(),
             "",
         ));
         out.push_str(&format!(
@@ -276,8 +282,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "returns every row whose {} is the value. Hold them until the transaction ends.{}",
+                    "returns every row whose {} is the value. Hold them until the transaction ends.{}{}",
                     f.wire,
+                    super::joins_doc(e.guarded.contains(&f.wire)),
                     e.left_out_doc(f).replace('`', "")
                 ),
                 &finder(&f.wire),
@@ -286,7 +293,7 @@ impl Cx<'_> {
             ));
         }
         out.push(Member::new(
-            "returns every row. The tests read it, and so does a use case whose condition ranges over all of them.",
+            &format!("returns every row. The tests read it, and so does a use case whose condition ranges over all of them.{}", super::joins_doc(e.whole)),
             "All",
             &[],
             &format!("[]{row}"),
@@ -708,6 +715,7 @@ impl Cx<'_> {
         if !a.more.is_empty() {
             lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
         }
+        lines.extend(super::asked_docs(&values, &self.db, true).map(|l| l.replace('`', "")));
         lines.extend(super::batch::costs(self.domain, &self.service, a));
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);

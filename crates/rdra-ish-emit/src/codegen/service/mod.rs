@@ -890,6 +890,52 @@ fn or(names: &[&str]) -> String {
     }
 }
 
+/// What the doc of a lookup asks of the rows that are not there, where nothing but the lookup keeps
+/// them out ([`EntityStore::guarded`], [`EntityStore::whole`]).
+fn joins_doc(alone: bool) -> &'static str {
+    match alone {
+        true => " A condition can depend on there being no more: keep new rows out until the transaction ends too, by a lock on the table, or run every transaction at SERIALIZABLE.",
+        false => "",
+    }
+}
+
+/// What a store that is written by hand owes beside its required members. A row that they load with
+/// `FOR UPDATE` keeps rows from being added below it, and one under a weaker lock needs the member
+/// named `hold`.
+fn hold_note(e: &EntityStore<'_>, hold: &str) -> String {
+    match e.hold {
+        true => format!(" Where a member takes a weaker lock than FOR UPDATE, write {hold} too, or run every transaction at SERIALIZABLE: without either, two calls at one time can break a condition of the model, or each wait for the other."),
+        false => String::new(),
+    }
+}
+
+/// The doc of the database: the isolation level that its transactions need.
+fn isolation_doc(service: &Service<'_>) -> [String; 2] {
+    let hold = match service.entities.iter().any(|e| e.hold) {
+        true => {
+            ", and leave out the member that holds a row only where all their locks are FOR UPDATE"
+        }
+        false => "",
+    };
+    [
+        format!("Isolation: READ COMMITTED is enough for the conditions of the model, where the stores lock what the comments of their members say{hold}. It does not matter where transactions run one at a time."),
+        "Run every transaction of the service at SERIALIZABLE where the stores do not lock so, or where a values function or an `allow` decides on a list that it reads itself, which a new row can still join. PostgreSQL finds such a conflict only between transactions that all run at that level. It then fails one of them with 40001, which has to run again.".to_string(),
+    ]
+}
+
+/// What the function that a call asks in its transaction has to keep to, `asked` being its name.
+/// `again`: whether the database runs it again by itself after a conflict.
+fn asked_docs(asked: &str, db: &str, again: bool) -> [String; 2] {
+    let again = match again {
+        true => " It may run again for one call, after a conflict in the database.",
+        false => "",
+    };
+    [
+        format!("`{asked}` runs before the conditions are checked, while the rows it is given are locked: change nothing outside the database there, since the call can still be refused, and keep slow work out.{again}"),
+        format!("A new row can join a list that `{asked}` reads itself, unless a condition of this use case locks it: `check --code` warns of one that is open over PostgreSQL (`CodeReadUnlocked`). Where `{asked}` decides on such a list, make the rule a condition of the model, or see the comment of `{db}` for the isolation level."),
+    ]
+}
+
 /// Marks what the stores need to keep the lists' rows from changing in number.
 fn guard_lists(service: &mut Service<'_>) {
     let mut hold = BTreeSet::new();
@@ -1319,6 +1365,26 @@ pub(super) fn written_to(a: &ActionPlan<'_>, input: &str) -> Vec<String> {
     out
 }
 
+/// ` Checked by <condition> (<what it says>), ...`: what refuses the call for the value of `input`,
+/// or nothing.
+fn checked_by(a: &ActionPlan<'_>, input: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for f in &a.fns {
+        let at = f.inputs.iter().position(|i| i.name == input);
+        for c in at.into_iter().flat_map(|at| f.conditions_on(at)) {
+            let label = super::one_line(&c.label).replace("*/", "* /");
+            let line = format!("{} ({label})", c.id);
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    match out.is_empty() {
+        true => String::new(),
+        false => format!(" Checked by {}.", out.join(", ")),
+    }
+}
+
 /// The tag's enum type of a state entity.
 pub(super) fn tag_enum(sum: &SumDecl) -> &str {
     match &sum.tag.ty {
@@ -1584,17 +1650,20 @@ fn open_sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> St
 pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
     let inputs = a.method.inputs.iter().map(|i| {
         let to = written_to(a, &i.name);
+        let checked = checked_by(a, &i.name);
         if i.clock {
             "The current time: read the clock once per call.".to_string()
-        } else if to.is_empty() {
+        } else if to.is_empty() && checked.is_empty() {
             "Read by the conditions.".to_string()
+        } else if to.is_empty() {
+            checked.trim_start().to_string()
         } else if a.numbered_by(&i.name).is_some() {
             format!(
-                "Written to {}. The store numbers one that is left out.",
+                "Written to {}. The store numbers one that is left out.{checked}",
                 to.join(", ")
             )
         } else {
-            format!("Written to {}.", to.join(", "))
+            format!("Written to {}.{checked}", to.join(", "))
         }
     });
     let choices = (a.method.choices.iter()).map(|_| "The state to move to.".to_string());

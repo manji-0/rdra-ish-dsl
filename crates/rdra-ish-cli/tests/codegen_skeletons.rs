@@ -1192,7 +1192,83 @@ fn postgres_stores_hold_the_parent_of_rows_a_condition_finds_absent() {
         let path = lang.paths.split('"').nth(1).unwrap();
         let domain = std::fs::read_to_string(dir.join("model").join(path)).unwrap();
         assert!(domain.contains(hold), "{domain}");
-        assert!(!read("db").to_lowercase().contains("serializable"));
+        // A comment says when another level is needed.
+        let db = read("db");
+        let mut code = db.lines().filter(|l| !l.trim_start().starts_with("//"));
+        assert!(
+            !code.any(|l| l.to_lowercase().contains("serializable")),
+            "{db}"
+        );
+        assert!(db.contains("SERIALIZABLE") || db.contains("`Serializable`"));
+    }
+}
+
+/// The comments of the functions that are written by hand say what refuses each value, what the
+/// function must not do, and which rows no lock keeps: in the domain module, which is written again
+/// with the model, and in the file that is written once.
+#[test]
+fn comments_say_what_a_hand_written_function_has_to_keep_to() {
+    let project_of = |lang: &Language, name: &str| {
+        let dir = project(&format!("hints-{name}"), lang, "");
+        let model = fixtures().join(format!("../{name}.rdra"));
+        std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
+        generate(&dir);
+        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+        let domain = read(
+            dir.join("model")
+                .join(lang.paths.split('"').nth(1).unwrap()),
+        );
+        let ext = lang.ext;
+        let file = move |name: &str| read(dir.join(format!("src/svc/{name}.{ext}")));
+        (domain, file)
+    };
+    for (lang, execute, hold) in [
+        (&TS, "executeRaise", "write `hold` too"),
+        (&RUST, "execute_raise", "write `hold_room` too"),
+        (&GO, "ExecuteRaise", "write Hold too"),
+    ] {
+        let (domain, file) = project_of(lang, "given_values");
+        let raise = file("raise");
+        let checked = "Written to lot.price. Checked by Higher (Higher than the price now, on an open lot), UnderMost (At most what the house takes), ";
+        for text in [&domain, &raise] {
+            assert!(text.contains(checked), "{text}");
+        }
+        assert!(
+            raise.contains(&format!("The comment of {execute}\n")),
+            "{raise}"
+        );
+        for rule in [
+            "runs before the conditions are checked",
+            "A new row can join a list that",
+            "Isolation: READ COMMITTED is enough",
+            "at SERIALIZABLE where the stores do not lock so",
+        ] {
+            assert!(domain.contains(rule), "{rule}\n{domain}");
+        }
+        // No condition needs a row held against new ones below it.
+        assert!(!file("house_store").contains("SERIALIZABLE"));
+        // What a column takes is a condition too.
+        let (_, file) = project_of(lang, "value_limits");
+        let open = file("open");
+        for limit in [
+            "Checked by Length_Cart_note (Cart.note has from 1 to 20 characters).",
+            "Checked by Range_Cart_qty (Cart.qty is from 1 to 100).",
+        ] {
+            assert!(open.contains(limit), "{open}");
+        }
+        // One reads a total the step calculates from the value.
+        let (_, file) = project_of(lang, "many_total");
+        let place = file("place");
+        assert!(
+            place.contains("WithinCredit (The total is within the customer's credit)"),
+            "{place}"
+        );
+        // A store that takes a weaker lock on a room, and leaves out the member which holds it, lets two
+        // bookings in.
+        let (_, file) = project_of(lang, "races");
+        let (room, booking) = (file("room_store"), file("booking_store"));
+        assert!(room.contains(hold), "{room}");
+        assert!(!booking.contains("SERIALIZABLE"), "{booking}");
     }
 }
 

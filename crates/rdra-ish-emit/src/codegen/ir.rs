@@ -513,6 +513,24 @@ pub struct FnDecl {
     pub marks_out: Vec<MarkOut>,
 }
 
+impl FnDecl {
+    /// The conditions that read its value input `i`, or a number it calculates from it.
+    pub fn conditions_on(&self, i: usize) -> impl Iterator<Item = &CondGuard> {
+        let mut from: Vec<&str> = Vec::new();
+        for l in &self.locals {
+            let reads = |o: &Operand| {
+                o.reads_input(i)
+                    || matches!(o, Operand::Local { name, .. } if from.contains(&name.as_str()))
+            };
+            if reads(&l.left) || reads(&l.right) {
+                from.push(&l.name);
+            }
+        }
+        (self.conditions.iter())
+            .filter(move |c| c.expr.reads_input(i) || from.iter().any(|l| c.expr.reads_local(l)))
+    }
+}
+
 /// The target a function takes among several arms from one value.
 #[derive(Clone, Debug)]
 pub struct Chosen {
@@ -1153,6 +1171,42 @@ impl Expr {
         }
     }
 
+    /// Whether it reads the value input `i` itself, and not through a [`Local`].
+    fn reads_input(&self, i: usize) -> bool {
+        match self {
+            Expr::Not(x) => x.reads_input(i),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_input(i)),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.reads_input(i)
+            }
+            Expr::InputIsNull { input }
+            | Expr::InputEnumEq { input, .. }
+            | Expr::InputBoolEq { input, .. }
+            | Expr::InputCeiling { input, .. }
+            | Expr::TimeCmp {
+                left: TimeOperand::Input { input, .. },
+                ..
+            } => *input == i,
+            Expr::Compare { left, right, .. } => left.reads_input(i) || right.reads_input(i),
+            Expr::Takes { value, .. } => value.reads_input(i),
+            Expr::Amount { base, amount, .. } => base.reads_input(i) || amount.reads_input(i),
+            Expr::SumTaken { base, add, .. } => {
+                base.reads_input(i)
+                    || matches!(add, Addend::Amount { amount, .. } if amount.reads_input(i))
+            }
+            Expr::True
+            | Expr::False
+            | Expr::IsNull { .. }
+            | Expr::EnumEq { .. }
+            | Expr::BoolEq { .. }
+            | Expr::IntCmp { .. }
+            | Expr::Ceiling { .. }
+            | Expr::LocalIsNull { .. }
+            | Expr::TimeCmp { .. }
+            | Expr::KeyEq { .. } => false,
+        }
+    }
+
     /// Whether it reads a sum the function writes.
     pub(in crate::codegen) fn reads_sum(&self) -> bool {
         match self {
@@ -1589,6 +1643,10 @@ pub enum Addend {
 }
 
 impl Amount {
+    fn reads_input(&self, i: usize) -> bool {
+        *self == Amount::Input(i)
+    }
+
     pub fn reads_row(&self, r: usize) -> bool {
         matches!(self, Amount::Field { row, .. } if *row == r)
     }

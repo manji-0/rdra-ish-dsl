@@ -1241,8 +1241,10 @@ func Open(url string) (Database, error) {
 
 // Transaction runs body in one transaction: commits when it returns nil, and rolls back when it
 // returns an error, which it returns, or panics. The stores lock what a condition reads, so READ
-// COMMITTED is enough. It runs body again, up to seven times, when the transaction and another wait
-// for each other's rows.
+// COMMITTED is enough for the model. Where a values function or an allow decides on a list that it
+// reads itself, a new row can still join it: make this SERIALIZABLE, which works only for all
+// transactions of the service at once. It runs body again, up to seven times, when the transaction
+// and another wait for each other's rows, or at SERIALIZABLE when they conflict.
 func (d Database) Transaction(ctx context.Context, body func(ctx context.Context, stores @Stores) error) error {
 	for run := 1; ; run++ {
 		err := d.once(ctx, body)
