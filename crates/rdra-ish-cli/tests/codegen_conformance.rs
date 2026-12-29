@@ -291,6 +291,11 @@ fn traces_take_fewer_numbers_before_they_stop_at_the_cap() {
         assert!(fewer.contains(part), "{part}: {fewer}");
     }
     assert!(!fewer.contains("never run"), "{fewer}");
+    // A `@range` asks for one of its numbers, not for one past its lowest.
+    let ranged = source.replace("  qty: Int\n", "  qty: Int @range(1..8)\n");
+    assert_ne!(ranged, source);
+    let fewer = coverage_at("numbers-ranged", &ranged, "150");
+    assert!(fewer.contains("Int 0..1 ("), "{fewer}");
 }
 
 /// A range at which a condition can only hold, or only fail, is not taken: `Bulk` runs from 3 on, and

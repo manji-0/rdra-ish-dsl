@@ -848,7 +848,7 @@ Where a BFS would stop at the cap, the traces take fewer numbers: the values of 
 multiply, so an order with a price, a stock and a quantity can pass any cap at `0..5`. They
 keep the largest range at which every BFS ends below the cap and every use case that ran before the stop still runs, up to about
 2,000 patterns. The range goes one past each number the model writes, in a condition, a `sets` or a `@default`:
-`stock <= 3` keeps `0..4`, where it can fail. They give up the second row only when no such range is small enough. The `bound:` line
+`stock <= 3` keeps `0..4`, where it can fail. Of a `@range` it holds one number at least. They give up the second row only when no such range is small enough. The `bound:` line
 then says both ranges, such as `Int 0..1 (the model was checked at 0..5, where the BFS stops at its cap)`.
 A complete run at fewer numbers tries every refused call, which a run stopped at its cap cannot. What
 the service does with a larger number is for [tests of its own](./extending-generated-code.md#before-production).

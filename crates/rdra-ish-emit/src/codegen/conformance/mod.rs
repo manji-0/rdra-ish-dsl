@@ -1216,31 +1216,36 @@ pub fn traces(
 
 /// The least top of the Int range that holds every number the model writes, in a condition, a
 /// `sets` or a `@default`, and one more: `stock <= 3` fails first at 4. Below it the model would
-/// leave a column at 0 where the code writes the number. A number past `rows`' own range counts
-/// no more than it did there.
+/// leave a column at 0 where the code writes the number. It holds a number of each `@range` too.
+/// What `rows`' own range leaves out counts no more than it did there.
 fn least_range(model: &SemanticModel, rows: &Bounds) -> u8 {
+    // The numbers and the ranges a run up to `int_max` leaves out.
     let left_out = |int_max: u8| {
         let bounds = Bounds {
             int_max,
             ..rows.clone()
         };
         let built = TransitionSystem::build_for_code(model, bounds);
-        (built.diags.iter().chain(&built.selection.deferred))
-            .filter(|d| {
-                matches!(
-                    d.diag,
-                    StateDiag::IntLiteralOutOfBounds { .. }
-                        | StateDiag::RangeNotExplored {
-                            left_out: RangeLeftOut::All,
-                            ..
-                        }
-                )
-            })
-            .count()
+        let mut count = (0, 0);
+        for d in built.diags.iter().chain(&built.selection.deferred) {
+            match d.diag {
+                StateDiag::IntLiteralOutOfBounds { .. } => count.0 += 1,
+                StateDiag::RangeNotExplored {
+                    left_out: RangeLeftOut::All,
+                    ..
+                } => count.1 += 1,
+                _ => {}
+            }
+        }
+        count
     };
-    let kept = left_out(rows.int_max);
-    let holds = (0..rows.int_max).find(|top| left_out(*top) <= kept);
-    holds.map_or(rows.int_max, |top| top + 1)
+    let (numbers, ranges) = left_out(rows.int_max);
+    let least = |holds: &dyn Fn((usize, usize)) -> bool| {
+        (0..rows.int_max).find(|top| holds(left_out(*top)))
+    };
+    let past_numbers = least(&|(n, _)| n <= numbers).map_or(rows.int_max, |top| top + 1);
+    let in_ranges = least(&|(_, r)| r <= ranges).unwrap_or(rows.int_max);
+    past_numbers.max(in_ranges)
 }
 
 /// The patterns after which a complete run at fewer numbers takes no more of them: each is a
