@@ -899,11 +899,12 @@ fn joins_doc(alone: bool) -> &'static str {
     }
 }
 
-/// What a store that is written by hand owes beside its required members: `hold` is the name of the
-/// one it may leave out.
+/// What a store that is written by hand owes beside its required members. A row that they load with
+/// `FOR UPDATE` keeps rows from being added below it, and one under a weaker lock needs the member
+/// named `hold`.
 fn hold_note(e: &EntityStore<'_>, hold: &str) -> String {
     match e.hold {
-        true => format!(" Write {hold} too, or run every transaction at SERIALIZABLE: without either, two calls at one time can break a condition of the model, or each wait for the other."),
+        true => format!(" Where a member takes a weaker lock than FOR UPDATE, write {hold} too, or run every transaction at SERIALIZABLE: without either, two calls at one time can break a condition of the model, or each wait for the other."),
         false => String::new(),
     }
 }
@@ -911,7 +912,9 @@ fn hold_note(e: &EntityStore<'_>, hold: &str) -> String {
 /// The doc of the database: the isolation level that its transactions need.
 fn isolation_doc(service: &Service<'_>) -> [String; 2] {
     let hold = match service.entities.iter().any(|e| e.hold) {
-        true => ", those that a store may leave out included",
+        true => {
+            ", and leave out the member that holds a row only where all their locks are FOR UPDATE"
+        }
         false => "",
     };
     [

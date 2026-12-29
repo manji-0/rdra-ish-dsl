@@ -1223,9 +1223,9 @@ fn comments_say_what_a_hand_written_function_has_to_keep_to() {
         (domain, file)
     };
     for (lang, execute, hold) in [
-        (&TS, "executeRaise", "Write `hold` too"),
-        (&RUST, "execute_raise", "Write `hold_room` too"),
-        (&GO, "ExecuteRaise", "Write Hold too"),
+        (&TS, "executeRaise", "write `hold` too"),
+        (&RUST, "execute_raise", "write `hold_room` too"),
+        (&GO, "ExecuteRaise", "write Hold too"),
     ] {
         let (domain, file) = project_of(lang, "given_values");
         let raise = file("raise");
@@ -1263,7 +1263,8 @@ fn comments_say_what_a_hand_written_function_has_to_keep_to() {
             place.contains("WithinCredit (The total is within the customer's credit)"),
             "{place}"
         );
-        // A store that leaves out the member which holds a room lets two bookings in.
+        // A store that takes a weaker lock on a room, and leaves out the member which holds it, lets two
+        // bookings in.
         let (_, file) = project_of(lang, "races");
         let (room, booking) = (file("room_store"), file("booking_store"));
         assert!(room.contains(hold), "{room}");
