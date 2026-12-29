@@ -103,6 +103,14 @@ pub(crate) fn bound(name: &str, target: &CodeTarget, manifest: &Manifest) -> Res
     Ok(out)
 }
 
+/// The module of the skeletons in its crate: `service` for `src/service`.
+pub(super) fn module_in_crate(t: &Target<'_>) -> Option<String> {
+    let dir = normalize(&t.path(t.target.skeletons.as_ref()?));
+    let (krate, src) = crate_of(&dir)?;
+    let module = rust_module(&krate, &src, &dir.join("mod.rs"))?;
+    Some(module.split_once("::")?.1.to_string())
+}
+
 /// The expression that makes the skeletons' test database, for the probe's store check.
 pub(super) fn test_db(t: &Target<'_>) -> Option<String> {
     let dir = normalize(&t.path(t.target.skeletons.as_ref()?));

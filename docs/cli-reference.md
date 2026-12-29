@@ -379,6 +379,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSchemaStale` | error | That file lacks a line of the schema the model gives. The `code:` line shows the first one, and `fix:` the command that writes the file. |
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
+| `CodeServiceTest` | error | `run`: a [test of your values functions](#tests-of-the-values-functions) fails, or did not compile. The `code:` line is where. The model's traces have passed by then, so look at the function and at what the test expects. |
+| `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. Found before the traces and the build. See [The database of the tests](#the-database-of-the-tests). |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
@@ -1043,6 +1045,7 @@ OneTransaction = "../service/src/db.rs"
 | `validate` | Experimental: the DTOs whose reader in `dto` also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file, in snake case, and never overwrites it. See [Validate a request](./extending-generated-code.md#validate-a-request). Needs `dto`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
+| `test_database` | The image of a PostgreSQL server, such as `"postgres:17"`: `check --code=run` starts it in Docker for the tests and removes it. See [The database of the tests](#the-database-of-the-tests). Needs stores over PostgreSQL. |
 | `value_tests` | Experimental: `true` writes a test beside each values function of `skeletons`, once, for you to fill in. See [Tests of the values functions](#tests-of-the-values-functions). Needs `skeletons` and `traces`. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `sqlx_checked` | Experimental: `true` has the macros of `sqlx` check each statement against a database when the crate compiles. See [Check the statements when the crate compiles](#check-the-statements-when-the-crate-compiles). Needs `stores = "sqlx"`. Default `false`. |
@@ -1247,9 +1250,16 @@ Change the rows too: those of a trace are the smallest that reach the call, with
 right. A use case that no trace runs gets a test with no rows. A function
 that is complete as written, since the store gives its ids, gets none.
 
-Run them as the tests of the service, with `node --test`, `cargo test` or `go test`. `check --code` does not
-run them, and reports one that nobody has written as `CodeSkeletonUnwritten`. Over `"postgres"` they read
-`TEST_DATABASE_URL`, as the probe does. The TypeScript ones import `node:test`, so `tsc` needs `@types/node`,
+`check --code=run` runs the ones that are written, after the model's traces pass, and a failure is
+`CodeServiceTest`. The statement names the functions with a test and those without:
+
+```
+  your functions: the tests of PayOrder, PlaceOrder passed; not tested: Register, where a wrong value passes
+```
+
+It runs the tests you add to these files too. A file that nobody has written is `CodeSkeletonUnwritten`. Run
+them alone as the tests of the service, with `node --test`, `cargo test` or `go test`; over PostgreSQL they
+read [`TEST_DATABASE_URL`](#the-database-of-the-tests). The TypeScript ones import `node:test`, so `tsc` needs `@types/node`,
 and with `"reylo"` Node needs `--import reylo/register`. In Rust, a `db.rs` that an earlier release wrote for a database lacks
 `TestDatabase::database`, which gives a test the `Database` inside: add it, or move the file away and run
 `codegen --code` again.
@@ -1568,8 +1578,29 @@ For every database:
   so the stores write it. Refused are: a column without `@null` whose expression is null where a column
   it reads is null (mark it `@null`), one that compares a `Date` with a `DateTime`, and for PostgreSQL one
   that compares two inline `Enum`s, or a `DateTime(local)` with a `DateTime`, or reads over 1,000 columns through other `@derived` ones.
-- `check --code=run` uses a database of its own, which it empties. For SQLite it is in memory. For
-  PostgreSQL set `TEST_DATABASE_URL`: the tests make temporary tables there, and touch no other table.
+- `check --code=run` uses a [database of its own](#the-database-of-the-tests), which it empties.
+
+##### The database of the tests
+
+For SQLite it is in memory. For PostgreSQL the tests need a server. Name an image in the table, and
+each run starts one in Docker, on a free port, and removes it:
+
+```toml
+[code.rust]
+test_database = "postgres:17"
+```
+
+`TEST_DATABASE_URL` names a server of yours instead, and goes first where both are there. The tests make
+temporary tables in it, and touch no other table. `cargo test`, `go test` and `node --test` by
+themselves read this variable too, so set it to one server while you work on a function:
+
+```sh
+docker run -d --name testdb -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5433:5432 postgres:17
+export TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5433/postgres
+```
+
+A run looks for the server first, and ends with `CodeTestDatabase` in seconds when there is none. A
+table with a `run` command of its own is not asked for one.
 
 To move from memory to a database, change the key and delete `db.*`, and `codegen --code` writes both
 again. To write the stores yourself, remove the key, `stores.*` and `sql`: `codegen --code` then writes a

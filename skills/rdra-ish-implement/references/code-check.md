@@ -138,20 +138,21 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 ## What a pass does not show
 
 - `build` compiles the probe and what it imports, and in TypeScript the skeletons, not the rest of the application.
-- Each trace starts from a fresh store: `new` runs once per trace (more than a hundred
-  thousand times on clinic-ops at the default `conformance_states`), and `seed` empties the store. Share one
+- Each trace starts from a fresh store: `new` runs once per trace (517 times
+  on clinic-ops), and `seed` empties the store. Share one
   database and keep `new` cheap. Migrations and data an earlier version stored are not run.
 - A raised event is never consumed: the raise stays recorded on its row (a delete does not
   clear it), and the use case it triggers may run there again. Keep it as long as the row's
   history matters; `snapshot` lists it.
-- No trace calls a values function of `skeletons`: a trace holds the values itself. The run lists
-  them as `not run:`. It calls no generated read, handler, or DTO either.
+- No trace calls a values function of `skeletons`: a trace holds the values itself. The tests of
+  `value_tests` do, and the run names the functions without one (`not tested:`, or `not run:` where
+  none is written). It calls no handler or DTO.
 
 ## Run the service
 
 A pass leaves those open, so run the service itself before you call it done.
 
-1. List what to call: every function on the `not run:` line, and one path for each BUC from the
+1. List what to call: every function the run names as `not tested:` or `not run:`, and one path for each BUC from the
    first `creates` to an end state. Where the model has flows,
    `rdra-ish list model --kind flow-step --format json` has the order.
 2. Write down the expected result of each call first, from the model and the requirement, not from

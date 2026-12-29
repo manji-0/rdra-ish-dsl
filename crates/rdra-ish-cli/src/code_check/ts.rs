@@ -13,7 +13,7 @@ use rdra_ish_emit::codegen::{Lang, ProbeBinding};
 
 use super::map::{CompilerMessage, Finding};
 use super::skeletons::is_sql;
-use super::{Backend, CodeDiagnostic, Target};
+use super::{Backend, CodeDiagnostic, Target, TestFile};
 use crate::generated_file::stamp;
 use crate::paths::relative;
 use crate::paths::shown;
@@ -340,6 +340,17 @@ impl Backend for TypeScript {
         let probe = t.target.probe.as_ref()?;
         t.target.traces.as_ref()?;
         Some(node(t, probe))
+    }
+
+    fn service_tests_command(&self, t: &Target<'_>, files: &[TestFile]) -> Option<Vec<String>> {
+        let mut command = node(t, &files.first()?.path);
+        let first = command.pop()?;
+        command.extend(["--test", "--test-reporter=spec"].map(str::to_string));
+        command.push(first);
+        command.extend(
+            (files[1..].iter()).map(|f| relative(&normal(&t.root()), &normal(&t.path(&f.path)))),
+        );
+        Some(command)
     }
 
     fn parse_messages(&self, stdout: &str, stderr: &str) -> Vec<CompilerMessage> {
