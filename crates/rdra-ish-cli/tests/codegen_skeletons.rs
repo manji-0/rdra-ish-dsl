@@ -1239,7 +1239,7 @@ fn comments_say_what_a_hand_written_function_has_to_keep_to() {
         );
         for rule in [
             "runs before the conditions are checked",
-            "No lock keeps new rows out of a list",
+            "A new row can join a list that",
             "Isolation: READ COMMITTED is enough",
             "at SERIALIZABLE where the stores do not lock so",
         ] {
@@ -1247,6 +1247,15 @@ fn comments_say_what_a_hand_written_function_has_to_keep_to() {
         }
         // No condition needs a row held against new ones below it.
         assert!(!file("house_store").contains("SERIALIZABLE"));
+        // What a column takes is a condition too.
+        let (_, file) = project_of(lang, "value_limits");
+        let open = file("open");
+        for limit in [
+            "Checked by Length_Cart_note (Cart.note has from 1 to 20 characters).",
+            "Checked by Range_Cart_qty (Cart.qty is from 1 to 100).",
+        ] {
+            assert!(open.contains(limit), "{open}");
+        }
         // One reads a total the step calculates from the value.
         let (_, file) = project_of(lang, "many_total");
         let place = file("place");

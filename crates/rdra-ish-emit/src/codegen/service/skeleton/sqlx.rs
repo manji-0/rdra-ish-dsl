@@ -1117,8 +1117,8 @@ impl @Db for Database {
     type Tx = Tx;
 
     /// The stores lock what a condition reads, so `READ COMMITTED` is enough for the model. Where a
-    /// values function or an `allow` decides on a list that it reads itself, no lock keeps new rows
-    /// out of it: make this `SERIALIZABLE`, which works only for all transactions of the service at
+    /// values function or an `allow` decides on a list that it reads itself, a new row can still
+    /// join it: make this `SERIALIZABLE`, which works only for all transactions of the service at
     /// once. A database error with the code `40P01`, or at that level `40001`, says that the
     /// transaction and another were in each other's way: run the call again.
     async fn begin(&self) -> Result<Tx, DbError> {

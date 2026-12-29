@@ -772,7 +772,7 @@ const conflict = (error: unknown): boolean =>
 
 const over = (pool: Pool): @Db<DbError> => ({
   // The stores lock what a condition reads, so READ COMMITTED is enough for the model. Where a values
-  // function or an `allow` decides on a list that it reads itself, no lock keeps new rows out of it:
+  // function or an `allow` decides on a list that it reads itself, a new row can still join it:
   // make this SERIALIZABLE, which works only for all transactions of the service at once. `body` runs
   // again, up to seven times, when its transaction and another wait for each other's rows, or at
   // SERIALIZABLE when they conflict.
@@ -1448,8 +1448,8 @@ impl @Db for Database {
     type Tx<'t> = Tx<'t>;
 
     /// The stores lock what a condition reads, so `READ COMMITTED` is enough for the model. Where a
-    /// values function or an `allow` decides on a list that it reads itself, no lock keeps new rows
-    /// out of it: make this `Serializable`, which works only for all transactions of the service at
+    /// values function or an `allow` decides on a list that it reads itself, a new row can still
+    /// join it: make this `Serializable`, which works only for all transactions of the service at
     /// once. A database error with the code `40P01`, or at that level `40001`, says that the
     /// transaction and another were in each other's way: run the call again.
     fn begin(&mut self) -> Result<Tx<'_>, DbError> {
@@ -2260,7 +2260,7 @@ func Open(url string) (Database, error) {
 // Transaction runs body in one transaction: commits when it returns nil, and rolls back when it
 // returns an error, which it returns, or panics. The stores lock what a condition reads, so READ
 // COMMITTED is enough for the model. Where a values function or an allow decides on a list that it
-// reads itself, no lock keeps new rows out of it: make this SERIALIZABLE, which works only for all
+// reads itself, a new row can still join it: make this SERIALIZABLE, which works only for all
 // transactions of the service at once. It runs body again, up to seven times, when the transaction
 // and another wait for each other's rows, or at SERIALIZABLE when they conflict.
 func (d Database) Transaction(ctx context.Context, body func(ctx context.Context, stores @Stores) error) error {

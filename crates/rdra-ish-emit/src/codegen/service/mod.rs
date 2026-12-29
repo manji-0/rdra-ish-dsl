@@ -916,7 +916,7 @@ fn isolation_doc(service: &Service<'_>) -> [String; 2] {
     };
     [
         format!("Isolation: READ COMMITTED is enough for the conditions of the model, where the stores lock what the comments of their members say{hold}. It does not matter where transactions run one at a time."),
-        "Run every transaction of the service at SERIALIZABLE where the stores do not lock so, or where a values function or an `allow` decides on a list that it reads itself: no lock keeps new rows out of that one. PostgreSQL finds such a conflict only between transactions that all run at that level. It then fails one of them with 40001, which has to run again.".to_string(),
+        "Run every transaction of the service at SERIALIZABLE where the stores do not lock so, or where a values function or an `allow` decides on a list that it reads itself, which a new row can still join. PostgreSQL finds such a conflict only between transactions that all run at that level. It then fails one of them with 40001, which has to run again.".to_string(),
     ]
 }
 
@@ -929,7 +929,7 @@ fn asked_docs(asked: &str, db: &str, again: bool) -> [String; 2] {
     };
     [
         format!("`{asked}` runs before the conditions are checked, while the rows it is given are locked: change nothing outside the database there, since the call can still be refused, and keep slow work out.{again}"),
-        format!("No lock keeps new rows out of a list that `{asked}` reads itself. Where it decides on one, make the rule a condition of the model, or see the comment of `{db}` for the isolation level."),
+        format!("A new row can join a list that `{asked}` reads itself, unless a condition of this use case locks it: `check --code` warns of one that is open over PostgreSQL (`CodeReadUnlocked`). Where `{asked}` decides on such a list, make the rule a condition of the model, or see the comment of `{db}` for the isolation level."),
     ]
 }
 
