@@ -1967,8 +1967,8 @@ func main() {
 }
 
 /// `value_tests = true` writes a test beside each values function, once: it runs as written up to
-/// its last line, and with what the call must store there it fails on a wrong value, which
-/// `check --code=run` cannot see.
+/// its last line, and with what the call must store there it fails on a wrong value, and
+/// `check --code=run` with it.
 fn value_tests_find_a_wrong_value(lang: &Language, test: &str, command: &[&str], fill: [&str; 4]) {
     let [last, expected, open, value] = fill;
     if !tools(lang.tools, CODEGEN) {
@@ -2029,11 +2029,21 @@ fn value_tests_find_a_wrong_value(lang: &Language, test: &str, command: &[&str],
     assert!(std::fs::read_to_string(&test).unwrap().contains(expected));
     let (ok, all) = run();
     assert!(ok, "{all}");
+    // `check --code=run` runs it with the model's traces.
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(
+        ok && all.contains("your functions: the tests of Pay passed; not tested: "),
+        "{all}"
+    );
     pays("2026-02-01T10:00:00Z");
     let (ok, all) = run();
     assert!(!ok && all.contains("2026-02-01T10:00:00"), "{all}");
     let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
-    assert!(ok && !all.contains("values of Pay"), "{all}");
+    assert!(
+        !ok && all.contains("error[CodeServiceTest]")
+            && all.contains("a test of your functions fails: "),
+        "{all}"
+    );
 }
 
 #[test]

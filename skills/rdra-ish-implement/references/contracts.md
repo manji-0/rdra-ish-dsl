@@ -58,6 +58,7 @@ new = "svc.New()"
 | `pbt_cases`, `pbt_seed` | The number of generated cases (default 200) and their seed (default 0). Need `pbt`. |
 | `skeletons` | Experimental: a directory for the files you write once, a store per entity and the open values per use case; the rest of the service layer is generated ([The skeletons](#the-skeletons)). |
 | `stores` | Experimental: `"memory"`, `"postgres"` or `"sqlite"`, or `"sqlx"` for async Rust, `"sqlc"` for Go and `"reylo"` for TypeScript, generates the stores and the database of `skeletons` too. |
+| `test_database` | The image of the PostgreSQL server `check --code=run` starts in Docker for the tests: `"postgres:17"`. |
 | `value_tests` | Experimental: `true` writes a test beside each values function of `skeletons`, for you to fill in. |
 | `dialect` | The database of `stores = "sqlx"`, `"sqlc"` or `"reylo"`: `"postgres"` or `"sqlite"`. |
 | `sqlx_checked` | Experimental: `true` checks the statements of `stores = "sqlx"` against a database when the crate compiles. Default `false`. |
@@ -323,9 +324,9 @@ Search the generated code for `SQL cost:` before a load test. Each line names a 
 runs once for each row. Report it to the user with the change of the model that avoids it, such as a key that links the
 rows of the condition; do not edit the generated file.
 
-`check --code=run` calls no values function, so a wrong total or sign passes. `value_tests = true` in the
-table writes a test beside each function, once: replace its last line with what the call must store, change
-the rows to unequal numbers, and run it with `node --test`, `cargo test` or `go test`. Run the service too
+The model's traces call no values function, so a wrong total or sign passes them. `value_tests = true` in the
+table writes a test beside each function, once: replace its last line with what the call must store, and change
+the rows to unequal numbers. `check --code=run` runs the written ones, and names the functions with none. Run the service too
 (`code-check.md`, "Run the service"). Compare amounts and times by value: the operators in Rust,
 `a.Compare(b)` in Go, `Money.compare(a, b)` in TypeScript, where `<` compares the text.
 
@@ -346,7 +347,8 @@ functions are left. Without it, it writes a file for each store to fill in.
 
 - The tables themselves come from `export --kind sql` with the same `--dialect`. Keep its foreign keys:
   the locks of a condition that counts rows go through them.
-- On PostgreSQL set `TEST_DATABASE_URL` for `check --code=run`. It makes temporary tables there.
+- On PostgreSQL the tests need a server. Set `test_database = "postgres:17"` in the table, and
+  `check --code=run` starts one in Docker and removes it, or set `TEST_DATABASE_URL` to one you have.
 - With `"sqlx"` the statements are files in `sql/queries`. Read them there, and do not edit them.
 - With `sqlx_checked = true`, a build needs a database: name the feature `macros` of `sqlx` in place of
   `derive`, make a development database from the exported schema and `sql/store_schema.sql`, name it in

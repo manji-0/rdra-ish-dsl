@@ -10,7 +10,7 @@ use rdra_ish_emit::codegen::{Lang, ProbeBinding};
 
 use super::map::{CompilerMessage, Finding};
 use super::ts::normal;
-use super::{Backend, CodeDiagnostic, Target};
+use super::{service_tests, Backend, CodeDiagnostic, Target, TestFile};
 use crate::generated_file::stamp;
 use crate::paths::relative;
 
@@ -213,6 +213,20 @@ impl Backend for Rust {
         .map(str::to_string)
         .to_vec();
         Some(command)
+    }
+
+    fn service_tests_command(&self, t: &Target<'_>, files: &[TestFile]) -> Option<Vec<String>> {
+        let module = super::skeletons::module_in_crate(t)?;
+        let tests = files
+            .iter()
+            .map(|f| format!("{module}::{}_test", service_tests::stem(&f.path)));
+        let head = ["cargo", "test", "--lib", "--"].map(str::to_string);
+        Some(head.into_iter().chain(tests).collect())
+    }
+
+    fn ran_a_test(&self, output: &str) -> bool {
+        let mut counts = output.lines().filter_map(|l| l.strip_prefix("running "));
+        counts.any(|l| !l.starts_with("0 "))
     }
 
     fn parse_messages(&self, stdout: &str, _stderr: &str) -> Vec<CompilerMessage> {

@@ -11,8 +11,10 @@ mod ledger;
 pub(crate) mod map;
 mod rust;
 mod schema;
+mod service_tests;
 pub(crate) mod skeletons;
 pub(crate) mod sqlc;
+mod test_database;
 pub(crate) mod ts;
 
 use std::collections::BTreeMap;
@@ -34,6 +36,8 @@ use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
 use rdra_ish_emit::codegen::unlocked::{open_lists, OpenLists};
 use rdra_ish_emit::sql::{kept_obligations, Dialect};
 
+use self::service_tests::TestFile;
+use self::test_database::TestDatabase;
 use crate::cli::CodeLevel;
 use crate::codegen_cmd::{configured_request, generate, Generated, Loaded, Request};
 use crate::generated_file::{check_code, check_traces, stamp, table_settings};
@@ -85,6 +89,8 @@ pub(crate) struct Target<'a> {
     pub manifest: &'a Manifest,
     pub request: Request,
     pub generated: Generated,
+    /// What its commands get beside the environment.
+    pub env: Vec<(String, String)>,
 }
 
 impl Target<'_> {
@@ -146,6 +152,21 @@ pub(crate) trait Backend {
     /// The command `run` runs in [`Target::root`] when rdra.toml gives none.
     fn run_command(&self, _target: &Target<'_>) -> Option<Vec<String>> {
         None
+    }
+
+    /// The command `run` runs in [`Target::root`] for the tests of the values functions in
+    /// `files`; `None` when the language has none.
+    fn service_tests_command(
+        &self,
+        _target: &Target<'_>,
+        _files: &[TestFile],
+    ) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Whether the output of a passing [`Backend::service_tests_command`] shows that a test ran.
+    fn ran_a_test(&self, _output: &str) -> bool {
+        true
     }
 
     /// The command `--code=run --pbt` runs in [`Target::root`]: the model-based property test
@@ -419,6 +440,14 @@ fn ran_line(t: &Target<'_>, stdout: &str, stderr: &str) -> Vec<String> {
 fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
     let command = t.target.run.clone().or_else(|| backend.run_command(t))?;
     Some((|| {
+        if let Some((_, traces)) = &t.generated.traces {
+            eprintln!(
+                "running the model's {} calls and {} refused ones on the service: {}",
+                traces.calls,
+                traces.refusals,
+                command.join(" ")
+            );
+        }
         let (ok, stdout, stderr) = execute(t, &command, None, &[])?;
         if ok {
             let mut lines = ran_line(t, &stdout, &stderr);
@@ -442,7 +471,6 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                     if let Some(covers) = called {
                         lines.push(format!("  reads: {covers} declared reads called on rows made for each (conditions, sort, pages, totals)"));
                     }
-                    lines.extend(skeletons::not_run(t));
                 }
             }
             return Ok((found, lines));
@@ -497,6 +525,7 @@ fn execute(
         None => cmd.env_remove(TRACES_ENV),
     };
     let output = cmd
+        .envs(t.env.iter().map(|(k, v)| (k, v)))
         .envs(env.iter().copied())
         .args(args)
         .current_dir(&root)
@@ -716,6 +745,7 @@ pub(crate) fn extra_files(
         manifest,
         request,
         generated,
+        env: Vec::new(),
     };
     let extra = Extra {
         generated: generated_extra(backend(name).as_ref(), &t),
@@ -1365,6 +1395,17 @@ pub(crate) fn run(
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
+        // Before the traces and the build, which take the longest.
+        let server = match level {
+            CodeLevel::Run => TestDatabase::of(name, target, manifest)?,
+            _ => TestDatabase::AsIs,
+        };
+        let env = server.env();
+        if let TestDatabase::Missing(finding) = server {
+            failed += 1;
+            findings.push(finding);
+            continue;
+        }
         let generated = generate(&loaded, &request)?;
         let t = Target {
             name,
@@ -1372,6 +1413,7 @@ pub(crate) fn run(
             manifest,
             request,
             generated,
+            env,
         };
         let backend = backend(name);
         if obligations.is_none() {
@@ -1457,6 +1499,16 @@ pub(crate) fn run(
                         statements.extend(lines);
                         statements.extend(ran);
                         found.extend(finding);
+                        if passed {
+                            match service_tests::step(backend.as_ref(), &t) {
+                                Some(result) => {
+                                    let (more, lines) = result?;
+                                    statements.extend(lines);
+                                    found.extend(more);
+                                }
+                                None => statements.extend(skeletons::not_run(&t)),
+                            }
+                        }
                         if passed && mutation.per_kind > 0 {
                             let (lines, survivors) = self_check(backend.as_ref(), &t, mutation)?;
                             statements.extend(lines);

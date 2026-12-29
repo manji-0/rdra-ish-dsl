@@ -16,7 +16,7 @@ use rdra_ish_emit::codegen::probe::Probe;
 use rdra_ish_emit::codegen::{Lang, ProbeBinding, GO_CONFORMANCE_TEST as CONFORMANCE_TEST};
 
 use super::map::{CompilerMessage, Finding};
-use super::{Backend, CodeDiagnostic, Target};
+use super::{service_tests, Backend, CodeDiagnostic, Target, TestFile};
 use crate::generated_file::stamp;
 
 #[derive(Default)]
@@ -388,6 +388,23 @@ impl Backend for GoBackend {
             .map(String::from)
             .to_vec();
         Some(command)
+    }
+
+    fn service_tests_command(&self, t: &Target<'_>, files: &[TestFile]) -> Option<Vec<String>> {
+        let dir = package_of(t, &files.first()?.path)?;
+        let tests: Vec<&str> = (files.iter())
+            .flat_map(|f| service_tests::go_tests(&f.text))
+            .collect();
+        let run = format!("^({})$", tests.join("|"));
+        Some(
+            ["go", "test", "-count=1", "-run", &run, &dir]
+                .map(String::from)
+                .to_vec(),
+        )
+    }
+
+    fn ran_a_test(&self, output: &str) -> bool {
+        !output.contains("no tests to run") && !output.contains("[no test files]")
     }
 
     /// `file:line:col: text` lines (`go vet` prefixes `vet: `, or `vet.exe: ` on Windows),

@@ -882,7 +882,7 @@ pub(crate) enum CodeLevel {
     Fresh,
     /// `fresh`, then the probe compiles with the language's build command
     Build,
-    /// `build`, then the conformance test in the probe runs
+    /// `build`, then the service runs the model's calls, and the tests of your functions run
     Run,
 }
 

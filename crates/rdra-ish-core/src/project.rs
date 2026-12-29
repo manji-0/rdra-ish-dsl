@@ -136,6 +136,9 @@ pub struct CodeTarget {
     /// the call of a trace: only what the call must store is left to write. Needs `skeletons` and
     /// `traces`.
     pub value_tests: Option<bool>,
+    /// The image of the PostgreSQL server `check --code=run` starts in Docker for the tests, and
+    /// removes after them (`"postgres:17"`), where `TEST_DATABASE_URL` names none.
+    pub test_database: Option<String>,
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
@@ -256,6 +259,9 @@ impl CodeTarget {
                 ) =>
             {
                 Some("names `dialect` without `stores = \"sqlx\"`, `\"sqlc\"` or `\"reylo\"`: the other stores name their database")
+            }
+            _ if self.test_database.is_some() && self.database() != Some(StoreDialect::Postgres) => {
+                Some("names `test_database` without stores over PostgreSQL: the tests of the others need no server")
             }
             _ if !self.validate.is_empty() && self.dto.is_none() => {
                 Some("names `validate` without `dto`: the reader of a DTO calls its validator")
