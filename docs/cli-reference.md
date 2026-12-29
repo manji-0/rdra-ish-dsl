@@ -380,7 +380,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeServiceTest` | error | `run`: a [test of your values functions](#tests-of-the-values-functions) fails, or did not compile. The `code:` line is where. The model's traces have passed by then, so look at the function and at what the test expects. |
-| `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. Found before the traces and the build. See [The database of the tests](#the-database-of-the-tests). |
+| `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. The first two are found before the traces, all of them before the build. See [The database of the tests](#the-database-of-the-tests). |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
@@ -1271,6 +1271,10 @@ that is complete as written, since the store gives its ids, gets none.
   your functions: the tests of PayOrder, PlaceOrder passed; not tested: Register, where a wrong value passes
 ```
 
+A function counts as tested when a test of its file ran and the code of the file, not a comment, names the
+function. Otherwise the statement says which of the two is missing. A run in which every test is skipped is
+`CodeServiceTest`.
+
 It runs the tests you add to these files too. A file that nobody has written is `CodeSkeletonUnwritten`. Run
 them alone as the tests of the service, with `node --test`, `cargo test` or `go test`; over PostgreSQL they
 read [`TEST_DATABASE_URL`](#the-database-of-the-tests). The TypeScript ones import `node:test`, so `tsc` needs `@types/node`,
@@ -1613,8 +1617,10 @@ docker run -d --name testdb -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5433
 export TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5433/postgres
 ```
 
-A run looks for the server first, and ends with `CodeTestDatabase` in seconds when there is none. A
-table with a `run` command of its own is not asked for one.
+A run looks for the server first, and ends with `CodeTestDatabase` in seconds when there is none. The container ends
+with the run, also when you stop it with Ctrl-C. A `run` command of your own gets the variable too. Without
+`test_database` and the variable, such a command has to find its server itself, and the tests of your
+functions do not run: the statement says so.
 
 To move from memory to a database, change the key and delete `db.*`, and `codegen --code` writes both
 again. To write the stores yourself, remove the key, `stores.*` and `sql`: `codegen --code` then writes a

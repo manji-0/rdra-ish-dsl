@@ -94,6 +94,13 @@ fn node(t: &Target<'_>, file: &Path) -> Vec<String> {
     command
 }
 
+/// What [`RAN_REPORTER`] prints before the file of a test that ran.
+const RAN: &str = "rdra-ish ran a test of ";
+
+/// A reporter for `node --test`: one [`RAN`] line for each test that passed and was not skipped. The other
+/// reporters do not name the file, and Node counts a file with no test as a test of that name.
+const RAN_REPORTER: &str = "data:text/javascript,export%20default%20async%20function*(all){for%20await(const%20{type,data}of%20all)if(type===%22test:pass%22&&data.details.type===%22test%22&&!data.skip&&!data.todo&&data.file&&!data.file.endsWith(data.name))yield%20%22rdra-ish%20ran%20a%20test%20of%20%22+data.file+%22%5Cn%22}";
+
 impl TypeScript {
     /// The project's tsconfig `tsconfig.rdra.json` extends: `[code.ts] tsconfig`, else the
     /// root's `tsconfig.json` when it exists.
@@ -345,12 +352,27 @@ impl Backend for TypeScript {
     fn service_tests_command(&self, t: &Target<'_>, files: &[TestFile]) -> Option<Vec<String>> {
         let mut command = node(t, &files.first()?.path);
         let first = command.pop()?;
-        command.extend(["--test", "--test-reporter=spec"].map(str::to_string));
+        command.push("--test".to_string());
+        let reporters = [("spec", "stdout"), (RAN_REPORTER, "stderr")];
+        command.extend(reporters.iter().flat_map(|(reporter, to)| {
+            [
+                format!("{}={reporter}", super::service_tests::REPORTER),
+                format!("{}-destination={to}", super::service_tests::REPORTER),
+            ]
+        }));
         command.push(first);
         command.extend(
             (files[1..].iter()).map(|f| relative(&normal(&t.root()), &normal(&t.path(&f.path)))),
         );
         Some(command)
+    }
+
+    fn ran_a_test_of(&self, t: &Target<'_>, file: &TestFile, output: &str) -> bool {
+        let real = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let file = real(&t.path(&file.path));
+        (output.lines())
+            .filter_map(|l| l.strip_prefix(RAN))
+            .any(|ran| real(Path::new(ran)) == file)
     }
 
     fn parse_messages(&self, stdout: &str, stderr: &str) -> Vec<CompilerMessage> {

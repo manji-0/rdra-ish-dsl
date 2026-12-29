@@ -2051,6 +2051,32 @@ fn value_tests_find_a_wrong_value(lang: &Language, test: &str, command: &[&str],
     std::fs::write(&pay, takes_one).unwrap();
 
     assert_eq!(text.matches(last).count(), 1, "{text}");
+    // A test that passes says nothing of the function where it does not call it, or is skipped.
+    let quiet = match lang.ext {
+        "ts" => "void after;",
+        _ => last.lines().next().unwrap(),
+    };
+    let uncalled = text.replace(last, quiet);
+    std::fs::write(&test, &uncalled).unwrap();
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    let never = "your functions: not tested: ";
+    assert!(
+        ok && all.contains(never) && all.contains("Pay (its tests never name it)"),
+        "{all}"
+    );
+    let skipped = match lang.ext {
+        "ts" => uncalled.replacen("test(\"", "test.skip(\"", 1),
+        "rs" => uncalled.replacen("#[test]", "#[test]\n#[ignore]", 1),
+        _ => uncalled.replacen("t *testing.T) {\n", "t *testing.T) {\n\tt.Skip()\n", 1),
+    };
+    assert_ne!(skipped, uncalled);
+    std::fs::write(&test, skipped).unwrap();
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(
+        !ok && all.contains("the command ran no test of your functions"),
+        "{all}"
+    );
+
     std::fs::write(&test, called(&text).replace(last, expected)).unwrap();
     generate(&dir);
     assert!(std::fs::read_to_string(&test).unwrap().contains(expected));

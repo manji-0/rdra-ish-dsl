@@ -164,9 +164,10 @@ pub(crate) trait Backend {
         None
     }
 
-    /// Whether the output of a passing [`Backend::service_tests_command`] shows that a test ran.
-    fn ran_a_test(&self, _output: &str) -> bool {
-        true
+    /// Whether the output of a passing [`Backend::service_tests_command`] shows that a test of
+    /// `file` ran, not one that is skipped.
+    fn ran_a_test_of(&self, _target: &Target<'_>, _file: &TestFile, _output: &str) -> bool {
+        false
     }
 
     /// The command `--code=run --pbt` runs in [`Target::root`]: the model-based property test
@@ -1398,6 +1399,8 @@ pub(crate) fn run(
     let mut generated_files: Vec<PathBuf> = Vec::new();
     let mut unrouted: Vec<Unrouted> = Vec::new();
     let mut unlocked: Vec<Unlocked> = Vec::new();
+    // Whether each table came as far as its obligations, which the ledger is about.
+    let mut all_read = true;
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
@@ -1412,6 +1415,7 @@ pub(crate) fn run(
             TestDatabase::Missing(finding) => {
                 failed += 1;
                 findings.push(finding);
+                all_read = false;
                 continue;
             }
         };
@@ -1626,7 +1630,9 @@ pub(crate) fn run(
         shown: &shown_path,
         site: &site,
     };
-    if book.active() {
+    if !all_read {
+        // A name or an owner would look missing that is there.
+    } else if book.active() {
         let found = ledger::check(&book);
         failed += found.iter().filter(|d| !d.warning).count();
         findings.extend(found);

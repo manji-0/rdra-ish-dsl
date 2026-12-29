@@ -397,14 +397,17 @@ impl Backend for GoBackend {
             .collect();
         let run = format!("^({})$", tests.join("|"));
         Some(
-            ["go", "test", "-count=1", "-run", &run, &dir]
+            ["go", "test", "-count=1", "-v", "-run", &run, &dir]
                 .map(String::from)
                 .to_vec(),
         )
     }
 
-    fn ran_a_test(&self, output: &str) -> bool {
-        !output.contains("no tests to run") && !output.contains("[no test files]")
+    fn ran_a_test_of(&self, _: &Target<'_>, file: &TestFile, output: &str) -> bool {
+        let passed: Vec<&str> = (output.lines())
+            .filter_map(|l| Some(l.strip_prefix("--- PASS: ")?.split_once(" (")?.0))
+            .collect();
+        (service_tests::go_tests(&file.text).iter()).any(|test| passed.contains(test))
     }
 
     /// `file:line:col: text` lines (`go vet` prefixes `vet: `, or `vet.exe: ` on Windows),
