@@ -2144,3 +2144,44 @@ fn value_tests_need_the_skeletons_and_the_traces() {
         assert!(!ok && all.contains("names `value_tests` without"), "{all}");
     }
 }
+
+/// Stores over PostgreSQL with no server to test them on end the check before the traces and the build,
+/// and say what to do.
+#[test]
+fn a_run_without_its_database_says_so_first() {
+    let table = "stores = \"postgres\"\n";
+    let dir = project("no-server", &TS, table);
+    generate(&dir);
+    let run = |url: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+        command
+            .current_dir(&dir)
+            .args(["check", "model", "--code=run"]);
+        command.env_remove("TEST_DATABASE_URL");
+        let out = command
+            .envs(url.map(|u| ("TEST_DATABASE_URL", u)))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let all = text_slashed(&out);
+        assert!(
+            all.contains("error[CodeTestDatabase]: [code.ts]: "),
+            "{all}"
+        );
+        assert!(!all.contains("running the model's"), "{all}");
+        all
+    };
+    let all = run(None);
+    assert!(
+        all.contains("add `test_database = \"postgres:17\"` to [code.ts]"),
+        "{all}"
+    );
+    // A port that was free a moment ago.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = free.local_addr().unwrap().to_string();
+    drop(free);
+    let all = run(Some(&format!("postgres://u:secret@{at}/x")));
+    assert!(all.contains(&format!("nothing answers at {at}")), "{all}");
+    assert!(!all.contains("secret"), "{all}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

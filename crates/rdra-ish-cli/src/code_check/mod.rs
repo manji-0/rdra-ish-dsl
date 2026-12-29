@@ -37,7 +37,7 @@ use rdra_ish_emit::codegen::unlocked::{open_lists, OpenLists};
 use rdra_ish_emit::sql::{kept_obligations, Dialect};
 
 use self::service_tests::TestFile;
-use self::test_database::TestDatabase;
+use self::test_database::{Container, TestDatabase};
 use crate::cli::CodeLevel;
 use crate::codegen_cmd::{configured_request, generate, Generated, Loaded, Request};
 use crate::generated_file::{check_code, check_traces, stamp, table_settings};
@@ -447,6 +447,9 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                 traces.refusals,
                 command.join(" ")
             );
+            if traces.calls > MANY_CALLS {
+                eprintln!("  so many calls take minutes over a database; a smaller `conformance_states` makes fewer");
+            }
         }
         let (ok, stdout, stderr) = execute(t, &command, None, &[])?;
         if ok {
@@ -484,6 +487,9 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
         ))
     })())
 }
+
+/// The calls past which a run over a database is no longer a matter of seconds, at 2 to 5 ms each.
+const MANY_CALLS: usize = 20_000;
 
 /// The diagnostic of a failed run: the command, and the `code:` line its backend reads.
 fn run_diagnostic(
@@ -1400,20 +1406,23 @@ pub(crate) fn run(
             CodeLevel::Run => TestDatabase::of(name, target, manifest)?,
             _ => TestDatabase::AsIs,
         };
-        let env = server.env();
-        if let TestDatabase::Missing(finding) = server {
-            failed += 1;
-            findings.push(finding);
-            continue;
-        }
+        let image = match server {
+            TestDatabase::AsIs => None,
+            TestDatabase::Image(image) => Some(image),
+            TestDatabase::Missing(finding) => {
+                failed += 1;
+                findings.push(finding);
+                continue;
+            }
+        };
         let generated = generate(&loaded, &request)?;
-        let t = Target {
+        let mut t = Target {
             name,
             target,
             manifest,
             request,
             generated,
-            env,
+            env: Vec::new(),
         };
         let backend = backend(name);
         if obligations.is_none() {
@@ -1469,6 +1478,16 @@ pub(crate) fn run(
             failed += errors;
             continue;
         }
+        // It lives until the steps of this table are done.
+        let started = match image.map(|image| Container::of(name, &image)).transpose() {
+            Ok(started) => started,
+            Err(finding) => {
+                failed += 1;
+                findings.push(*finding);
+                continue;
+            }
+        };
+        t.env = started.iter().flat_map(Container::env).collect();
         let steps: [(CodeLevel, &str, Step); 2] = [
             (CodeLevel::Build, "build", build),
             (CodeLevel::Run, "run", run_step),

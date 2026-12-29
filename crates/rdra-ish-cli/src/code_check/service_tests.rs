@@ -19,11 +19,12 @@ pub(crate) struct TestFile {
     pub text: String,
 }
 
-/// The test files of the table that somebody wrote, and the functions with none.
-fn files(t: &Target<'_>) -> (Vec<TestFile>, Vec<String>) {
+/// The test files of the table that somebody wrote, the functions with none, and the files that
+/// nobody wrote.
+fn files(t: &Target<'_>) -> (Vec<TestFile>, Vec<String>, Vec<PathBuf>) {
     let mark = unwritten_mark(t.request.lang);
     let once = skeletons::once(t);
-    let mut written = Vec::new();
+    let (mut written, mut unwritten) = (Vec::new(), Vec::new());
     for (path, s) in once.iter().filter(|(_, s)| is_value_test(&s.about)) {
         let text = std::fs::read_to_string(t.path(path)).unwrap_or_default();
         if !text.is_empty() && !text.contains(mark) {
@@ -32,19 +33,21 @@ fn files(t: &Target<'_>) -> (Vec<TestFile>, Vec<String>) {
                 path: path.clone(),
                 text,
             });
+        } else if !text.is_empty() {
+            unwritten.push(path.clone());
         }
     }
     let untested = (once.iter())
         .filter(|(_, s)| s.values && !written.iter().any(|f| f.subject == s.subject))
         .map(|(_, s)| s.subject.clone())
         .collect();
-    (written, untested)
+    (written, untested, unwritten)
 }
 
 /// Runs them: one finding when a test fails, and the line of the coverage statement on the
 /// functions. `None` when none is written: [`skeletons::not_run`] says so then.
 pub(super) fn step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
-    let (written, untested) = files(t);
+    let (written, untested, unwritten) = files(t);
     if written.is_empty() {
         return None;
     }
@@ -80,6 +83,18 @@ pub(super) fn step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepp
         }
         eprint!("{stdout}{stderr}");
         let failed = failed_tests(&all);
+        // Such a file of an earlier release calls the function as it was generated.
+        let broken = unwritten.iter().find(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            failed.is_empty() && all.contains(&format!("{name}:"))
+        });
+        let fix = match broken {
+            Some(file) => format!(
+                "nobody has written {}, and it no longer compiles: delete it and run `rdra-ish codegen --code`, which writes one that does",
+                shown(&t.path(file))
+            ),
+            None => "the service conforms to the model's traces, so look at the function and at what its test expects".to_string(),
+        };
         let what = match failed.len() {
             0 => format!("[code.{}]: the tests of your functions fail (`{}`)", t.name, command.join(" ")),
             _ => format!("[code.{}]: a test of your functions fails: {}", t.name, failed.join(", ")),
@@ -90,7 +105,7 @@ pub(super) fn step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepp
                 (panic_report(&all).map(|p| p.replacen("the service panicked", "it panicked", 1)))
                     .or_else(|| compile_error(&all))
                     .or_else(|| backend.run_failure(&stdout, &stderr)),
-                "the service conforms to the model's traces, so look at the function and at what its test expects",
+                &fix,
             )],
             Vec::new(),
         )

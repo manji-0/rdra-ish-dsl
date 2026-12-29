@@ -26,21 +26,13 @@ const LIFETIME_SECONDS: &str = "3600";
 pub(super) enum TestDatabase {
     /// The environment as it is: a server is named and answers, or the tests need none.
     AsIs,
-    /// A server this run started.
-    Started(Container),
+    /// A server of this image, for the run to start.
+    Image(String),
     /// No server.
     Missing(CodeDiagnostic),
 }
 
 impl TestDatabase {
-    /// The variables the commands of the run get.
-    pub fn env(&self) -> Vec<(String, String)> {
-        match self {
-            TestDatabase::Started(c) => vec![(URL.to_string(), c.url.clone())],
-            TestDatabase::AsIs | TestDatabase::Missing(_) => Vec::new(),
-        }
-    }
-
     /// The server of the table `name`: the one of the environment, else the one it asks for.
     pub fn of(name: &str, target: &CodeTarget, manifest: &Manifest) -> Result<TestDatabase> {
         if !reads_the_url(name, target, manifest) {
@@ -59,13 +51,7 @@ impl TestDatabase {
             });
         }
         match &target.test_database {
-            Some(image) => Ok(match Container::start(image) {
-                Ok(started) => TestDatabase::Started(started),
-                Err(why) => TestDatabase::Missing(missing(
-                    format!("{table}: `test_database` started no server: {why:#}"),
-                    format!("start Docker, or set {URL} to a PostgreSQL server"),
-                )),
-            }),
+            Some(image) => Ok(TestDatabase::Image(image.clone())),
             None => Ok(TestDatabase::Missing(missing(
                 format!("{table}: the tests need a PostgreSQL server, and {URL} is not set"),
                 format!(
@@ -132,6 +118,21 @@ pub(super) struct Container {
 }
 
 impl Container {
+    /// The server of the table `name`, or the finding that says why there is none.
+    pub fn of(name: &str, image: &str) -> Result<Container, Box<CodeDiagnostic>> {
+        Container::start(image).map_err(|why| {
+            Box::new(missing(
+                format!("[code.{name}]: `test_database` started no server: {why:#}"),
+                format!("start Docker, or set {URL} to a PostgreSQL server"),
+            ))
+        })
+    }
+
+    /// The variable the commands of the run get.
+    pub fn env(&self) -> Vec<(String, String)> {
+        vec![(URL.to_string(), self.url.clone())]
+    }
+
     fn start(image: &str) -> Result<Container> {
         if image.is_empty() || image.starts_with('-') {
             bail!("`{image}` is no image");

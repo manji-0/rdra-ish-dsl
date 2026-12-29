@@ -76,7 +76,7 @@
 ### Added
 
 - `check --code=run` runs the tests of your values functions (`value_tests`) after the model's traces, so one
-  command says whether the generated code and yours work together. A wrong total is the error `CodeServiceTest`; the
+  command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
   traces, which hold the values themselves, passed it. The coverage statement names the functions with no test.
 - `test_database = "postgres:17"` in a `[code.<lang>]` table: `check --code=run` starts that server in Docker for
   the tests and removes it. Without it and without `TEST_DATABASE_URL`, the check ends with `CodeTestDatabase` in
