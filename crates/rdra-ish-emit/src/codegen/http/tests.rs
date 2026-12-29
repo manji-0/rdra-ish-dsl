@@ -608,6 +608,13 @@ fn a_request_holds_several_rows() {
     };
     assert!(five("C") && five("X NotEnabled"), "{}", long.text);
 
+    let longer = cases_from(&ORDERS.replace("List(LineIn, 1..3)", "List(LineIn, 21..99)"));
+    let covers = longer.coverage.join("\n");
+    assert!(
+        covers.contains("no call of PlaceApi: its list lines takes no fewer than 21 items, and the check sends 20 at most"),
+        "{covers}"
+    );
+
     let one = cases_from(&ORDERS.replace("List(LineIn, 1..3)", "List(LineIn, 1..1)"));
     let covers = one.coverage.join("\n");
     assert!(

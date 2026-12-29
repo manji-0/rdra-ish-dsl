@@ -13,6 +13,9 @@ use super::super::ir::{
 use super::answer::{self, Said};
 use super::is_row_type;
 
+/// The most items of a request.
+const MOST_ITEMS: u32 = 20;
+
 /// What the check does with an argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Goes {
@@ -220,6 +223,15 @@ fn plan_api<'a>(
                 list.wire
             ),
         });
+    }
+
+    // Each item is chosen by running all of them in several orders.
+    if let Some((list, _)) = list.filter(|(l, _)| l.min.is_some_and(|n| n > MOST_ITEMS)) {
+        return Err(format!(
+            "its list {} takes no fewer than {} items, and the check sends {MOST_ITEMS} at most",
+            list.wire,
+            list.min.unwrap_or_default()
+        ));
     }
 
     let mut places: Vec<(Place, String, String)> = Vec::new();
