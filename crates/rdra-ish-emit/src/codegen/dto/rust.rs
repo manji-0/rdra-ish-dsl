@@ -105,7 +105,8 @@ where
             f.write_str("an object")
         }
 
-        fn visit_map<A: ::serde::de::MapAccess<'de>>(self, mut map: A) -> ::core::result::Result<T, A::Error> {
+        fn visit_map<A: ::serde::de::MapAccess<'de>>(self, map: A) -> ::core::result::Result<T, A::Error> {
+            let mut map = RdraMap { map, named: false };
             T::deserialize(::serde::de::value::MapAccessDeserializer::new(&mut map))
                 .map_err(|error| rdra_refused::<T, A>(error, map))
         }
@@ -116,16 +117,45 @@ where
 "#,
     ),
     (
+        "RdraMap",
+        r#"/// An object that is read, and whether a name is read whose value is not: after an error in a name.
+struct RdraMap<A> {
+    map: A,
+    named: bool,
+}
+
+impl<'de, A: ::serde::de::MapAccess<'de>> ::serde::de::MapAccess<'de> for RdraMap<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: ::serde::de::DeserializeSeed<'de>>(&mut self, seed: K) -> ::core::result::Result<::core::option::Option<K::Value>, A::Error> {
+        self.named = true;
+        let name = self.map.next_key_seed(seed)?;
+        self.named = name.is_some();
+        ::core::result::Result::Ok(name)
+    }
+
+    fn next_value_seed<V: ::serde::de::DeserializeSeed<'de>>(&mut self, seed: V) -> ::core::result::Result<V::Value, A::Error> {
+        self.named = false;
+        self.map.next_value_seed(seed)
+    }
+}
+
+"#,
+    ),
+    (
         "rdra_refused::<",
         r#"/// `error`, which reading a `T` from `map` gave. Where it is of a field that is not of `T`, it names the
 /// first ten: `serde` stops at one. It is cut where it is long: `serde` writes the name of such a
 /// field and a value of another type into it, and a request can hold a megabyte of either.
-fn rdra_refused<'de, T: RdraFields, A: ::serde::de::MapAccess<'de>>(error: A::Error, mut map: A) -> A::Error {
+fn rdra_refused<'de, T: RdraFields, A: ::serde::de::MapAccess<'de>>(error: A::Error, mut map: RdraMap<A>) -> A::Error {
+    use ::serde::de::MapAccess;
     let text = error.to_string();
     // What `serde` expected comes last, and is as long as the model makes it.
     let last = [", expected ", ", there are no fields"].iter().filter_map(|tail| text.rfind(tail)).max();
     let (head, tail) = text.split_at(last.unwrap_or(text.len()));
-    let (short, name) = (rdra_short(head, 150), head.strip_prefix("unknown field "));
+    // The error of a field inside a value of this object reads the same, and leaves no value to go on from.
+    let name = head.strip_prefix("unknown field ").filter(|_| map.named);
+    let short = rdra_short(head, 150);
     let mut more = ::std::string::String::new();
     let mut names = 1;
     while name.is_some() && names < 10 && map.next_value::<::serde::de::IgnoredAny>().is_ok() {
