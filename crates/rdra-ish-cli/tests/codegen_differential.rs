@@ -1636,6 +1636,7 @@ fn printed(x: &Explored, lang: Lang, package: &str) -> String {
         serde: false,
         asynchronous: false,
         skeletons: false,
+        http: false,
         ceilings: Default::default(),
         check: CheckStatus::Passed {
             bounds: "test".to_string(),

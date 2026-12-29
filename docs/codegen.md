@@ -320,6 +320,9 @@ DTO it names. `codegen --code` writes `create_order_request_validator.ts` (`.rs`
 the reader calls it after the checks of the model
 ([Validate a request](./extending-generated-code.md#validate-a-request)).
 
+In Rust, `http_test` beside `dto` and `skeletons` has `check --code=run` send the model's calls through the handlers of
+the service, and compare the status and the rows with the model ([The HTTP check](./cli-reference.md#the-http-check)).
+
 ### Transition functions, dispatchers and contracts
 
 Each use case gets one function per combination of its rows' source states. A call from

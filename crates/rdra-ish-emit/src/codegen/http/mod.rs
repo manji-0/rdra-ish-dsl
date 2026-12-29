@@ -1,0 +1,746 @@
+//! The HTTP check (docs/design/http-check.md): the calls of the conformance traces as requests to
+//! the handlers of the service, with what the model says each answers and leaves in the store.
+//!
+//! [`walk`] follows the traces with whole rows, [`plan`] finds the place of each value in the
+//! request of the API, and [`cases`] writes both down for the runner that [`rust`] prints into the
+//! harness. A call that the generator cannot decide is not sent, and the coverage says so.
+
+mod machine;
+mod plan;
+pub mod rust;
+#[cfg(test)]
+mod tests;
+mod walk;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number};
+use rdra_ish_core::SemanticModel;
+
+use super::api_ir::{self, DtoField, Operand, Test};
+use super::ir::{ArgCheck, DomainModel, Field, FieldType, PortEntity, Scalar};
+use super::service::computed;
+use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
+use plan::{Goes, Plan};
+use walk::{Step, Steps};
+
+/// The format line every cases file starts with; the runner refuses another.
+pub const CASES_FORMAT: &str = "# rdra-ish http cases 1";
+
+/// What the conformance test prints before the faults of the handlers, each on a line that starts
+/// with [`HTTP_FAULT`].
+pub const HTTP_REPORT: &str = "rdra-ish conformance: the HTTP check fails, first of each API:";
+
+/// The start of a line that names a fault.
+pub const HTTP_FAULT: &str = "http: ";
+
+/// What it prints when it found none, with what it called.
+pub const HTTP_OK: &str = "rdra-ish http: ok, ";
+
+/// What it prints where the service does not send yet.
+pub const HTTP_UNWRITTEN: &str = "rdra-ish http: not run: ";
+
+/// The most calls the check sends to one API.
+const MOST: usize = 200;
+
+/// The cases, and what they cover.
+#[derive(Clone, Debug, Default)]
+pub struct Cases {
+    pub text: String,
+    /// The calls the model runs and refuses.
+    pub runs: usize,
+    pub refused: usize,
+    /// The APIs that have a call, and all of them.
+    pub called: usize,
+    pub apis: usize,
+    /// The lines of the coverage statement, but for the counts of a run.
+    pub coverage: Vec<String>,
+    /// What each API without a call lacks.
+    pub uncalled: Vec<(String, String)>,
+    /// The lines of the traces that no function explains: none, or a bug in rdra-ish.
+    pub lost: Vec<String>,
+}
+
+impl Cases {
+    /// What the file holds, for the line that says it is written.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} requests that run and {} refused, through {} of {} APIs",
+            self.runs, self.refused, self.called, self.apis
+        )
+    }
+}
+
+/// Whether `ty` is the type of a row of `e`, or of one of its states.
+fn is_row_type(domain: &DomainModel, e: &PortEntity, ty: &str) -> bool {
+    super::ts_pbt::is_type_of(domain, e, ty)
+}
+
+/// What a request has to be answered with.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Answer {
+    Runs(Vec<Row>),
+    Refused {
+        kind: &'static str,
+        status: u16,
+        code: String,
+        detail: String,
+    },
+    /// A unique rule refuses the call, which no function checks.
+    AnyRefusal,
+    /// The DTO, or a parameter of the path, refuses a value.
+    NotRead,
+}
+
+/// A request, with its values as the file spells them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Case {
+    path: String,
+    left: Vec<(String, String)>,
+    body: Option<String>,
+    answer: Answer,
+    /// It holds only where the service's clock is at the time of the request.
+    clock: bool,
+}
+
+/// Why a call is not sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Unsent {
+    OwnValue,
+    NoRow,
+    OtherRows,
+    NoSuchCaller,
+    OtherChoice,
+}
+
+impl Unsent {
+    fn why(self) -> &'static str {
+        match self {
+            Unsent::OwnValue => "that hang on a value the service picks itself",
+            Unsent::NoRow => "refused for what no row shows, such as the id of a deleted one",
+            Unsent::OtherRows => "naming a row that the request leads to another of",
+            Unsent::NoSuchCaller => {
+                "naming no existing row where the request has no place for the key"
+            }
+            Unsent::OtherChoice => "choosing what the API does not offer",
+        }
+    }
+}
+
+/// The cases of `traces`, whose calls are of the port of `domain`. `header` lines go after the
+/// format line.
+pub fn cases(
+    model: &SemanticModel,
+    domain: &DomainModel,
+    traces: &str,
+    header: &[String],
+) -> Cases {
+    let mut out = Cases {
+        text: format!("{CASES_FORMAT}\n"),
+        ..Cases::default()
+    };
+    for line in header {
+        out.text.push_str(&format!("# {line}\n"));
+    }
+    let Some(port) = domain.port.as_ref() else {
+        return out;
+    };
+    let boundary = api_ir::build(model, domain);
+    let machine = Machine { domain, port };
+    let Steps {
+        calls: steps,
+        repeated,
+        lost,
+    } = walk::steps(model, &machine, traces);
+    out.lost = lost;
+    out.apis = boundary.apis.len();
+    let mut unsent: BTreeMap<Unsent, usize> = BTreeMap::new();
+    let mut omitted = Vec::new();
+    let mut constant = Vec::new();
+    let mut never_run = Vec::new();
+    let mut alone = Vec::new();
+    let (mut at_clock, mut capped) = (0, 0);
+    for api in &boundary.apis {
+        let (planned, left_out) = plan::plan(model, domain, port, &boundary, api);
+        let plan = match planned {
+            Ok(plan) => plan,
+            Err(why) => {
+                out.uncalled.push((api.id.clone(), why));
+                continue;
+            }
+        };
+        omitted.extend(left_out);
+        let mut seen = BTreeSet::new();
+        let mut found: Vec<(Step<'_>, Case, String)> = Vec::new();
+        let mut why_not = BTreeSet::new();
+        let of_api = |s: &&Step<'_>| s.method.action == plan.method.action;
+        for (n, step) in steps.iter().filter(of_api).enumerate() {
+            let step = walk::beside(model, &machine, step, n % 2 == 0);
+            match case(model, &machine, &plan, &step) {
+                Ok(case) => {
+                    let mut text = String::new();
+                    write_case(&mut text, &machine, &plan, &step, &case);
+                    if seen.insert(text.clone()) {
+                        found.push((step, case, text));
+                    }
+                }
+                Err(why) => {
+                    why_not.insert((step.state, step.args.clone(), why));
+                }
+            }
+        }
+        let reasons: BTreeSet<Unsent> = why_not.iter().map(|(_, _, why)| *why).collect();
+        for (_, _, why) in why_not {
+            *unsent.entry(why).or_default() += 1;
+        }
+        let kept = spread(found.iter().map(|(_, case, _)| signature(case)).collect());
+        capped += found.len() - kept.len();
+        if kept.is_empty() {
+            let reasons: Vec<&str> = reasons.into_iter().map(Unsent::why).collect();
+            let why = match reasons.is_empty() {
+                true => format!("the traces never call {}", plan.method.action),
+                false => format!("the traces have only calls {}", reasons.join(", and ")),
+            };
+            out.uncalled.push((api.id.clone(), why));
+            continue;
+        }
+        out.called += 1;
+        let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); plan.fields.len()];
+        let named = &machine.fns(plan.method)[0].rows;
+        let mut beside = vec![false; named.len()];
+        let before = out.runs;
+        for i in kept {
+            let (step, case, text) = &found[i];
+            at_clock += usize::from(case.clock);
+            if matches!(case.answer, Answer::Runs(_)) {
+                out.runs += 1;
+                for r in &step.beside {
+                    beside[*r] = true;
+                }
+                for (values, part) in values.iter_mut().zip(&plan.fields) {
+                    values.extend(part.map(|p| part_text(&machine, &plan, &step.args, p)));
+                }
+            } else {
+                out.refused += 1;
+            }
+            out.text.push_str(text);
+        }
+        if out.runs == before {
+            never_run.push(api.id.clone());
+            continue;
+        }
+        let only = (named.iter().zip(&beside)).filter(|(_, beside)| !**beside);
+        let only: BTreeSet<String> = only
+            .map(|(row, _)| format!("{} ({})", api.id, row.entity))
+            .collect();
+        alone.extend(only);
+        if let Some(dto) = plan.request {
+            // The key of a row that has another beside it is read, or the wrong one changes.
+            let told = |at: &Option<plan::Part>| {
+                at.is_some_and(|(i, _)| beside.get(i).copied().unwrap_or(false))
+            };
+            let same = (dto.fields.iter().zip(&values).zip(&plan.fields))
+                .filter(|((_, v), at)| v.len() == 1 && !told(at));
+            constant.extend(same.map(|((f, _), _)| format!("{}.{}", dto.id, f.field.wire)));
+        }
+    }
+    let uncalled = (out.uncalled.iter()).map(|(api, why)| format!("no call of {api}: {why}"));
+    let mut lines: Vec<String> = uncalled.collect();
+    if !omitted.is_empty() {
+        lines.push(format!(
+            "never sent, since no maps_field ties it to a column the use case takes: {}",
+            omitted.join(", ")
+        ));
+    }
+    if !never_run.is_empty() {
+        lines.push(format!(
+            "only refused calls, so a handler that refuses each passes: {}",
+            never_run.join(", ")
+        ));
+    }
+    if !alone.is_empty() {
+        lines.push(format!(
+            "one row in every call that runs, so a handler that takes any passes: {}",
+            alone.join(", ")
+        ));
+    }
+    if !constant.is_empty() {
+        lines.push(format!(
+            "one value in every call that runs, so a handler that ignores it passes: {}",
+            constant.join(", ")
+        ));
+    }
+    for (why, n) in unsent {
+        lines.push(format!("not sent: {n} calls {}", why.why()));
+    }
+    if at_clock > 0 {
+        lines.push(format!(
+            "sent only where SETS_CLOCK is true: {at_clock} at the very time a condition compares with"
+        ));
+    }
+    if capped > 0 {
+        lines.push(format!("not sent: {capped} past {MOST} of one API"));
+    }
+    if repeated > 0 {
+        lines.push(format!(
+            "not sent: the calls of {repeated} traces from where two rows share the value of a unique rule"
+        ));
+    }
+    if !out.lost.is_empty() {
+        lines.push(format!(
+            "not sent: {} lines of the traces that the generated functions do not explain, a bug in rdra-ish: {}",
+            out.lost.len(),
+            out.lost[0]
+        ));
+    }
+    out.coverage = lines;
+    out
+}
+
+/// What tells a case from the others of its API.
+fn signature(case: &Case) -> String {
+    match &case.answer {
+        Answer::Runs(_) => "runs".to_string(),
+        Answer::Refused { code, .. } => code.clone(),
+        Answer::AnyRefusal => "refused".to_string(),
+        Answer::NotRead => "not read".to_string(),
+    }
+}
+
+/// The places of at most [`MOST`] of these, as many of each signature as there is room for.
+fn spread(signatures: Vec<String>) -> Vec<usize> {
+    let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, signature) in signatures.iter().enumerate() {
+        groups.entry(signature).or_default().push(i);
+    }
+    let longest = groups.values().map(Vec::len).max().unwrap_or(0);
+    let by_turns = (0..longest).flat_map(|k| groups.values().filter_map(move |g| g.get(k)));
+    let mut kept: Vec<usize> = by_turns.copied().take(MOST).collect();
+    kept.sort_unstable();
+    kept
+}
+
+/// The request of the call `step`, and its answer.
+fn case(
+    model: &SemanticModel,
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    step: &Step<'_>,
+) -> Result<Case, Unsent> {
+    let fns = machine.fns(plan.method);
+    let first = fns[0];
+    let mut args = Vec::new();
+    let mut left = Vec::new();
+    let mut own = false;
+    let inputs = plan.method.rows.len();
+    for (i, ((name, goes), text)) in plan.args.iter().zip(&step.args).enumerate() {
+        let mut arg = Arg::known(text);
+        match goes {
+            Goes::Sent => {}
+            Goes::Left => {
+                let entity = &first.rows[i].entity;
+                if machine.find(&step.rows, entity, text).is_none() {
+                    return Err(Unsent::NoSuchCaller);
+                }
+                left.push((name.clone(), i));
+            }
+            Goes::Follows => {
+                if !leads_to(machine, step, i) {
+                    return Err(Unsent::OtherRows);
+                }
+            }
+            Goes::Fixed => {
+                let choice = &plan.method.choices[i - inputs - plan.method.inputs.len()];
+                let offered = fns.iter().any(|f| {
+                    let mut chosen = f.chosen.iter().filter(|c| f.choice_name(c) == choice.name);
+                    chosen.any(|c| c.value.wire == *text)
+                });
+                if !offered {
+                    return Err(Unsent::OtherChoice);
+                }
+            }
+            Goes::Clock => arg.stored = SOME.to_string(),
+            Goes::Own => {
+                own = true;
+                let nullable = plan.method.inputs[i - inputs].nullable;
+                arg = Arg {
+                    read: None,
+                    stored: if nullable { ANY } else { SOME }.to_string(),
+                };
+            }
+        }
+        args.push(arg);
+    }
+    let verdict = machine.run(plan.method, &step.rows, &args, false);
+    let later = machine.run(plan.method, &step.rows, &args, true);
+    let clock = verdict != later;
+    let answer = if !is_read(machine, plan, &step.args) {
+        Answer::NotRead
+    } else {
+        match (verdict, &step.refused) {
+            (Verdict::Runs(mut rows), None) => {
+                renewed(model, machine, step, &mut rows);
+                Answer::Runs(rows)
+            }
+            (
+                Verdict::Refused(Refusal {
+                    kind,
+                    status,
+                    code,
+                    detail,
+                }),
+                Some(_),
+            ) => Answer::Refused {
+                kind,
+                status,
+                code,
+                detail,
+            },
+            (Verdict::Runs(_), Some(_)) if step.taken && !own => Answer::AnyRefusal,
+            (Verdict::Runs(_), Some(_)) if !own => return Err(Unsent::NoRow),
+            _ => return Err(Unsent::OwnValue),
+        }
+    };
+    let clock = clock && answer != Answer::NotRead;
+    let now = Now::of(plan, step);
+    let part = |p| part_text(machine, plan, &step.args, p);
+    let mut path = String::new();
+    let mut rest = plan.api.path.as_str();
+    while let Some((before, after)) = rest.split_once('{') {
+        let (name, after) = after.split_once('}').unwrap_or((after, ""));
+        path.push_str(before);
+        let i = plan.api.path_params.iter().position(|p| p.name == name);
+        if let Some(i) = i {
+            let ty = id_free(machine, part_type(machine, plan, plan.params[i]));
+            path.push_str(&encoded(&now.placed(ty, &part(plan.params[i]))));
+        }
+        rest = after;
+    }
+    path.push_str(rest);
+    let left = (left.into_iter())
+        .map(|(name, i)| (name, now.key(machine, plan, i, &step.args[i])))
+        .collect();
+    let body = plan.request.map(|dto| {
+        let members = (dto.fields.iter().zip(&plan.fields)).filter_map(|(field, at)| {
+            let at = (*at)?;
+            let ty = id_free(machine, part_type(machine, plan, at));
+            let text = now.placed(ty, &part(at));
+            let value = match field.wire {
+                _ if text == NULL => "null".to_string(),
+                Scalar::Int | Scalar::Bool => text,
+                _ => json(&text),
+            };
+            Some(format!("{}: {value}", json(&field.field.wire)))
+        });
+        format!("{{{}}}", members.collect::<Vec<_>>().join(", "))
+    });
+    Ok(Case {
+        path,
+        left,
+        body,
+        answer,
+        clock,
+    })
+}
+
+/// Opens the columns that the update of a row changes by itself, `@on_update(..)` and `@version`,
+/// in the rows the call names: the functions leave them to the service or its database.
+fn renewed(model: &SemanticModel, machine: &Machine<'_>, step: &Step<'_>, rows: &mut [Row]) {
+    for (named, key) in machine.fns(step.method)[0].rows.iter().zip(&step.args) {
+        let Some(at) = machine.find(rows, &named.entity, key) else {
+            continue;
+        };
+        let columns = &machine.port.entities[rows[at].entity].columns;
+        let entity = model.entities.iter().find(|(_, e)| e.id == named.entity);
+        let renews = |wire: &str| {
+            let of = entity.and_then(|(_, e)| e.columns.iter().find(|c| c.name == wire));
+            of.is_some_and(|c| c.on_update.is_some() || c.is_version)
+        };
+        for (i, text) in rows[at].texts.iter_mut().enumerate() {
+            let from = computed::sources(columns, i);
+            if from.iter().any(|s| renews(&columns[*s].wire)) {
+                *text = ANY.to_string();
+            }
+        }
+    }
+}
+
+/// Whether the call names as row `r` the parent of the row that leads to it.
+fn leads_to(machine: &Machine<'_>, step: &Step<'_>, r: usize) -> bool {
+    let fns = machine.fns(step.method);
+    let first = fns[0];
+    first.checks.iter().all(|c| {
+        let ArgCheck::Link {
+            child,
+            child_field,
+            parent,
+            ..
+        } = c
+        else {
+            return true;
+        };
+        if *parent != r {
+            return true;
+        }
+        let entity = &first.rows[*child].entity;
+        let Some(at) = machine.find(&step.rows, entity, &step.args[*child]) else {
+            return true;
+        };
+        machine.column(&step.rows[at], &child_field.wire) == Some(&step.args[r])
+    })
+}
+
+/// The column that the part of an argument is, or the type of an input.
+fn part_type<'d>(machine: &Machine<'d>, plan: &Plan<'d>, (i, part): plan::Part) -> &'d FieldType {
+    let rows = plan.method.rows.len();
+    if let Some(input) = i.checked_sub(rows).and_then(|k| plan.method.inputs.get(k)) {
+        return &input.ty;
+    }
+    if i < rows {
+        let entity = &machine.fns(plan.method)[0].rows[i].entity;
+        let of = machine.port.entities.iter().find(|e| e.entity == *entity);
+        if let Some(column) = of.and_then(|e| e.key.parts.get(part)) {
+            return &column.ty;
+        }
+    }
+    &FieldType::Scalar(Scalar::String)
+}
+
+/// The text of the part of an argument: a key over several columns is its columns, with commas.
+fn part_text(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    args: &[String],
+    (i, part): plan::Part,
+) -> String {
+    let several = i < plan.method.rows.len() && {
+        let entity = &machine.fns(plan.method)[0].rows[i].entity;
+        let of = machine.port.entities.iter().find(|e| e.entity == *entity);
+        of.is_some_and(|e| e.key.parts.len() > 1)
+    };
+    match several {
+        true => args[i].split(',').nth(part).unwrap_or_default().to_string(),
+        false => args[i].clone(),
+    }
+}
+
+/// Whether the DTO and the path take every value of the request.
+fn is_read(machine: &Machine<'_>, plan: &Plan<'_>, args: &[String]) -> bool {
+    let part = |p| part_text(machine, plan, args, p);
+    let path = (plan.api.path_params.iter().zip(&plan.params)).all(|(param, at)| {
+        (param.typed.as_ref()).is_none_or(|f| takes(machine.domain, f, &part(*at)))
+    });
+    let body = plan.request.is_none_or(|dto| {
+        let texts: Vec<String> = (plan.fields.iter())
+            .map(|at| at.map_or(NULL.to_string(), part))
+            .collect();
+        let fields = dto.fields.iter().zip(&texts);
+        fields
+            .clone()
+            .all(|(f, text)| takes(machine.domain, f, text))
+            && dto.checks.iter().all(|c| holds(&c.holds, &texts))
+    });
+    path && body
+}
+
+/// Whether the field holds `text`, as its reader decides it.
+fn takes(domain: &DomainModel, field: &DtoField, text: &str) -> bool {
+    if text == NULL {
+        return field.field.nullable;
+    }
+    let of_type = match (&field.field.ty, field.wire) {
+        (FieldType::Enum(name), _) => (domain.enums.iter().filter(|e| e.name == *name))
+            .any(|e| e.values.iter().any(|v| v.wire == text)),
+        (_, Scalar::Int) => text.parse::<i64>().is_ok(),
+        (_, Scalar::Bool) => ["true", "false"].contains(&text),
+        (_, Scalar::Money | Scalar::Decimal) => {
+            let unsigned = text.trim_start_matches('-');
+            let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+            let count = |digits: &str| u32::try_from(digits.len()).unwrap_or(u32::MAX);
+            field.digits().is_none_or(|(before, after)| {
+                count(whole.trim_start_matches('0')) <= before
+                    && count(fraction.trim_end_matches('0')) <= after
+            })
+        }
+        _ => true,
+    };
+    let length = text.chars().count();
+    let long = (field.detail.min_length).is_none_or(|min| length >= min as usize)
+        && (field.detail.length).is_none_or(|max| length <= max as usize);
+    let in_range = (field.range.as_ref())
+        .is_none_or(|range| Number::parse(text).is_some_and(|n| range.contains(&n)));
+    of_type && long && in_range && field.format.is_none_or(|f| f.takes(text))
+}
+
+/// Whether the values of a DTO meet a `@check` of it: a null operand meets `!=` and nothing else.
+fn holds(test: &Test, texts: &[String]) -> bool {
+    match test {
+        Test::Not(inner) => !holds(inner, texts),
+        Test::And(all) => all.iter().all(|t| holds(t, texts)),
+        Test::Or(any) => any.iter().any(|t| holds(t, texts)),
+        Test::Null(i) => texts[*i] == NULL,
+        Test::Compare {
+            order,
+            left,
+            op,
+            right,
+        } => {
+            let right = match right {
+                Operand::Field(i) => &texts[*i],
+                Operand::Literal(text) => text,
+            };
+            let left = &texts[*left];
+            if left == NULL || right == NULL {
+                return *op == CmpOpModel::Ne;
+            }
+            let order = match order {
+                DtoOrder::Int | DtoOrder::Decimal => {
+                    let numbers = Number::parse(left).zip(Number::parse(right));
+                    numbers.and_then(|(l, r)| l.partial_cmp(&r))
+                }
+                DtoOrder::Text | DtoOrder::Time | DtoOrder::Bool => Some(left.cmp(right)),
+            };
+            order.is_some_and(|o| match op {
+                CmpOpModel::Eq | CmpOpModel::In => o.is_eq(),
+                CmpOpModel::Ne | CmpOpModel::NotIn => o.is_ne(),
+                CmpOpModel::Lt => o.is_lt(),
+                CmpOpModel::Le => o.is_le(),
+                CmpOpModel::Gt => o.is_gt(),
+                CmpOpModel::Ge => o.is_ge(),
+            })
+        }
+    }
+}
+
+/// The day of the model's clock at a call: the runner sends the days of the traces as far from
+/// the time of the request as they are from it.
+struct Now(i64);
+
+impl Now {
+    fn of(plan: &Plan<'_>, step: &Step<'_>) -> Self {
+        let clock = plan.args.iter().position(|(_, goes)| *goes == Goes::Clock);
+        Now(clock.and_then(|i| day(&step.args[i])).unwrap_or(0))
+    }
+
+    /// `text` of a column of type `ty` as the file spells it: a time by its distance.
+    fn placed(&self, ty: &FieldType, text: &str) -> String {
+        match (ty, day(text)) {
+            (FieldType::Scalar(Scalar::Date), Some(day)) if text.len() == 10 => {
+                format!("{{{{d:{}}}}}", day - self.0)
+            }
+            (FieldType::Scalar(Scalar::DateTime), Some(day)) if text.ends_with("T00:00:00Z") => {
+                format!("{{{{dt:{}}}}}", day - self.0)
+            }
+            _ => text.to_string(),
+        }
+    }
+
+    fn key(&self, machine: &Machine<'_>, plan: &Plan<'_>, i: usize, text: &str) -> String {
+        let parts = text.split(',').enumerate();
+        let placed = parts
+            .map(|(part, t)| self.placed(id_free(machine, part_type(machine, plan, (i, part))), t));
+        placed.collect::<Vec<_>>().join(",")
+    }
+
+    fn row(&self, machine: &Machine<'_>, row: &Row) -> String {
+        let e = &machine.port.entities[row.entity];
+        let texts = (e.columns.iter().zip(&row.texts))
+            .map(|(c, t)| self.column(machine, c, t))
+            .collect::<Vec<_>>();
+        format!("{} {}", e.entity, texts.join(" "))
+    }
+
+    fn column(&self, machine: &Machine<'_>, column: &Field, text: &str) -> String {
+        match open(text) {
+            true => text.to_string(),
+            false => self.placed(id_free(machine, &column.ty), text),
+        }
+    }
+}
+
+/// The scalar an id of one column holds, for one of a time; `ty` for any other.
+fn id_free<'t>(machine: &Machine<'_>, ty: &'t FieldType) -> &'t FieldType {
+    match (ty, machine.domain.scalar(ty)) {
+        (FieldType::Id(_), Some(Scalar::Date)) => &FieldType::Scalar(Scalar::Date),
+        (FieldType::Id(_), Some(Scalar::DateTime)) => &FieldType::Scalar(Scalar::DateTime),
+        _ => ty,
+    }
+}
+
+/// The days from 2026-01-01, the first of the model's clock, to the date `text` starts with.
+fn day(text: &str) -> Option<i64> {
+    let date = text.get(..10)?;
+    let mut parts = date.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    let of = |y: i64, m: i64, d: i64| {
+        // The year from March, so that a leap day is its last.
+        let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+        365 * y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d
+    };
+    Some(of(y, m, d) - of(2026, 1, 1))
+}
+
+/// `text` as a segment of a path, but for the marks of a time, which the runner replaces.
+fn encoded(text: &str) -> String {
+    if text.starts_with("{{") {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn json(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+/// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `R` the rows
+/// before it, then `C` and the rows after it (`E`), or `X` with the refusal.
+fn write_case(
+    out: &mut String,
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    step: &Step<'_>,
+    case: &Case,
+) {
+    let now = Now::of(plan, step);
+    out.push_str(&format!(
+        "H {} {} {} {}{}\n",
+        plan.api.id,
+        plan.api.method,
+        case.path,
+        plan.caller.as_deref().unwrap_or("~"),
+        if case.clock { " clock" } else { "" }
+    ));
+    for (name, text) in &case.left {
+        out.push_str(&format!("L {name} {text}\n"));
+    }
+    if let Some(body) = &case.body {
+        out.push_str(&format!("B {body}\n"));
+    }
+    for row in &step.rows {
+        out.push_str(&format!("R {}\n", now.row(machine, row)));
+    }
+    match &case.answer {
+        Answer::Runs(rows) => {
+            for row in rows {
+                out.push_str(&format!("E {}\n", now.row(machine, row)));
+            }
+            out.push_str("C\n");
+        }
+        Answer::Refused {
+            kind,
+            status,
+            code,
+            detail,
+        } => out.push_str(&format!("X {kind} {status} {code} {detail}\n")),
+        Answer::AnyRefusal => out.push_str("X -\n"),
+        Answer::NotRead => out.push_str("X request\n"),
+    }
+}

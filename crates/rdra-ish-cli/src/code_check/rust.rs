@@ -166,6 +166,7 @@ impl Backend for Rust {
             package: None,
             stores: super::skeletons::test_db(t),
             reads: super::skeletons::reads(t, &path),
+            http: super::skeletons::http_binding(t, &path),
         };
         Some((path, super::probe_of(t, Lang::Rust, domain, &binding)?))
     }

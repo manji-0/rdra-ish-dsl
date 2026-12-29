@@ -75,6 +75,7 @@ fn options(path: &str, lang: Lang) -> Options {
         serde: false,
         asynchronous: false,
         skeletons: false,
+        http: false,
         ceilings: Ceilings::default(),
     }
 }
@@ -85,6 +86,7 @@ fn options(path: &str, lang: Lang) -> Options {
 fn the_private_functions_of_the_rust_module_are_listed() {
     let options = Options {
         skeletons: true,
+        http: false,
         ..options("sample.rdra", Lang::Rust)
     };
     let out = generate(&model_from(SRC), &options, &|_| None).unwrap();
@@ -814,6 +816,7 @@ fn json_snapshot() {
         serde: false,
         asynchronous: false,
         skeletons: false,
+        http: false,
         ceilings: Ceilings::default(),
     };
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));
@@ -2375,6 +2378,7 @@ fn go_probe_imports_are_sorted_by_path() {
             package: None,
             stores: None,
             reads: None,
+            http: None,
         };
         let contract = go_port::probe(&domain, &binding).expect("a contract probe");
         let adapter = adapter::probe(Lang::Go, &domain, &binding).expect("an adapter probe");
@@ -2941,6 +2945,7 @@ chooses(AttachTag, Tag.label)
         serde: false,
         asynchronous: false,
         skeletons: true,
+        http: false,
         ceilings: Ceilings::default(),
     };
     let generated = generate_all(&model, &options, &|_| None).expect("generates");

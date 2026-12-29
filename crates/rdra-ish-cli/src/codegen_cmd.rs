@@ -22,6 +22,7 @@ use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::dto::DtoBinding;
+use rdra_ish_emit::codegen::http::Cases as HttpCases;
 use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
 use rdra_ish_emit::codegen::skeleton::{cases, Case, Skeleton, Stores};
 use rdra_ish_emit::codegen::{
@@ -75,6 +76,9 @@ pub(crate) struct Request {
     /// Rust: the modules of the other files that are below the domain code's, which only it can
     /// declare.
     pub modules: BTreeSet<String>,
+    /// Rust: the calls of the traces as requests, and their runner in the harness
+    /// (`[code.rust] http_test`).
+    pub http: bool,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
     /// The inputs as the header names them.
@@ -94,6 +98,8 @@ pub(crate) struct Generated {
     /// The validators' files, by their names in the directory of `dto`.
     pub validators: Vec<Skeleton>,
     pub traces: Option<(String, Traces)>,
+    /// The cases of the HTTP check, stamped, and what they cover.
+    pub http: Option<(String, HttpCases)>,
     pub model_hash: String,
     /// The domain model the code was printed from (its contracts); none for JSON.
     pub domain: Option<DomainModel>,
@@ -202,6 +208,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         dto: None,
         validate: Vec::new(),
         modules: BTreeSet::new(),
+        http: false,
         adapter: args.adapter,
         model_path: args
             .inputs
@@ -217,7 +224,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
     if let Some(path) = args.check_file {
         let mut same = check_code(path, &generated.code, &generated.model_hash, COMMAND_LINE)?;
         if let (Some((traces, _)), Some((tpath, _))) = (&generated.traces, args.conformance) {
-            same &= check_traces(tpath, traces, &generated.model_hash, COMMAND_LINE)?;
+            same &= check_traces(tpath, traces, "traces", &generated.model_hash, COMMAND_LINE)?;
         }
         if !same {
             std::process::exit(1);
@@ -507,6 +514,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         serde: request.serde,
         asynchronous: request.asynchronous,
         skeletons: request.skeletons,
+        http: request.http,
         ceilings,
     };
     // A `[code.ceilings]` error names the manifest it is in.
@@ -523,6 +531,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
             dto: None,
             validators: Vec::new(),
             traces: None,
+            http: None,
             model_hash,
             domain: None,
             stores: Stores::ByHand,
@@ -602,6 +611,9 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         traces: generated
             .traces
             .map(|t| (stamp_traces(&t.text, &model_hash), t)),
+        http: generated
+            .http
+            .map(|h| (stamp_traces(&h.text, &model_hash), h)),
         model_hash,
         domain: Some(generated.domain),
         stores,
@@ -697,6 +709,7 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
         serde: false,
         asynchronous: false,
         skeletons: false,
+        http: false,
         ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
@@ -828,6 +841,7 @@ pub(crate) fn configured_request(
                 .collect(),
             _ => BTreeSet::new(),
         },
+        http: target.http_test.is_some(),
         adapter: target.adapter.is_some(),
         model_path: inputs
             .iter()
@@ -874,6 +888,9 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
             if let (Some(path), Some((text, stats))) = (&target.traces, &generated.traces) {
                 write_traces(&dir.join(path), text, stats, unchecked(&generated))?;
             }
+            if let (Some(path), Some((text, cases))) = (target.http_cases(), &generated.http) {
+                write_http_cases(&dir.join(path), text, cases)?;
+            }
         }
         for (path, text) in &extra.generated {
             write_file(&dir.join(path), text)?;
@@ -906,6 +923,12 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if target.seal.is_some() && target.adapter.is_some() {
                     bail!(
                         "[code.{name}] in {}: `seal` is about the state types of the domain code, and this table names `adapter`",
+                        shown(&manifest.path)
+                    );
+                }
+                if name != "rust" && target.http_test.is_some() {
+                    bail!(
+                        "[code.{name}] in {}: `http_test` is for [code.rust] only",
                         shown(&manifest.path)
                     );
                 }
@@ -1102,6 +1125,16 @@ fn write_traces(path: &Path, text: &str, traces: &Traces, unchecked: &[String]) 
     }
     if let Some(warning) = traces.incomplete(&subject) {
         eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+/// Writes the cases of the HTTP check, then what they cover on stderr.
+fn write_http_cases(path: &Path, text: &str, cases: &HttpCases) -> Result<()> {
+    fs::write(path, text).with_context(|| format!("failed to write {}", path.display()))?;
+    eprintln!("wrote {}: {}", shown(path), cases.summary());
+    for line in &cases.coverage {
+        eprintln!("  {line}");
     }
     Ok(())
 }

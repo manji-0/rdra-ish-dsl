@@ -17,6 +17,7 @@ mod go;
 pub mod go_pbt;
 mod go_port;
 pub mod harness;
+pub mod http;
 mod intent;
 /// The test the Go probe holds when bound to traces: `check --code=run` runs it.
 pub use go_port::CONFORMANCE_TEST as GO_CONFORMANCE_TEST;
@@ -95,6 +96,9 @@ pub struct Options {
     /// Print the service layer (docs/design/codegen-skeletons.md): the stores, and `execute`
     /// per action, which the skeletons are written against.
     pub skeletons: bool,
+    /// Rust: print the runner of the HTTP check (docs/design/http-check.md) into the harness, and
+    /// write its cases (`[code.rust] http_test`).
+    pub http: bool,
     /// `[code.ceilings]` of `rdra.toml`: the ceilings of the columns use cases add to.
     pub ceilings: Ceilings,
 }
@@ -204,6 +208,8 @@ pub enum CodegenError {
     },
     #[error("[code.ceilings]: {0}")]
     Ceiling(String),
+    #[error("[code.rust] http_test: {0}")]
+    Http(String),
 }
 
 /// The code, and the traces when the options ask for the conformance harness.
@@ -213,6 +219,8 @@ pub struct Generated {
     /// The domain model the code was printed from: its contracts, for the probe and the
     /// mapping of compiler errors (`check --code=build`).
     pub domain: DomainModel,
+    /// The cases of the HTTP check, when the options ask for it.
+    pub http: Option<http::Cases>,
 }
 
 /// The generated code for `options.lang`. `site` formats a source location as `path:line:col`.
@@ -256,16 +264,49 @@ pub fn generate_all(
             conformance::traces(model, &domain, &run.bounds, cap, &header)
         })
         .transpose()?;
-    let code = match options.lang {
+    let http = (traces.as_ref().filter(|_| options.http))
+        .map(|traces| http_cases(model, &domain, options, &traces.text))
+        .transpose()?;
+    let mut code = match options.lang {
         Lang::TypeScript => ts::print(&domain, options, traces.as_ref()),
         Lang::Rust => rust::print(&domain, options, traces.as_ref()),
         Lang::Go => go::print(&domain, options, traces.as_ref()),
     };
+    if let (Some(_), Some(port)) = (&http, &domain.port) {
+        http::rust::add(&domain, port, &mut code)?;
+    }
     Ok(Generated {
         code,
         traces,
         domain,
+        http,
     })
+}
+
+/// The cases of the HTTP check, or why the model has none to write.
+fn http_cases(
+    model: &SemanticModel,
+    domain: &DomainModel,
+    options: &Options,
+    traces: &str,
+) -> Result<http::Cases, CodegenError> {
+    let cases = http::cases(
+        model,
+        domain,
+        traces,
+        &[format!("model: {}", options.model_path)],
+    );
+    if cases.apis == 0 {
+        return Err(CodegenError::Http(
+            "the model has no API with a method and a path".to_string(),
+        ));
+    }
+    if domain.errors.is_empty() || domain.port.as_ref().is_none_or(|p| p.methods.is_empty()) {
+        return Err(CodegenError::Http(
+            "the model has no use case with a generated function".to_string(),
+        ));
+    }
+    Ok(cases)
 }
 
 /// snake_case of a model identifier, as the printers spell function and method names:
@@ -345,6 +386,21 @@ pub struct ProbeBinding {
     /// The generated reads, which the test then calls each: the module they are in, as the probe
     /// names it, and what they are over.
     pub reads: Option<(String, skeleton::Stores)>,
+    /// What the HTTP check of the conformance test names.
+    pub http: Option<HttpBinding>,
+}
+
+/// The names of the HTTP check in the probe.
+#[derive(Clone, Debug)]
+pub struct HttpBinding {
+    /// The file that sends the requests, from the probe's directory.
+    pub file: String,
+    /// The cases, from the build directory.
+    pub cases: String,
+    /// The module of the DTOs.
+    pub dto: String,
+    /// The database of the service `port` holds.
+    pub database: String,
 }
 
 /// The probe of `domain` in `lang`: one line per contract stating the service implements it,

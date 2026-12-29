@@ -1,0 +1,167 @@
+// Tickets for shows: an organizer adds a show and opens its sales, a member orders and pays.
+// expect check: ok
+// expect verify: ok
+actor Organizer "Organizer"
+actor Member "Member"
+business Tickets "Tickets"
+buc BucSell "Sell tickets"
+buc BucBuy "Buy tickets"
+belongs(BucSell, Tickets)
+belongs(BucBuy, Tickets)
+
+entity Account "Account" {
+  id: Int @pk @generated(identity)
+  email: String(3..254) @format(email) @personal @unique
+}
+entity Show "Show" {
+  id: Int @pk @generated(identity)
+  title: String(1..100)
+  price: Money(10, 2) @range(0..100000)
+  stock: Int @range(0..100000)
+  status: Enum(draft, on_sale, closed) @default(draft) @end(closed, draft, on_sale)
+}
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  quantity: Int @range(1..10)
+  total: Money(12, 2) @range(0..*)
+  note: String(1..200) @null
+  status: Enum(placed, paid, cancelled) @default(placed) @end(paid, cancelled)
+  pay_by: DateTime
+  paid_at: DateTime @null
+}
+relate(Order, Account, N:1)
+relate(Order, Show, N:1)
+
+usecase Register "Register"
+usecase AddShow "Add a show"
+usecase OpenSales "Open the sales"
+usecase CloseSales "Close the sales"
+usecase PlaceOrder "Place an order"
+usecase Pay "Pay"
+usecase Cancel "Cancel"
+usecase Expire "Expire an order nobody paid"
+performs(Member, Register)
+performs(Organizer, AddShow)
+performs(Organizer, OpenSales)
+performs(Organizer, CloseSales)
+performs(Member, PlaceOrder)
+performs(Member, Pay)
+performs(Member, Cancel)
+timer Sweep "Sweep"
+triggers(Sweep, Expire)
+contains(BucSell, AddShow)
+contains(BucSell, OpenSales)
+contains(BucSell, CloseSales)
+contains(BucBuy, Register)
+contains(BucBuy, PlaceOrder)
+contains(BucBuy, Pay)
+contains(BucBuy, Cancel)
+contains(BucBuy, Expire)
+
+creates(Register, Account)
+creates(AddShow, Show)
+chooses(AddShow, Show.price)
+chooses(AddShow, Show.stock)
+transitions(OpenSales, Show.status, draft -> on_sale)
+transitions(CloseSales, Show.status, on_sale -> closed)
+creates(PlaceOrder, Order)
+chooses(PlaceOrder, Order.quantity)
+chooses(PlaceOrder, Order.total)
+chooses(PlaceOrder, Order.pay_by)
+chooses(PlaceOrder, Order.note)
+updates(PlaceOrder, Show)
+sets(PlaceOrder, Show.stock == Show.stock - Order.quantity)
+condition OnSale "The show is on sale"
+holds(OnSale, Show.status == on_sale)
+applies_to(OnSale, PlaceOrder)
+condition InTime "The order can still be paid"
+holds(InTime, Order.pay_by > now)
+applies_to(InTime, Pay)
+transitions(Pay, Order.status, placed -> paid)
+sets(Pay, Order.paid_at == present)
+transitions(Cancel, Order.status, placed -> cancelled)
+updates(Cancel, Show)
+sets(Cancel, Show.stock == Show.stock + Order.quantity)
+condition Late "The time to pay is over"
+holds(Late, Order.pay_by <= now)
+applies_to(Late, Expire)
+transitions(Expire, Order.status, placed -> cancelled)
+updates(Expire, Show)
+sets(Expire, Show.stock == Show.stock + Order.quantity)
+invariant(Order).when(status == paid).then(paid_at == present).label("A paid order has its time")
+
+dto RegisterRequest "Register" { email: String(3..254) @format(email) @personal }
+dto AccountResponse "Account" { id: Int }
+dto AddShowRequest "Add a show" {
+  title: String(1..100)
+  price: Money(10, 2)
+  stock: Int
+}
+dto ShowResponse "Show" {
+  id: Int
+  title: String(1..100)
+  price: Money(10, 2)
+  stock: Int
+  status: Enum(draft, on_sale, closed)
+}
+dto PlaceOrderRequest "Order" {
+  show_id: Int
+  quantity: Int
+  note: String(1..200) @null
+}
+dto OrderResponse "Order" {
+  id: Int
+  status: Enum(placed, paid, cancelled)
+  quantity: Int
+  total: Money(12, 2)
+  note: String(1..200) @null
+}
+dto Problem "Problem" { code: String }
+maps_field(RegisterRequest.email, Account.email)
+maps_field(AccountResponse.id, Account.id)
+maps_field(AddShowRequest.title, Show.title)
+maps_field(AddShowRequest.price, Show.price)
+maps_field(AddShowRequest.stock, Show.stock)
+maps_field(ShowResponse.id, Show.id)
+maps_field(ShowResponse.title, Show.title)
+maps_field(ShowResponse.price, Show.price)
+maps_field(ShowResponse.stock, Show.stock)
+maps_field(ShowResponse.status, Show.status)
+maps_field(PlaceOrderRequest.show_id, Show.id)
+maps_field(PlaceOrderRequest.quantity, Order.quantity)
+maps_field(PlaceOrderRequest.note, Order.note)
+maps_field(OrderResponse.id, Order.id)
+maps_field(OrderResponse.status, Order.status)
+maps_field(OrderResponse.quantity, Order.quantity)
+maps_field(OrderResponse.total, Order.total)
+maps_field(OrderResponse.note, Order.note)
+
+api RegisterApi "Register" method POST path "/members" auth none
+api AddShowApi "Add a show" method POST path "/shows" auth bearer
+api OpenSalesApi "Open the sales" method POST path "/shows/{show_id}/open" auth bearer
+api CloseSalesApi "Close the sales" method POST path "/shows/{show_id}/close" auth bearer
+api PlaceOrderApi "Place an order" method POST path "/orders" auth bearer
+api PayApi "Pay" method POST path "/orders/{order_id}/pay" auth bearer
+api CancelApi "Cancel" method DELETE path "/orders/{order_id}" auth bearer
+maps_field(OpenSalesApi.show_id, Show.id)
+maps_field(CloseSalesApi.show_id, Show.id)
+maps_field(PayApi.order_id, Order.id)
+maps_field(CancelApi.order_id, Order.id)
+request(RegisterApi, RegisterRequest)
+response(RegisterApi, AccountResponse)
+request(AddShowApi, AddShowRequest)
+response(AddShowApi, ShowResponse)
+response(OpenSalesApi, ShowResponse)
+response(CloseSalesApi, ShowResponse)
+request(PlaceOrderApi, PlaceOrderRequest)
+response(PlaceOrderApi, OrderResponse)
+response(PayApi, OrderResponse)
+response(CancelApi, OrderResponse)
+error_response(PayApi, Problem)
+invokes(Register, RegisterApi)
+invokes(AddShow, AddShowApi)
+invokes(OpenSales, OpenSalesApi)
+invokes(CloseSales, CloseSalesApi)
+invokes(PlaceOrder, PlaceOrderApi)
+invokes(Pay, PayApi)
+invokes(Cancel, CancelApi)

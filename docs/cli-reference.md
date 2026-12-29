@@ -361,7 +361,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeUnmapped` | error | The errors that belong to no use case: the count, and the first line of each (at most 20; the rest are in the compiler's output above). |
 | `CodeBuildFailed` | error | The build failed with no error rdra-ish reads. |
 | `CodeCommonJs` | error | TypeScript: tsc compiles the probe and the domain code as CommonJS under `verbatimModuleSyntax` (TS1286, TS1287, TS1295); the one finding of that build. Fix: `"type": "module"` in `package.json`. |
-| `CodeConformance` | error | `run`: the conformance test failed. The `code:` line is the harness's first difference with its `model only:` and `store only:` rows; when the harness reported nothing, where the service panicked (Rust, Go) or what it threw (Node); else the output's last line. |
+| `CodeConformance` | error | `run`: the conformance test failed. The `code:` line is the harness's first difference with its `model only:` and `store only:` rows; after `the HTTP check fails`, the first call of each API that a [handler](#the-http-check) answers wrong; when the harness reported nothing, where the service panicked (Rust, Go) or what it threw (Node); else the output's last line. |
 | `CodeMutantSurvived` | error | `run`: a mutant trace of the self-check passed. The `code:` line says whether the run passed or failed at another row. |
 | `CodePbtService` | error | `run`, the property test: a generated case failed, and the model agrees with every step of it: the service is wrong. The `code:` line is the case's first difference; the case and the command that replays it are on stderr above. |
 | `CodePbtCore` | error | `run`, the property test: a generated case failed, and the model disagrees with the model port's answer at the line the `model:` line names: the generated core or the model port is wrong, a bug of rdra-ish. |
@@ -381,6 +381,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeServiceTest` | error | `run`: a [test of your values functions](#tests-of-the-values-functions) fails, or did not compile. The `code:` line is where. The model's traces have passed by then, so look at the function and at what the test expects. |
 | `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. The first two are found before the traces, all of them before the build. See [The database of the tests](#the-database-of-the-tests). |
+| `CodeSkeletonOther` | error | The file `http_test` names is not the one `codegen --code` writes for [the HTTP check](#the-http-check): it lacks `SETS_CLOCK`, `send` or `status`. |
+| `CodeHttpUncalled` | warning | `http_test` is set and the HTTP check can call no API. An error with `--deny-incomplete`. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
@@ -1043,6 +1045,7 @@ OneTransaction = "../service/src/db.rs"
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `validate` | Experimental: the DTOs whose reader in `dto` also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file, in snake case, and never overwrites it. See [Validate a request](./extending-generated-code.md#validate-a-request). Needs `dto`. |
+| `http_test` | Experimental, Rust: the file with the function that gives a request to the service's router, which `codegen --code` writes once. With it, `check --code=run` sends the calls of the traces through the handlers too. See [The HTTP check](#the-http-check). Needs `dto`, `traces`, `probe` and `skeletons`, and the `Port` of `skeletons` as `service`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
 | `test_database` | The image of a PostgreSQL server, such as `"postgres:17"`: `check --code=run` starts it in Docker for the tests and removes it. See [The database of the tests](#the-database-of-the-tests). Needs stores over PostgreSQL. |
@@ -1060,6 +1063,8 @@ table with `adapter`, `skeletons` in a table with `adapter` or naming the direct
 `stores = "reylo"` without `dialect` or outside `[code.ts]`,
 `dialect` with other `stores`, `sqlx_checked` without `stores = "sqlx"`, `value_tests` without
 `skeletons` or `traces`,
+`http_test` outside `[code.rust]`, naming no `.rs` file, without `dto`, `traces`, `probe` or `skeletons`, or for a model with no API
+that has a `method` and a `path`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
 `domain` or a `go.mod` that asks for less than Go 1.27,
@@ -1281,6 +1286,97 @@ read [`TEST_DATABASE_URL`](#the-database-of-the-tests). The TypeScript ones impo
 and with `"reylo"` Node needs `--import reylo/register`. In Rust, a `db.rs` that an earlier release wrote for a database lacks
 `TestDatabase::database`, which gives a test the `Database` inside: add it, or move the file away and run
 `codegen --code` again.
+
+#### The HTTP check
+<!-- derived-from ./design/http-check.md -->
+
+The traces call the functions of the use cases, not the HTTP handlers in front of them. A handler that swaps two
+arguments, or answers 200 for a refused call, passes them. With `http_test`, in Rust for now, `check --code=run`
+also sends the calls of the traces through the handlers:
+
+```toml
+[code.rust]
+# domain, traces, probe, dto, skeletons and the rest
+http_test = "../tests/support/http.rs"
+```
+
+`codegen --code` writes that file once, with one function to fill in. It gives a request to the router of the service in
+the process of the test, so no server is started. With axum, a session in a token and `stores = "sqlx"`:
+
+```rust
+pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
+    let account = request.left.get("parent_account").cloned().unwrap_or_default();
+    let mut to = axum::http::Request::builder()
+        .method(request.method.as_str())
+        .uri(request.path);
+    if let Some(caller) = request.caller {
+        to = to.header("authorization", format!("Bearer {}", token_for(&caller, &account)));
+    }
+    let to = to.body(axum::body::Body::from(request.body.unwrap_or_default())).unwrap();
+    let said = ticket::app::router(db.clone()).oneshot(to).await.unwrap();
+    let status = said.status().as_u16();
+    let body = axum::body::to_bytes(said.into_body(), usize::MAX).await.unwrap();
+    HttpResponse { status, body: String::from_utf8_lossy(&body).into_owned() }
+}
+```
+
+`token_for` and `app::router` are the service's. `HttpRequest` has:
+
+| Field | What it holds |
+|---|---|
+| `api`, `method`, `path`, `body` | The request, with the body as JSON text |
+| `caller` | The actor that performs the use case. Add what says who that is |
+| `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account` |
+| `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
+| `now` | The time the times of the rows are told from |
+
+Each request starts from the rows of its state, in the test database that the traces use. Beside each row that the call names
+there is another of the same entity where the rules allow one, so a handler that takes any row, or changes all, fails too.
+The answer has to be:
+
+| The call | Status | The rows |
+|---|---|---|
+| The DTO, or a parameter of the path, refuses a value | 400 | Unchanged |
+| The model refuses it | The one of [the refusal](./codegen.md#the-dtos-of-an-api): 404, 409 or 422 | Unchanged |
+| The model runs it | 200 to 299 | The model's. A column that the service fills itself, such as an id or a total, is compared by null or not null alone, and one with `@on_update` or `@version` not at all |
+
+Where the service answers a refusal with another status on purpose, say so in `status` of the same file. The code of a
+value the DTO refuses is `request`:
+
+```rust
+pub fn status(refusal: &ApiRefusal) -> u16 {
+    match refusal.code {
+        "request" => 422,
+        _ => refusal.status,
+    }
+}
+```
+
+The values of a request come from `maps_field`, which ties a field of the request DTO, or a parameter of the path, to a
+column the use case takes. The check does not match equal names. An API it cannot call is named with the line to add,
+and `codegen --code` prints the same lines:
+
+```text
+  http: 498 calls that run and 213 refused, through 7 APIs
+    no call of KeepApi: add maps_field(KeepApi.id, Booking.id)
+    only refused calls, so a handler that refuses each passes: LeaveApi
+    one value in every call that runs, so a handler that ignores it passes: AddShowRequest.title
+```
+
+It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
+
+- One whose answer hangs on a value the service picks itself, such as a total that a condition compares with the credit of
+  the account.
+- One that the model refuses for what no row shows, such as the id of a deleted row.
+- One whose answer changes in the moment after `now`. Set `SETS_CLOCK` in the file to `true` when `send` makes
+  `request.now` the current time of the service.
+- More than 200 of one API, spread over what they answer.
+
+Where no API can be called, the run says so in the warning `CodeHttpUncalled`, and with `--deny-incomplete` it fails.
+
+A pass says nothing yet of the bodies of the responses, of a call without a caller, or of a request with several lines
+([the design](./design/http-check.md)). The calls are in `<traces>_http.txt` beside the traces, a generated file
+that `fresh` compares.
 
 #### Generated stores
 <!-- derived-from ./design/codegen-skeletons.md -->

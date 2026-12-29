@@ -31,6 +31,7 @@ use rdra_ish_emit::codegen::conformance::{
     STORES_OK, TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::dto::route_names;
+use rdra_ish_emit::codegen::http::{HTTP_FAULT, HTTP_OK, HTTP_REPORT, HTTP_UNWRITTEN};
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
 use rdra_ish_emit::codegen::unlocked::{open_lists, OpenLists};
@@ -476,6 +477,8 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                         lines.push(format!("  reads: {covers} declared reads called on rows made for each (conditions, sort, pages, totals)"));
                     }
                 }
+                lines.extend(http_lines(t, &format!("{stdout}\n{stderr}")));
+                found.extend(no_http_call(t));
             }
             return Ok((found, lines));
         }
@@ -487,6 +490,46 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
             Vec::new(),
         ))
     })())
+}
+
+/// The lines of the coverage statement on the HTTP check: what the run says it sent, and what the
+/// cases do not cover.
+fn http_lines(t: &Target<'_>, output: &str) -> Vec<String> {
+    let Some((_, cases)) = &t.generated.http else {
+        return Vec::new();
+    };
+    let said = |mark: &str| {
+        let (_, rest) = output.split_once(mark)?;
+        rest.lines().next().map(|l| l.trim().to_string())
+    };
+    let sent = said(HTTP_OK)
+        .or_else(|| said(HTTP_UNWRITTEN).map(|why| format!("not run: {why}")))
+        .unwrap_or_else(|| "not reported: the run printed no result of it".to_string());
+    let covers = cases.coverage.iter().map(|line| format!("    {line}"));
+    std::iter::once(format!("  http: {sent}"))
+        .chain(covers)
+        .collect()
+}
+
+const UNCALLED_FINDING: &str = "CodeHttpUncalled";
+
+/// The finding for a table with `http_test` whose model has no API that the check can call.
+fn no_http_call(t: &Target<'_>) -> Option<CodeDiagnostic> {
+    let (_, cases) = t.generated.http.as_ref()?;
+    (cases.called == 0).then(|| CodeDiagnostic {
+        name: UNCALLED_FINDING.to_string(),
+        message: format!(
+            "[code.{}]: `http_test` is set, and the HTTP check can call none of the {} APIs, so no handler is checked",
+            t.name, cases.apis
+        ),
+        model: None,
+        code: None,
+        fix: Some(
+            "add what the `no call of` lines of the coverage name, such as a maps_field; --deny-incomplete fails the check on it"
+                .to_string(),
+        ),
+        warning: true,
+    })
 }
 
 /// The calls past which a run over a database is no longer a matter of seconds, at 2 to 5 ms each.
@@ -646,14 +689,23 @@ fn last_line(out: &str) -> Option<String> {
 
 /// The harness's report in the output of a failed run: the text after
 /// `rdra-ish conformance: ` (the last one, when a run prints several), with the `model only:`
-/// and `store only:` lines under it, one per row that differs.
+/// and `store only:` lines under it, one per row that differs, or the other faults of the HTTP
+/// check.
 pub(crate) fn harness_report(out: &str) -> Option<String> {
-    let (_, rest) = out.rsplit_once("rdra-ish conformance: ")?;
+    let mark = "rdra-ish conformance: ";
+    // A fault of the HTTP check quotes the service, which may say anything.
+    let rest = match out.find(HTTP_REPORT) {
+        Some(at) => &out[at + mark.len()..],
+        None => out.rsplit_once(mark)?.1,
+    };
     let mut lines = rest.lines();
     let mut report = lines.next()?.trim_end().to_string();
     for line in lines {
         let line = line.trim();
-        if line.starts_with("model only: ") || line.starts_with("store only: ") {
+        if ["model only: ", "store only: ", HTTP_FAULT]
+            .iter()
+            .any(|s| line.starts_with(s))
+        {
             report.push_str("\n  ");
             report.push_str(line);
         } else {
@@ -776,8 +828,9 @@ fn apart<'p>(t: &Target<'p>, written: impl Iterator<Item = &'p Path>) -> Result<
         .chain(t.target.harness.as_deref())
         .chain(t.target.traces.as_deref());
     let mut taken = std::collections::BTreeSet::new();
-    for path in named.chain(written) {
-        let path = go::normalize(&t.path(path));
+    let named = named.chain(written).map(Path::to_path_buf);
+    for path in named.chain(t.target.http_cases()) {
+        let path = go::normalize(&t.path(&path));
         if !taken.insert(path.clone()) {
             bail!(
                 "[code.{}] in {}: two of the files it generates are {}: name another file, or another directory, for one of them",
@@ -1452,6 +1505,7 @@ pub(crate) fn run(
         generated_files.push(t.path(target.code_file()));
         generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
+        generated_files.extend(target.http_cases().map(|p| t.path(&p)));
         generated_files.extend(extra.iter().map(|(p, _)| t.path(p)));
         let sql = skeletons::sql(&t);
         let once = skeletons::once(&t);
@@ -1508,7 +1562,9 @@ pub(crate) fn run(
                 Some(result) => {
                     let (mut found, ran) = result?;
                     if at == CodeLevel::Run && deny_incomplete {
-                        for d in found.iter_mut().filter(|d| d.name == UNIMPLEMENTED_FINDING) {
+                        for d in found.iter_mut().filter(|d| {
+                            [UNIMPLEMENTED_FINDING, UNCALLED_FINDING].contains(&d.name.as_str())
+                        }) {
                             d.warning = false;
                             d.fix = d.fix.take().map(|f| {
                                 f.trim_end_matches("; --deny-incomplete fails the check on it")
@@ -1675,7 +1731,12 @@ fn fresh(t: &Target<'_>, extra: &[(PathBuf, String)]) -> Result<usize> {
     }
     if let (Some(path), Some((text, _))) = (&t.target.traces, &t.generated.traces) {
         fresh.push(compare(&t.path(path), |p| {
-            check_traces(p, text, hash, &settings)
+            check_traces(p, text, "traces", hash, &settings)
+        })?);
+    }
+    if let (Some(path), Some((text, _))) = (t.target.http_cases(), &t.generated.http) {
+        fresh.push(compare(&t.path(&path), |p| {
+            check_traces(p, text, "HTTP cases", hash, &settings)
         })?);
     }
     for (path, text) in extra {

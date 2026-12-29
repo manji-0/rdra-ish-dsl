@@ -1,0 +1,355 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use rdra_ish_core::build_model;
+use rdra_ish_syntax::parse;
+
+use super::super::{generate_all, Ceilings, CheckRun, CheckStatus, Lang, Options};
+use super::*;
+
+/// The cases of `model`, from traces whose BFS stops at `states`.
+fn cases_of(model: &SemanticModel, states: usize) -> Option<Cases> {
+    let options = Options {
+        lang: Lang::Rust,
+        package: "domain".to_string(),
+        model_path: String::new(),
+        model_hash: None,
+        slice: None,
+        version: "x.y.z".to_string(),
+        check: CheckStatus::Passed {
+            bounds: String::new(),
+            run: CheckRun::DEFAULT,
+        },
+        conformance: Some(states),
+        seal: false,
+        serde: false,
+        asynchronous: false,
+        skeletons: false,
+        http: false,
+        ceilings: Ceilings::default(),
+    };
+    let generated = generate_all(model, &options, &|_| None).ok()?;
+    let traces = generated.traces?.text;
+    Some(cases(model, &generated.domain, &traces, &[]))
+}
+
+fn cases_from(src: &str) -> Cases {
+    let (ast, errors) = parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (model, diags) = build_model(&ast);
+    assert!(diags.is_empty(), "{diags:?}");
+    cases_of(&model, 256).expect("the model has traces")
+}
+
+/// The first case of `text` that answers with a line that starts with `answer` and has `with` in
+/// it.
+fn case_with<'t>(text: &'t str, with: &str, answer: &str) -> &'t str {
+    let found = text.split("\nH ").skip(1).find(|case| {
+        case.contains(with) && case.trim_end().lines().last().unwrap().starts_with(answer)
+    });
+    found.unwrap_or_else(|| panic!("no case has {with} and {answer}: {text}"))
+}
+
+/// Every call of the traces is one that [`Machine`] explains, over every `samples.txt` root and
+/// codegen fixture: what the check expects of a service is what the model says.
+#[test]
+fn the_functions_explain_every_call_of_the_traces() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let samples = std::fs::read_to_string(repo.join("samples.txt")).unwrap();
+    let mut roots: Vec<PathBuf> = (samples.lines().map(str::trim))
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| repo.join(l))
+        .collect();
+    let mut dirs = vec![repo.join("crates/rdra-ish-cli/tests/fixtures/codegen")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rdra") {
+                roots.push(path);
+            }
+        }
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let explain = || {
+        let mut explained = 0;
+        while let Some(root) = roots.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let Ok(project) = rdra_ish_core::load_project(std::slice::from_ref(root), None) else {
+                continue;
+            };
+            if let Some(cases) = cases_of(&project.model, 64) {
+                assert_eq!(cases.lost, Vec::<String>::new(), "{}", root.display());
+                explained += 1;
+            }
+        }
+        explained
+    };
+    let explained: usize = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(explain)).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(explained > 60, "only {explained} models have traces");
+}
+
+const BOOKING: &str = r#"
+variation Kind "Kind" {
+  day "Day"
+  night "Night"
+}
+actor Guest "Guest"
+actor Clerk "Clerk"
+entity Room "Room" {
+  code: String(1..20) @pk
+  open: Bool @default(true)
+}
+entity Booking "Booking" {
+  id: Int @pk @generated(identity)
+  day: Date
+  size: Int @range(1..8)
+  kind: Kind
+  memo: String(1..40) @null
+  ref: String(1..40) @null
+  status: Enum(asked, kept, dropped) @default(asked) @end(kept, dropped)
+  until: DateTime
+}
+relate(Booking, Room, N:1)
+usecase AddRoom "Add a room"
+usecase Book "Book"
+usecase Keep "Keep"
+usecase Drop "Drop"
+performs(Clerk, AddRoom)
+performs(Guest, Book)
+performs(Guest, Keep)
+performs(Guest, Drop)
+creates(AddRoom, Room)
+chooses(AddRoom, Room.code)
+creates(Book, Booking)
+chooses(Book, Booking.day)
+chooses(Book, Booking.size)
+chooses(Book, Booking.kind)
+chooses(Book, Booking.memo)
+chooses(Book, Booking.ref)
+chooses(Book, Booking.until)
+transitions(Keep, Booking.status, asked -> kept)
+condition InTime "There is time left"
+holds(InTime, Booking.until > now)
+applies_to(InTime, Keep)
+transitions(Drop, Booking.status, asked -> dropped)
+condition Late "The time is over"
+holds(Late, Booking.until <= now)
+applies_to(Late, Drop)
+dto RoomRequest "Room" { code: String(1..20) }
+dto BookRequest "Book" {
+  room: String(1..20)
+  day: Date
+  size: Int
+  kind: Kind
+  memo: String(1..40) @null
+  coupon: String(1..40) @null
+}
+api AddRoomApi "Add a room" method POST path "/rooms"
+api BookApi "Book" method POST path "/bookings"
+api KeepApi "Keep" method POST path "/bookings/{id}/keep"
+api DropApi "Drop" method POST path "/bookings/{id}/drop"
+request(AddRoomApi, RoomRequest)
+request(BookApi, BookRequest)
+maps_field(RoomRequest.code, Room.code)
+maps_field(BookRequest.room, Room.code)
+maps_field(BookRequest.day, Booking.day)
+maps_field(BookRequest.size, Booking.size)
+maps_field(BookRequest.kind, Booking.kind)
+maps_field(BookRequest.memo, Booking.memo)
+maps_field(KeepApi.id, Booking.id)
+invokes(AddRoom, AddRoomApi)
+invokes(Book, BookApi)
+invokes(Keep, KeepApi)
+invokes(Drop, DropApi)
+"#;
+
+#[test]
+fn a_call_becomes_a_request() {
+    let cases = cases_from(BOOKING);
+    let text = &cases.text;
+    // The value of the service's own, `ref`, may be null; the time a booking ends is not.
+    let booked = case_with(text, "BookApi POST /bookings Guest", "C");
+    assert!(
+        booked.contains(r#""kind": "day", "memo": null}"#),
+        "{booked}"
+    );
+    assert!(!booked.contains("coupon"), "{booked}");
+    let (_, new) = booked.rsplit_once("E Booking ").unwrap();
+    assert!(new.starts_with("+ "), "{booked}");
+    assert!(new.contains(" ? asked + "), "{booked}");
+    // Times are told from the time of the request.
+    assert!(booked.contains(r#""day": "{{d:"#), "{booked}");
+    let kept = case_with(text, "KeepApi POST /bookings/", "C");
+    assert!(kept.contains("/keep Guest\n"), "{kept}");
+    assert!(kept.contains(" {{dt:1}} "), "{kept}");
+    let late = case_with(text, "KeepApi", "X Rejected");
+    assert!(
+        late.contains("X Rejected 422 InTime There is time left"),
+        "{late}"
+    );
+    case_with(text, "KeepApi", "X NotEnabled 409 NotEnabled");
+    case_with(
+        text,
+        "KeepApi",
+        "X NotFound 404 NotFound no Booking has this id",
+    );
+    // A size out of the range of its column is not read, whatever the rows are.
+    case_with(text, r#""size": 9"#, "X request");
+    let each: Vec<&str> = text.split("\nH ").skip(1).map(str::trim_end).collect();
+    let apart: BTreeSet<&&str> = each.iter().collect();
+    assert_eq!(apart.len(), each.len(), "a request is sent twice: {text}");
+    assert_eq!(cases.called, 3);
+    assert_eq!(
+        cases.uncalled,
+        [(
+            "DropApi".to_string(),
+            "add maps_field(DropApi.id, Booking.id)".to_string()
+        )]
+    );
+    assert!(
+        cases
+            .coverage
+            .iter()
+            .any(|l| l.ends_with(": BookRequest.coupon")),
+        "{:?}",
+        cases.coverage
+    );
+}
+
+/// A handler that acts on any row, or on all, is seen by the row beside the one it was to take.
+#[test]
+fn another_row_is_beside_the_one_a_call_names() {
+    let cases = cases_from(BOOKING);
+    let kept = case_with(&cases.text, "KeepApi", "C");
+    let of = |mark: &str| {
+        let rows = kept.lines().filter_map(|l| l.strip_prefix(mark));
+        rows.map(str::to_string).collect::<Vec<_>>()
+    };
+    let (before, after) = (of("R Booking "), of("E Booking "));
+    assert_eq!((before.len(), after.len()), (2, 2), "{kept}");
+    let same = after.iter().filter(|row| before.contains(row)).count();
+    assert_eq!(same, 1, "{kept}");
+    assert!(
+        !cases.coverage.iter().any(|l| l.starts_with("one row in")),
+        "{:?}",
+        cases.coverage
+    );
+}
+
+#[test]
+fn a_raise_ends_no_calls_of_other_use_cases() {
+    let raised = format!(
+        "{BOOKING}{}",
+        r#"
+event Booked "Booked"
+usecase Mail "Mail"
+raises(Book, Booked)
+triggers(Booked, Mail)
+entity Letter "Letter" { id: Int @pk @generated(identity) }
+relate(Letter, Booking, N:1)
+creates(Mail, Letter)
+"#
+    );
+    case_with(&cases_from(&raised).text, "KeepApi", "C");
+}
+
+/// What a request does not decide is no case: a correct service may answer either way.
+#[test]
+fn a_call_that_hangs_on_what_no_request_says_is_not_sent() {
+    // The fee is the service's own, and the room has what it is compared with.
+    let capped = BOOKING
+        .replace(
+            "  size: Int @range(1..8)\n",
+            "  size: Int @range(1..8)\n  fee: Int @range(0..5)\n",
+        )
+        .replace(
+            "  open: Bool",
+            "  cap: Int @range(0..5) @default(3)\n  open: Bool",
+        )
+        + r#"
+chooses(Book, Booking.fee)
+condition InCap "The fee is within the cap"
+holds(InCap, Booking.fee <= Room.cap)
+applies_to(InCap, Book)
+"#;
+    let cases = cases_from(&capped);
+    assert!(
+        !cases.text.contains("X Rejected 422 InCap"),
+        "{}",
+        cases.text
+    );
+    let covers = cases.coverage.join("\n");
+    assert!(
+        covers.contains("calls that hang on a value the service picks itself"),
+        "{covers}"
+    );
+    assert!(
+        covers.contains("only refused calls, so a handler that refuses each passes: BookApi"),
+        "{covers}"
+    );
+
+    // The key of a deleted row is taken in the model, and no row says so.
+    let deleted =
+        format!("{BOOKING}usecase Close \"Close\"\nperforms(Clerk, Close)\ndeletes(Close, Room)\n");
+    let cases = cases_from(&deleted);
+    assert!(!cases.text.contains("X -"), "{}", cases.text);
+    let covers = cases.coverage.join("\n");
+    assert!(
+        covers.contains("such as the id of a deleted one"),
+        "{covers}"
+    );
+}
+
+#[test]
+fn an_update_renews_the_columns_the_database_writes() {
+    let touched = BOOKING.replace(
+        "  until: DateTime\n",
+        "  until: DateTime\n  touched: DateTime @default(now()) @on_update(now())\n",
+    );
+    let cases = cases_from(&touched);
+    let kept = case_with(&cases.text, "KeepApi", "C");
+    let renewed = (kept.lines()).filter(|l| l.starts_with("E Booking ") && l.contains(" ?"));
+    assert_eq!(renewed.count(), 1, "{kept}");
+}
+
+/// Where a rule of the database lets one of two rows alone, the calls give each its own value.
+#[test]
+fn no_two_rows_share_a_unique_value() {
+    let file = "../../samples/patterns/document_versions.rdra";
+    let cases = cases_from(&format!(
+        "{}{}",
+        std::fs::read_to_string(file).unwrap(),
+        r#"
+dto DraftRequest "Draft" { no: Int body: String }
+api DraftApi "Draft" method POST path "/documents/{id}/revisions"
+request(DraftApi, DraftRequest)
+maps_field(DraftApi.id, Document.id)
+maps_field(DraftRequest.no, Revision.no)
+maps_field(DraftRequest.body, Revision.body)
+invokes(NewDraft, DraftApi)
+"#
+    ));
+    let mut two = 0;
+    for case in cases.text.split("\nH ").skip(1) {
+        let numbers: Vec<&str> = (case.lines().filter_map(|l| l.strip_prefix("E Revision ")))
+            .map(|row| row.split(' ').nth(1).unwrap())
+            .collect();
+        let apart: BTreeSet<&&str> = numbers.iter().collect();
+        assert_eq!(apart.len(), numbers.len(), "{case}");
+        two += usize::from(numbers.len() > 1);
+    }
+    assert!(two > 0, "{}", cases.text);
+}
+
+#[test]
+fn a_row_is_told_from_the_day_of_its_call() {
+    assert_eq!(day("2026-01-01T00:00:00Z"), Some(0));
+    assert_eq!(day("2025-12-31"), Some(-1));
+    assert_eq!(day("2028-03-01"), Some(365 + 365 + 31 + 29));
+    assert_eq!(day("s"), None);
+    assert_eq!(encoded("a/b c%é"), "a%2Fb%20c%25%C3%A9");
+}

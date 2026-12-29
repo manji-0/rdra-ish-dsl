@@ -59,7 +59,7 @@ pub(crate) const COMMAND_LINE: &str =
 /// The settings `check --code` generates the files of `[code.<table>]` with.
 pub(crate) fn table_settings(table: &str) -> String {
     format!(
-        "the settings of [code.{table}] in rdra.toml (paths, service, module, package, new, conformance_states, seal, skeletons, stores, dialect, value_tests, async, serde, dto, validate)"
+        "the settings of [code.{table}] in rdra.toml (paths, service, module, package, new, conformance_states, seal, skeletons, stores, dialect, value_tests, async, serde, dto, validate, http_test)"
     )
 }
 
@@ -164,10 +164,11 @@ pub(crate) fn check_code(
 }
 
 /// Whether the traces file at `path` is `traces`, compared by the hash of its lines only: the
-/// file is streamed, never held or diffed. `settings` as [`cause_lines`] takes it.
+/// file is streamed, never held or diffed. `what` names its lines. `settings` as [`cause_lines`] takes it.
 pub(crate) fn check_traces(
     path: &Path,
     traces: &str,
+    what: &str,
     model_hash: &str,
     settings: &str,
 ) -> Result<bool> {
@@ -176,12 +177,12 @@ pub(crate) fn check_traces(
         fingerprint::scan_file(path).with_context(|| format!("failed to read {name}"))?;
     if file_hash == fingerprint::line_hash(traces) {
         if recorded.as_ref().is_some_and(|f| f.model != model_hash) {
-            eprintln!("note: the model's text changed since {name} was generated; the traces it generates did not");
+            eprintln!("note: the model's text changed since {name} was generated; the {what} it generates did not");
         }
-        eprintln!("ok: {name} holds the traces the model generates");
+        eprintln!("ok: {name} holds the {what} the model generates");
         return Ok(true);
     }
-    eprintln!("error: {name} is not the traces `codegen` generates from the model");
+    eprintln!("error: {name} is not the {what} `codegen` generates from the model");
     for line in cause_lines(&name, recorded.as_ref(), &file_hash, model_hash, settings) {
         eprintln!("{line}");
     }

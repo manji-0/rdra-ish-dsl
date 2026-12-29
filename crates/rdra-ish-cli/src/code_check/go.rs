@@ -339,6 +339,7 @@ impl Backend for GoBackend {
             package: target.target.package.clone(),
             stores: super::skeletons::test_db(target),
             reads: super::skeletons::reads(target, &probe_dir),
+            http: None,
         };
         let domain = target.generated.domain.as_ref()?;
         // Each contract's methods, for `classify` to tell a use case with none from one with

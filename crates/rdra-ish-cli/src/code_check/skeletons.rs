@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_emit::codegen::dto::{calls, is_validator, DtoBinding, GO_VERSION};
+use rdra_ish_emit::codegen::http::rust::{sender, SENDER};
 use rdra_ish_emit::codegen::skeleton::{
     is_value_test, skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
 };
-use rdra_ish_emit::codegen::Lang;
+use rdra_ish_emit::codegen::{HttpBinding, Lang};
 
 use super::go::{normalize, qualifier};
 use super::{CodeDiagnostic, Target};
@@ -93,6 +94,9 @@ pub(crate) fn bound(name: &str, target: &CodeTarget, manifest: &Manifest) -> Res
             (format!("{db}::Port"), format!("{db}::test_port()"))
         }
     };
+    if out.http_test.is_some() && out.service.as_ref().is_some_and(|own| *own != service) {
+        bail!("{table}: `http_test` needs the port of `skeletons`, whose database the requests go to: leave out `service` and `new`");
+    }
     out.service.get_or_insert(service);
     if out.traces.is_some() {
         out.new.get_or_insert(new);
@@ -148,6 +152,38 @@ pub(super) fn reads(t: &Target<'_>, probe_dir: &Path) -> Option<(String, Stores)
         }
     };
     Some((module, t.generated.stores.clone()))
+}
+
+/// The modules of the generated code, the DTOs and the database, as a test of the crate names them.
+fn http_modules(t: &Target<'_>) -> Option<[String; 3]> {
+    let module = |file: &Path| {
+        let (krate, src) = crate_of(file)?;
+        rust_module(&krate, &src, file)
+    };
+    let db = normalize(&t.path(&t.target.skeletons.as_ref()?.join("db.rs")));
+    Some([
+        t.target.module.clone()?,
+        module(&normalize(&t.path(t.target.dto.as_ref()?)))?,
+        module(&db)?,
+    ])
+}
+
+/// What the probe names for the HTTP check, when the table has `http_test`.
+pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> {
+    let file = t.target.http_test.as_ref()?;
+    let probe_dir = normalize(&t.path(probe)).parent()?.to_path_buf();
+    let [_, dto, _] = http_modules(t)?;
+    let cases = t.path(&t.target.http_cases()?);
+    let own = if t.request.asynchronous { "&" } else { "&mut " };
+    Some(HttpBinding {
+        file: relative(&probe_dir, &normalize(&t.path(file))),
+        cases: (cases.strip_prefix(t.root()).ok()?.to_string_lossy()).replace('\\', "/"),
+        dto,
+        database: match t.generated.stores {
+            Stores::ByHand | Stores::Memory => format!("{own}port.0"),
+            _ => "port.0.database()".to_string(),
+        },
+    })
 }
 
 /// The nearest go.mod to `dir`: its directory and text.
@@ -356,13 +392,20 @@ fn modules_in(t: &Target<'_>, dir: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// The files `codegen --code` writes once: the skeletons, and the validators of DTOs.
+/// The files `codegen --code` writes once: the skeletons, the validators of DTOs, and the one that
+/// sends the requests of the HTTP check.
 pub(super) fn once(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
     let mut files = all(t);
     files.retain(|(_, s)| !s.generated);
     if let Some(dir) = dto_dir(t) {
         let validators = t.generated.validators.iter().cloned();
         files.extend(validators.map(|s| (dir.join(&s.file), s)));
+    }
+    if let (Some(file), Some([domain, dto, db])) = (&t.target.http_test, http_modules(t)) {
+        files.push((
+            file.clone(),
+            sender(&domain, &dto, &db, t.request.asynchronous),
+        ));
     }
     files
 }
@@ -548,6 +591,7 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
     let files = once(t);
     let mark = unwritten_mark(t.request.lang);
     let (mut missing, mut unwritten, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
+    let mut other = Vec::new();
     for (path, s) in &files {
         let path = t.path(path);
         let line = format!("{} ({})", shown(&path), s.about);
@@ -557,7 +601,13 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", shown(&path)))?;
-        if text.contains(mark) {
+        if s.about == SENDER
+            && !["SETS_CLOCK", "fn send", "fn status"]
+                .iter()
+                .all(|item| text.contains(item))
+        {
+            other.push(line);
+        } else if text.contains(mark) {
             unwritten.push(line);
         }
     }
@@ -623,6 +673,13 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             missing,
             "the model or the table needs and the directory lacks",
             "run `rdra-ish codegen --code`, which writes the missing ones and changes no other",
+            false,
+        ),
+        finding(
+            "Other",
+            other,
+            "that `http_test` names, without the `SETS_CLOCK`, `send` and `status` the HTTP check calls",
+            "name a new file as `http_test`, and run `rdra-ish codegen --code`, which writes it with the three",
             false,
         ),
         finding(

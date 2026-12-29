@@ -238,6 +238,7 @@ impl Backend for TypeScript {
             package: None,
             stores: super::skeletons::test_db(t),
             reads: super::skeletons::reads(t, &probe_dir),
+            http: None,
         };
         Some((
             path,
