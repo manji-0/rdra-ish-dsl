@@ -11,7 +11,8 @@ use super::super::string_literal as quoted;
 use super::super::ts::{doc, property as plain_property, COMPARE_DATE_TIMES, COMPARE_DECIMALS};
 use super::super::{text_format, CodegenError, Lang, Names};
 use super::{
-    called, claim, not_spelled, out_of_range, refusal, routes, validators, wrong_length, DtoBinding,
+    called, claim, not_spelled, out_of_range, refusal, refusals, routes, validators, wrong_length,
+    DtoBinding,
 };
 
 pub(super) fn print(
@@ -46,6 +47,17 @@ pub(super) fn print(
         let taken = routes::names(Lang::TypeScript).map(String::from);
         claim(&mut names, "the routes of the APIs", taken)?;
         body.push_str(&routes::print(Lang::TypeScript, &api.apis));
+    }
+    if api.refuses() {
+        let taken = refusals::names(Lang::TypeScript)
+            .iter()
+            .map(|n| n.to_string());
+        claim(
+            &mut names,
+            "the answers to the errors of the use cases",
+            taken,
+        )?;
+        body.push_str(&refusals::print(Lang::TypeScript, &api.errors, "domain"));
     }
 
     let mut out = header.to_string();

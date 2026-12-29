@@ -13,7 +13,9 @@ use super::super::ir::{FieldType, ListDecl, Scalar};
 use super::super::{
     one_line, string_literal as quoted, text_format, type_ident, CodegenError, Lang, Names,
 };
-use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
+use super::{
+    called, claim, not_spelled, out_of_range, refusal, refusals, routes, validators, DtoBinding,
+};
 
 /// The first Go release with `encoding/json/v2`.
 pub const GO_VERSION: (u32, u32) = (1, 27);
@@ -89,6 +91,15 @@ pub(super) fn print(
         let taken = routes::names(Lang::Go).map(String::from);
         claim(&mut names, "the routes of the APIs", taken)?;
         paths.push_str(&routes::print(Lang::Go, &api.apis));
+    }
+    if api.refuses() {
+        let taken = refusals::names(Lang::Go).iter().map(|n| n.to_string());
+        claim(
+            &mut names,
+            "the answers to the errors of the use cases",
+            taken,
+        )?;
+        paths.push_str(&refusals::print(Lang::Go, &api.errors, domain));
     }
     // The names of the domain package's own, with the prefix of this file's.
     let decimals = (COMPARE_DECIMALS.replace("compareDecimals", "rdraCompareDecimals"))

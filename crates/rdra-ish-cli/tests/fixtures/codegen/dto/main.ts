@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 import * as dto from "./api/dto.ts";
+import type * as domain from "./domain.ts";
 
 const lines = readFileSync(process.argv[2] ?? "", "utf8").split("\n").filter((l) => l !== "");
 for (const line of lines) {
@@ -151,4 +152,19 @@ if (served.join() !== "GET /dto 4,DELETE /strings.json/open 3,DELETE /strings.js
 }
 // @ts-expect-error: no handler serves Dto
 dto.apiRoutes({ CreateOrder, CancelOrder, OpenOrders, Typed });
+const rejected = { kind: "Rejected", condition: "HasTotal", label: "An order of no debt", site: null } as const;
+const lost: domain.PayOrderError | domain.ReopenOrderError = { kind: "StoreFailed", usecase: "PayOrder", cause: new Error("LEAK") };
+for (const [failure, says] of [
+  [{ kind: "NotEnabled", usecase: "PayOrder" }, "409 NotEnabled not possible in the current state"],
+  [{ kind: "NotEnabled", usecase: "PayOrder", conditions: [rejected, rejected] }, "409 NotEnabled An order of no debt; An order of no debt"],
+  [{ kind: "NotFound", usecase: "PayOrder", entity: "Order", id: "LEAK" }, "404 NotFound no Order has this id"],
+  [rejected, "422 HasTotal An order of no debt"],
+  [{ kind: "InvalidArgument", message: "LEAK" }, "400 InvalidArgument the arguments do not fit together"],
+  [lost, "500 StoreFailed "],
+] as const satisfies readonly (readonly [dto.ApiFailure, string])[]) {
+  const { status, code, detail } = dto.apiRefusal(failure);
+  if (`${status} ${code} ${detail}` !== says) {
+    throw new Error(`${failure.kind} is answered ${status} ${code} ${detail}`);
+  }
+}
 console.log("contract holds");
