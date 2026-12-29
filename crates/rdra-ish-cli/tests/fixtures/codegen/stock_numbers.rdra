@@ -1,0 +1,30 @@
+// Fixture of tests/codegen_conformance.rs: a use case that multiplies the values of several numbers, so
+// that the BFS of the traces stops at a small cap at the range `check` runs at.
+entity Item "Item" {
+  id: Int @pk
+  price: Int
+  stock: Int
+}
+entity Sale "Sale" {
+  id: Int @pk
+  total: Int @default(0)
+}
+entity Line "Line" {
+  id: Int @pk
+  qty: Int
+  amount: Int
+}
+relate(Line, Sale, N:1)
+relate(Line, Item, N:1)
+usecase AddItem "Add"
+usecase Sell "Sell"
+creates(AddItem, Item)
+chooses(AddItem, Item.price)
+chooses(AddItem, Item.stock)
+creates(Sell, Sale)
+creates(Sell, Line).many()
+chooses(Sell, Line.qty)
+chooses(Sell, Line.amount)
+sets(Sell, Sale.total == Sale.total + Line.amount)
+updates(Sell, Item)
+sets(Sell, Item.stock == Item.stock - Line.qty)

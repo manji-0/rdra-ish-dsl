@@ -80,6 +80,13 @@ statement and the `CodeCoverageIncomplete` warning name its use cases.
 No cone stops at the default cap of 262,144 states, so every sample now has all its patterns
 and refusals.
 
+A model of an ordinary shop does stop there. One with six entities (a ticket type with a price and a stock, an
+order with a total, a line with a quantity, a unit price and an amount) had 39,154 traces, 38,448 of
+which ran one use case over other combinations of the numbers, in a file of 23 MB. `codegen` took 68 s, and the
+run over PostgreSQL 1,090 s, with 4 of its refusals. So where a cone stops, the traces take
+the largest `Int` range at which none does, every use case the stopped search had reached still runs, and which goes one past each number the model writes. At `0..1` that model has 83 patterns
+run and 264 refused, in 155 KB. `codegen` takes 5 s, and all of `check --code=run` 16 s, on an 18-core Mac.
+
 ## What is given up
 
 The old traces met more combinations of a call and a row it does not touch. A bug that shows

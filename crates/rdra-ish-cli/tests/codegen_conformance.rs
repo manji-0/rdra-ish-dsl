@@ -251,3 +251,110 @@ fn every_target_of_a_second_lifecycle_column_is_run() {
         );
     }
 }
+
+/// What `codegen --conformance` says of the traces of `source` at `states` states.
+fn coverage_at(name: &str, source: &str, states: &str) -> String {
+    let dir = scratch(name);
+    let model = dir.join("model.rdra");
+    std::fs::write(&model, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args([
+            "codegen",
+            "--lang",
+            "ts",
+            "--conformance-states",
+            states,
+            "-o",
+        ])
+        .arg(dir.join("domain.ts"))
+        .arg("--conformance")
+        .arg(dir.join(TRACES))
+        .arg(&model)
+        .output()
+        .expect("runs rdra-ish");
+    assert!(output.status.success(), "{}", text(&output));
+    text(&output)
+}
+
+/// Where the BFS stops at its cap over the numbers `check` runs at, the traces take fewer numbers
+/// before they give up a row or the refused calls, and say so.
+#[test]
+fn traces_take_fewer_numbers_before_they_stop_at_the_cap() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    let whole = coverage_at("numbers-whole", &source, "262144");
+    assert!(whole.contains("(Item=2, Line=2), Int 0..5\n"), "{whole}");
+    let fewer = coverage_at("numbers-fewer", &source, "500");
+    for part in [
+        "(Item=2, Line=2), Int 0..1 (the model was checked at 0..5, where the BFS stops at its cap)",
+        "BFS: complete",
+    ] {
+        assert!(fewer.contains(part), "{part}: {fewer}");
+    }
+    assert!(!fewer.contains("never run"), "{fewer}");
+    // A `@range` asks for one of its numbers, not for one past its lowest.
+    let ranged = source.replace("  qty: Int\n", "  qty: Int @range(1..8)\n");
+    assert_ne!(ranged, source);
+    let fewer = coverage_at("numbers-ranged", &ranged, "150");
+    assert!(fewer.contains("Int 0..1 ("), "{fewer}");
+}
+
+/// A range at which a condition can only hold, or only fail, is not taken: `Bulk` runs from 3 on, and
+/// `Few` refuses from 4 on.
+#[test]
+fn traces_keep_the_numbers_a_condition_compares_with() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    for (name, holds) in [("bulk", ">= 3"), ("few", "<= 3")] {
+        let source = format!(
+            "{source}usecase Clear \"Clear\"\nupdates(Clear, Item)\nsets(Clear, Item.stock == 0)\n\
+             condition Limit \"Limit\"\nholds(Limit, Item.stock {holds})\napplies_to(Limit, Clear)\n"
+        );
+        let stopped = coverage_at(&format!("{name}-kept"), &source, "500");
+        assert!(stopped.contains("Int 0..5\n"), "{stopped}");
+        let stops = "BFS: stopped at its cap of 500 states";
+        assert!(stopped.contains(stops), "{stopped}");
+        let fewer = coverage_at(&format!("{name}-enough"), &source, "20000");
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+        assert!(
+            fewer.contains("every one of the model at these numbers"),
+            "{fewer}"
+        );
+        assert!(!fewer.contains("never run"), "{fewer}");
+        assert!(fewer.contains("never refused: 1 (AddItem)"), "{fewer}");
+    }
+}
+
+/// The model writes 0 for a number past its range, and the code writes the number: the traces keep
+/// each number a `@default` or a `sets` writes.
+#[test]
+fn traces_keep_the_numbers_the_model_writes() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    let default = format!(
+        "{}condition Few \"Few\"\nholds(Few, Line.qty <= Item.most)\napplies_to(Few, Sell)\n",
+        source.replace("  stock: Int\n", "  stock: Int\n  most: Int @default(3)\n")
+    );
+    let sets = format!(
+        "{source}usecase Reset \"Reset\"\nupdates(Reset, Item)\nsets(Reset, Item.stock == 3)\n"
+    );
+    for (name, source, states) in [("default", default, "20000"), ("sets", sets, "40000")] {
+        let stopped = coverage_at(&format!("{name}-kept"), &source, "500");
+        assert!(stopped.contains("Int 0..5\n"), "{stopped}");
+        let fewer = coverage_at(&format!("{name}-enough"), &source, states);
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+        let dir = scratch(&format!("{name}-enough"));
+        let traces = std::fs::read_to_string(dir.join(TRACES)).unwrap();
+        assert!(traces.contains("\n# traces: Int 0..4, below those bounds\n"));
+    }
+    // A number that a condition reads through a derived column, or compares with the caller's.
+    let source = source.replace(".many()", "");
+    let step = "usecase Step \"Step\"\nupdates(Step, Item)\nchooses(Step, Item.price)\napplies_to(Limit, Step)\ncondition Limit \"Limit\"\n";
+    let low = source.replace(
+        "  stock: Int\n",
+        "  stock: Int\n  low: Bool @derived(stock <= 3)\n",
+    );
+    let derived = format!("{low}{step}holds(Limit, Item.low == true)\n");
+    let given = format!("{source}{step}holds(Limit, given(Item.price) <= 3)\n");
+    for (name, source, states) in [("derived", derived, "120"), ("given", given, "500")] {
+        let fewer = coverage_at(name, &source, states);
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+    }
+}

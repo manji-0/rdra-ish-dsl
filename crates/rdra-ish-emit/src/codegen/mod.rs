@@ -546,8 +546,14 @@ fn conformance_lines(
         .to_string(),
         format!("{conform} with the traces written with this file."),
         format!(
-            "The traces run the {} patterns of the printed use cases at `check`'s bounds{} (a call,",
-            t.patterns, t.more_rows
+            "The traces run the {} patterns of the printed use cases at `check`'s bounds{}{} (a call,",
+            t.patterns,
+            if t.int_max < t.checked_int_max {
+                format!(", but Int 0..{} alone", t.int_max)
+            } else {
+                String::new()
+            },
+            t.more_rows
         ),
         format!(
             "the values it reads and writes, and what it leaves) and try the {} the model refuses,",
