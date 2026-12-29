@@ -1,14 +1,15 @@
 //! The runner of the HTTP check in TypeScript: a section of the harness.
 
 use super::super::ir::{DomainModel, Field, FieldType, PortDecl, PortEntity, Scalar};
-use super::super::skeleton::{unwritten_mark, Skeleton, HEADER};
+use super::super::service::unwritten_name;
+use super::super::skeleton::{Skeleton, HEADER};
 use super::super::ts::property;
 use super::super::ts_port::{reader, CONF_DECIMAL};
-use super::super::{string_literal, CodegenError, Lang};
+use super::super::{string_literal, CodegenError};
 use super::{refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN, SENDER};
 
-/// The types the section exports.
-const TYPES: [&str; 2] = ["HttpRequest", "HttpResponse"];
+/// The names the section exports.
+const NAMES: [&str; 3] = ["HttpRequest", "HttpResponse", "conformHttp"];
 
 /// The constructor of `Unimplemented`, and what counts its calls: a framework answers 500 for an
 /// error that a handler throws, so the error itself does not reach the check.
@@ -18,8 +19,9 @@ const COUNTED: &str = "  /** How many there are, for the HTTP check: a framework
 
 /// The file `http_test` names, which `codegen --code` writes once. `harness`, `dto` and `db` are the
 /// modules of the harness, of the DTOs and of the database, as the file imports them.
-pub fn sender(harness: &str, dto: &str, db: &str) -> Skeleton {
-    let unwritten = unwritten_mark(Lang::TypeScript);
+pub fn sender(domain: &DomainModel, harness: &str, dto: &str, db: &str) -> Skeleton {
+    // A use case `Unwritten` takes the name, and the marker is another then.
+    let unwritten = unwritten_name(domain);
     let mut imports = [
         (
             dto,
@@ -31,7 +33,7 @@ pub fn sender(harness: &str, dto: &str, db: &str) -> Skeleton {
         (
             harness,
             format!(
-                "import {{ type HttpRequest, type HttpResponse, unwritten }} from {};\n",
+                "import {{ type HttpRequest, type HttpResponse, {unwritten} }} from {};\n",
                 string_literal(harness)
             ),
         ),
@@ -65,7 +67,7 @@ export const setsClock: boolean = false;
  * `request.rows` all rows.
  */
 export const send = async (db: ReturnType<typeof openTestDb>, request: HttpRequest): Promise<HttpResponse> => {{
-  return {unwritten}"send", db, request);
+  return {unwritten}("send", db, request);
 }};
 
 /**
@@ -89,7 +91,7 @@ pub(in crate::codegen) fn add(
 ) -> Result<(), CodegenError> {
     refuse_taken(
         code,
-        &TYPES,
+        &NAMES,
         &["type", "const", "class", "function", "interface"],
         "export ",
     )?;
@@ -251,7 +253,8 @@ type $ConfHttpStatus = (refusal: Readonly<{ status: number; code: string; detail
  * database of `open` that holds the rows of its state, and compares the status and the rows stored
  * with the model. `setsClock` says whether the service takes the time of a request for the current
  * one. `status` gives the status of a refusal from the generated one. Returns a line that says what
- * it called, or the first fault of each API, or what is wrong with `cases`.
+ * it called, or the first fault of each API, or what is wrong with `cases`. A request with no answer
+ * ends the check.
  */
 export async function conformHttp<D>(
   open: () => Readonly<{ db: D; port: ConformancePort }>,
@@ -279,7 +282,12 @@ export async function conformHttp<D>(
   const count = (calls: Map<string, number>, api: string): void => {
     calls.set(api, (calls.get(api) ?? 0) + 1);
   };
+  // The one connection of a test database may be held for good after a request with no answer.
+  let late = false;
   for (const [n, line] of lines.entries()) {
+    if (late) {
+      break;
+    }
     const [kind = "", rest = ""] = $confHttpWords(line, 2);
     switch (kind) {
       case "H":
@@ -325,7 +333,8 @@ export async function conformHttp<D>(
         const got = await $confHttpCase(open(), it, answer, status, send);
         if (got.kind === "unwritten") {
           count(unwritten, it.api);
-        } else if (got.kind === "fault") {
+        } else if (got.kind === "fault" || got.kind === "late") {
+          late = got.kind === "late";
           const body = it.body === null ? "" : ` with ${it.body}`;
           const fault = `{fault}${it.api}: ${it.method} ${it.path}${body} ${got.why} (case at line ${n + 1})`;
           // One line, whatever the service says.
@@ -375,9 +384,21 @@ export async function conformHttp<D>(
 
 /**
  * How a request went: as the model says (`right`), with a refusal that a value of the service's own
- * may cause (`own`), to a function nobody has written, or wrong.
+ * may cause (`own`), to a function nobody has written, wrong, or with no answer (`late`).
  */
-type $ConfHttpGot = Readonly<{ kind: "right" | "own" | "unwritten" }> | Readonly<{ kind: "fault"; why: string }>;
+type $ConfHttpGot = Readonly<{ kind: "right" | "own" | "unwritten" }> | Readonly<{ kind: "fault" | "late"; why: string }>;
+
+/** How long a request may take. */
+const $confHttpSeconds = 10;
+
+/** What `answer` resolves to, or `late`: Node ends a program that waits for nothing else, as if it had passed. */
+function $confHttpWithin(answer: Promise<HttpResponse>): Promise<HttpResponse | "late"> {
+  const timers = globalThis as unknown as Readonly<{ setTimeout: (run: () => void, ms: number) => unknown; clearTimeout: (timer: unknown) => void }>;
+  return new Promise((resolve, reject) => {
+    const timer = timers.setTimeout(() => resolve("late"), $confHttpSeconds * 1000);
+    answer.then(resolve, reject).finally(() => timers.clearTimeout(timer));
+  });
+}
 
 /** Sends one request: `answer` is what the model refuses it with, null for a call it runs. */
 async function $confHttpCase<D>(
@@ -411,10 +432,10 @@ async function $confHttpCase<D>(
   await port.seed(rows);
   const before = await port.snapshot();
   const made = Unimplemented.made;
-  let response: HttpResponse | null = null;
+  let response: HttpResponse | "late" | null = null;
   let threw = "";
   try {
-    response = await send(db, request);
+    response = await $confHttpWithin(send(db, request));
   } catch (e) {
     threw = globalThis.String(e);
   }
@@ -423,6 +444,9 @@ async function $confHttpCase<D>(
   }
   if (response === null) {
     return fault(`throws: ${threw}`);
+  }
+  if (response === "late") {
+    return { kind: "late", why: `is not answered within ${$confHttpSeconds} seconds: a handler may wait for a second transaction inside its first` };
   }
   const after = await port.snapshot();
   const is = response.status;

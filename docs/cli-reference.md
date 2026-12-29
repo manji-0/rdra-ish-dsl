@@ -1411,9 +1411,12 @@ compared in a field about the items, since it does not say of which.
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 
 - One that the model refuses for what no row shows, such as the id of a deleted row.
-- One whose answer changes in the moment after `now`. Set `SETS_CLOCK` in the file to `true` when `send` makes
+- One whose answer changes in the moment after `now`. Set `SETS_CLOCK` (`setsClock` in TypeScript) in the file to `true` when `send` makes
   `request.now` the current time of the service.
 - More than 200 of one API, spread over what they answer.
+
+In TypeScript a request with no answer within 10 seconds is a fault and ends the check: a handler that begins a transaction inside another
+waits for good on the one connection of the test database.
 
 Where no API can be called, the run says so in the warning `CodeHttpUncalled`, and with `--deny-incomplete` it fails.
 

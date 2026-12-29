@@ -256,6 +256,10 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         for line in probe_traces(traces) {
             // The cases are read whole.
             let line = match http {
+                Some(_) if line.contains("exitCode") => {
+                    w.line(&line);
+                    "  readonly exit: (code: number) => never;".to_string()
+                }
                 Some(_) => line.replace(
                     "Readonly<{ createReadStream: (path: string) => unknown }>",
                     "Readonly<{ createReadStream: (path: string) => unknown; readFileSync: (path: string, encoding: \"utf8\") => string }>",
@@ -384,7 +388,8 @@ fn http_check(w: &mut ProbeWriter, domain: &DomainModel, http: &super::HttpBindi
     w.line(&format!(
         "      console.error(`{HTTP_REPORT}\\n${{sent.error.join(\"\\n\")}}`);"
     ));
-    w.line("      process.exitCode = 1;");
+    w.line("      // A request with no answer may hold a connection, which keeps the process.");
+    w.line("      process.exit(1);");
     w.line("    }");
     w.line("  },");
 }

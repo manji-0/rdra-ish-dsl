@@ -10,6 +10,9 @@ use super::Lang;
 /// The sections that only tests call, by the start of their title.
 const SECTIONS: [&str; 3] = ["The unimplemented port:", "Conformance:", "Service tests:"];
 
+/// The start of the section of the HTTP check, the last one.
+const HTTP_CHECK: &str = "// ── Conformance: the HTTP check";
+
 /// The first line of a harness file.
 const TITLE: &str =
     "// The conformance harness of the domain code: generated with it, and for tests alone.\n";
@@ -107,9 +110,12 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
         out
     };
     let (theirs, own) = (declared(domain), declared(harness));
-    let bound = bound(harness);
     let mut imported: BTreeSet<&str> = BTreeSet::new();
-    for w in words(harness, true) {
+    // The HTTP check calls no function of the model: `send` there is not the use case `Send`.
+    let (runs, http) = harness.split_at(harness.find(HTTP_CHECK).unwrap_or(harness.len()));
+    let own_words = |w: &Word<'_>| !w.text.starts_with(|c: char| c.is_ascii_lowercase());
+    let http = words(http, true).into_iter().filter(own_words);
+    for w in words(runs, true).into_iter().chain(http) {
         let Some((value, _)) = theirs.get(w.text) else {
             continue;
         };
@@ -121,7 +127,7 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
                 && *value
                 && !matches!(w.next, Some('(' | '<' | '[' | '.' | ',' | ')' | ';')))
             || w.key;
-        if !other && !own.contains_key(w.text) && !(lower && bound.contains(w.text)) {
+        if !other && !own.contains_key(w.text) {
             imported.insert(w.text);
         }
     }
@@ -150,25 +156,6 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
         domain,
         format!("{TITLE}\n{import}export * from {module};\n\n{harness}"),
     )
-}
-
-/// The names that `const` and `let` bind in the functions of the TypeScript `text`, and its typed
-/// parameters: the function of a use case `Send` is not what `send` is there.
-fn bound(text: &str) -> BTreeSet<&str> {
-    let words = words(text, true);
-    let mut out: BTreeSet<&str> = (words.iter().filter(|w| w.key)).map(|w| w.text).collect();
-    for line in text.lines() {
-        let line = line.trim_start().trim_start_matches("for (");
-        let rest = line.strip_prefix("const ").or(line.strip_prefix("let "));
-        let rest = rest.unwrap_or("");
-        // A pattern may have defaults: `const [a = "", b] = ..`.
-        let head = match rest.find(['[', '{']) {
-            Some(0) => (rest.find("] ").or(rest.find("} "))).map_or(rest, |at| &rest[..at]),
-            _ => rest.split(['=', ':', ' ']).next().unwrap_or(rest),
-        };
-        out.extend(head.split(|c| !is_word(c)).filter(|w| !w.is_empty()));
-    }
-    out
 }
 
 /// The name a top-level line of TypeScript declares, whether it is a value, and whether the line
@@ -307,11 +294,11 @@ mod tests {
     }
 
     #[test]
-    fn a_name_the_harness_binds_is_not_imported() {
-        let code = "export function send() {}\nexport function count() {}\nexport function open() {}\nexport function pay() {}\n// ── Conformance: x ──\nfunction f(send: () => void) {\n  const count = 1;\n  for (const [n, open = \"\"] of g()) {\n    send(count, open);\n    pay();\n  }\n}";
+    fn the_http_check_imports_no_function_of_the_model() {
+        let code = "export function send() {}\nexport function pay() {}\nexport class Unimplemented {}\n// ── Conformance: x ──\nconst x = { pay: pay() };\n// ── Conformance: the HTTP check, y ──\nfunction f(send: () => void) {\n  send();\n  return Unimplemented.made;\n}";
         let (_, harness) = split(Lang::TypeScript, code, "./domain.ts");
         assert!(
-            harness.contains("import {\n  pay,\n} from \"./domain.ts\";\n"),
+            harness.contains("import {\n  Unimplemented,\n  pay,\n} from \"./domain.ts\";\n"),
             "{harness}"
         );
     }

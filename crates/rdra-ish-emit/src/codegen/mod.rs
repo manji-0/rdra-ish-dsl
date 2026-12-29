@@ -299,6 +299,7 @@ fn http_cases(
         domain,
         traces,
         &[format!("model: {}", options.model_path)],
+        options.lang,
     );
     if cases.apis == 0 {
         return Err(CodegenError::Http(

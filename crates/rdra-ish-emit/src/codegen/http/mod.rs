@@ -26,7 +26,7 @@ use super::ir::{
     ArgCheck, DomainModel, Field, FieldType, FnDecl, PortDecl, PortEntity, PortMethod, Scalar,
 };
 use super::service::computed;
-use super::CodegenError;
+use super::{CodegenError, Lang};
 use answer::Of;
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use plan::{Goes, Plan};
@@ -95,7 +95,7 @@ fn refuse_taken(
     match names.iter().find(taken) {
         None => Ok(()),
         Some(name) => Err(CodegenError::Http(format!(
-            "a declaration of the model generates the type name `{name}`, which the HTTP check takes"
+            "a declaration of the model generates the name `{name}`, which the HTTP check takes"
         ))),
     }
 }
@@ -178,6 +178,7 @@ pub fn cases(
     domain: &DomainModel,
     traces: &str,
     header: &[String],
+    lang: Lang,
 ) -> Cases {
     let mut out = Cases {
         text: format!("{CASES_FORMAT}\n"),
@@ -506,7 +507,11 @@ pub fn cases(
     }
     if at_clock > 0 {
         lines.push(format!(
-            "sent only where SETS_CLOCK is true: {at_clock} at the very time a condition compares with"
+            "sent only where {} is true: {at_clock} at the very time a condition compares with",
+            match lang {
+                Lang::TypeScript => "setsClock",
+                _ => "SETS_CLOCK",
+            }
         ));
     }
     if capped > 0 {

@@ -477,7 +477,10 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                         lines.push(format!("  reads: {covers} declared reads called on rows made for each (conditions, sort, pages, totals)"));
                     }
                 }
-                lines.extend(http_lines(t, &format!("{stdout}\n{stderr}")));
+                match http_lines(t, &format!("{stdout}\n{stderr}")) {
+                    Some(said) => lines.extend(said),
+                    None => found.push(no_http_result(t)),
+                }
                 found.extend(no_http_call(t));
             }
             return Ok((found, lines));
@@ -493,22 +496,39 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
 }
 
 /// The lines of the coverage statement on the HTTP check: what the run says it sent, and what the
-/// cases do not cover.
-fn http_lines(t: &Target<'_>, output: &str) -> Vec<String> {
+/// cases do not cover. `None` when the run says nothing of a check that the table asks for.
+fn http_lines(t: &Target<'_>, output: &str) -> Option<Vec<String>> {
     let Some((_, cases)) = &t.generated.http else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let said = |mark: &str| {
         let (_, rest) = output.split_once(mark)?;
         rest.lines().next().map(|l| l.trim().to_string())
     };
-    let sent = said(HTTP_OK)
-        .or_else(|| said(HTTP_UNWRITTEN).map(|why| format!("not run: {why}")))
-        .unwrap_or_else(|| "not reported: the run printed no result of it".to_string());
+    let sent =
+        said(HTTP_OK).or_else(|| said(HTTP_UNWRITTEN).map(|why| format!("not run: {why}")))?;
     let covers = cases.coverage.iter().map(|line| format!("    {line}"));
-    std::iter::once(format!("  http: {sent}"))
-        .chain(covers)
-        .collect()
+    let said = std::iter::once(format!("  http: {sent}")).chain(covers);
+    Some(said.collect())
+}
+
+/// The finding for a run that passed and says nothing of the HTTP check: Node ends with 0 when all
+/// it still has is a promise that nothing settles.
+fn no_http_result(t: &Target<'_>) -> CodeDiagnostic {
+    CodeDiagnostic {
+        name: "CodeConformance".to_string(),
+        message: format!(
+            "[code.{}]: the run ended before the HTTP check printed its result",
+            t.name
+        ),
+        model: None,
+        code: None,
+        fix: Some(
+            "look for an `await` that never ends in the service or its test database, and for a process that ends itself; a `run` command of the table has to print what the test prints"
+                .to_string(),
+        ),
+        warning: false,
+    }
 }
 
 const UNCALLED_FINDING: &str = "CodeHttpUncalled";
@@ -696,7 +716,15 @@ pub(crate) fn harness_report(out: &str) -> Option<String> {
     // A fault of the HTTP check quotes the service, which may say anything.
     let rest = match out.find(HTTP_REPORT) {
         Some(at) => &out[at + mark.len()..],
-        None => out.rsplit_once(mark)?.1,
+        // What passed before the failure is no report of it.
+        None => (out
+            .rmatch_indices(mark)
+            .map(|(at, _)| &out[at + mark.len()..]))
+        .find(|rest| {
+            !["ok ", "unimplemented:"]
+                .iter()
+                .any(|s| rest.starts_with(s))
+        })?,
     };
     let mut lines = rest.lines();
     let mut report = lines.next()?.trim_end().to_string();

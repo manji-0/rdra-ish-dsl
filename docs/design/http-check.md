@@ -177,7 +177,8 @@ each place, and the list backwards.
 - **Workers.** A use case with no API is still tested by its function alone.
 - **Rules that the model does not have,** such as whose order it is.
 - **What a socket adds:** limits of a body, timeouts, and calls at the same time. The test database has one
-  connection, so a handler that needs a second one while it holds the first fails when the pool's wait ends.
+  connection, so a handler that needs a second one while it holds the first fails when the pool's wait ends, in TypeScript
+  after 10 seconds.
 
 ## Relation to the stream of cases
 

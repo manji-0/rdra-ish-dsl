@@ -3,7 +3,7 @@ import * as domain from "./domain.ts";
 import * as dto from "./dto.ts";
 import type { openTestDb } from "./service/db.ts";
 
-declare const process: { readonly env: { readonly [name: string]: string | undefined } };
+declare const process: { readonly env: { readonly [name: string]: string | undefined }; readonly exit: (code: number) => never };
 
 type Database = ReturnType<typeof openTestDb>;
 
@@ -158,6 +158,15 @@ async function route(db: Database, method: string, path: string, body: string, a
     case "POST orders pay": {
       if (fault("pay_unwritten")) {
         return domain.unwritten("Pay");
+      }
+      if (fault("pay_never_answers")) {
+        return new Promise<Answer>(() => {});
+      }
+      if (fault("pay_ends_the_process")) {
+        process.exit(0);
+      }
+      if (fault("pay_leaves_a_rejection")) {
+        void Promise.reject(new Error("mail server down"));
       }
       const said = await (fault("pay_cancels") ? cancel(db, id) : pay(db, id));
       return !said.ok && fault("pay_error_200") ? { ok: true, value: { status: 200, body: said.error.code } } : said;

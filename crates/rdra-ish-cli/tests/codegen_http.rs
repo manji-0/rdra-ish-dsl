@@ -458,6 +458,25 @@ fn a_mistake_in_a_typescript_handler_fails_the_run() {
         all.contains("; stopped at a function that is not written: PayApi "),
         "{all}"
     );
+
+    // Node ends with 0 when only a promise that nothing settles is left.
+    let (ok, all) = rdra(&dir, &check, "pay_never_answers");
+    assert!(!ok, "{all}");
+    assert!(all.contains("/pay is not answered within 10 s"), "{all}");
+    // The stores have passed by then, which is not the reason.
+    let (ok, all) = rdra(&dir, &check, "pay_leaves_a_rejection");
+    assert!(!ok, "{all}");
+    let thrown = all.lines().find(|l| l.contains("the service threw at"));
+    assert!(
+        thrown.is_some_and(|l| l.ends_with("mail server down")),
+        "{all}"
+    );
+    let (ok, all) = rdra(&dir, &check, "pay_ends_the_process");
+    assert!(!ok, "{all}");
+    assert!(
+        all.contains("the run ended before the HTTP check printed its result"),
+        "{all}"
+    );
 }
 
 #[test]
@@ -477,6 +496,34 @@ fn a_mistake_in_the_lines_of_a_typescript_request_fails_the_run() {
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
     ts_finds_each(&dir, &LINE_FAULTS);
+}
+
+#[test]
+fn a_use_case_may_have_a_name_of_the_typescript_check() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = ts_project_of("ticket", "ts-names");
+    let model = dir.join("model/ticket.rdra");
+    let rename = |from: &str, to: &str| {
+        for (before, after) in [
+            ("usecase ", " "),
+            ("Member, ", ")"),
+            ("BucBuy, ", ")"),
+            ("creates(", ","),
+            ("invokes(", ","),
+        ] {
+            let of = |name: &str| format!("{before}{name}{after}");
+            replace(&model, &of(from), &of(to));
+        }
+    };
+    rename("Register", "Unwritten");
+    generate(&dir);
+    typed(&dir);
+    rename("Unwritten", "ConformHttp");
+    let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+    assert!(!ok, "{all}");
+    assert!(all.contains("the name `conformHttp`, which"), "{all}");
 }
 
 /// [`finds_each`] in TypeScript: the check itself for the first mistake alone, since each would run

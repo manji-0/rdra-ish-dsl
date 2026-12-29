@@ -726,6 +726,11 @@ pub(super) fn port_name(domain: &DomainModel) -> String {
     name(domain, "ServicePort")
 }
 
+/// The name of the TypeScript function that stands in for one nobody has written.
+pub(super) fn unwritten_name(domain: &DomainModel) -> String {
+    super::ts::fn_name(&name(domain, "Unwritten"))
+}
+
 /// The service layer of `domain`: `None` for a model with no contract to run.
 pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
     let port = domain.port.as_ref().filter(|p| !p.methods.is_empty())?;

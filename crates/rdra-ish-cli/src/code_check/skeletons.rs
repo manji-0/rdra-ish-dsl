@@ -421,6 +421,7 @@ fn http_sender(t: &Target<'_>) -> Option<(PathBuf, Skeleton)> {
         let from = normalize(&t.path(file)).parent()?.to_path_buf();
         let module = |path: &Path| super::ts::specifier(&from, &normalize(&t.path(path)));
         http::ts::sender(
+            t.generated.domain.as_ref()?,
             &module(t.target.harness_file()),
             &module(t.target.dto.as_ref()?),
             &module(&t.target.skeletons.as_ref()?.join("db.ts")),
