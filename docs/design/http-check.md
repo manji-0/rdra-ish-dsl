@@ -4,7 +4,7 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: steps 1 and 2 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+Status: steps 1 to 3 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
 settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
@@ -115,15 +115,16 @@ the columns computed from them. A new row is found by not having been there befo
 Beside each row the call names, the store holds another of its entity where the rules allow one. The traces hold one row of an
 entity in most states, and a handler that takes any row, or changes all, would pass them.
 
-Three kinds of call are not sent:
+Two kinds of call are not sent:
 
-- One whose answer depends on a value of the service's own, which a condition compares with another value: a correct service may run
-  the call or refuse it.
 - One that the model refuses for what no row shows, such as a new row with the id of a deleted one.
 - One that has a time equal to `now` under `>=`, `<`, `==` or `!=`, unless the service sets its clock to `now`. Some milliseconds pass before the
   service reads its clock, and these comparisons change their answer then; `>` and `<=` keep it.
 
 The coverage statement counts them by reason, and names each API that has no call.
+
+A call whose answer depends on a value of the service's own, by a condition or a `@range` on it, has two right answers: a correct service
+runs it, or refuses it for that condition. The case names those refusals, and the run counts the calls that got one.
 
 ### What the answer has to be
 
@@ -150,10 +151,12 @@ DTO refuses has the code `request`, so a framework that answers it with 422 is o
 ### Values that differ
 
 The traces use the smallest values that reach each pattern, so two fields often hold the same one, and a field that is
-ignored goes unseen. The HTTP check needs, for each API, one call that runs in which every field of the request holds a value unlike
+ignored goes unseen. The HTTP check needs, for each API, a call that runs in which every field of the request holds a value unlike
 the default and unlike the other fields of its type. The model has to say what such a call does.
-`codegen --replay` already follows a call with values of the caller's own through the model, and is the first
-thing to try. Until this works, the statement of a run has to say that an ignored field can pass.
+The generated functions, run on whole rows, say it: `http/vary.rs` starts from a call of the traces that runs, and changes one
+value after the other to one that the call still runs with. A second call starts from the last field, so two fields that have only two
+values between them, such as those of an enum, differ in one of the calls. Where it finds none, the statement of the run says that an ignored
+field can pass.
 
 ## What it does not show
 
@@ -178,7 +181,7 @@ Each step is a pull request that is useful by itself.
 1. Rust: requests from the traces, the status and the rows. The prototype found 7 of the 10 mistakes with these.
    Done: the generated check finds 8 in the ticket service of its test, whose traces order two tickets in some calls.
 2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
-3. Values that differ, for the tenth.
+3. Values that differ, for the tenth. Done.
 4. Requests with several rows.
 5. TypeScript and Go.
 

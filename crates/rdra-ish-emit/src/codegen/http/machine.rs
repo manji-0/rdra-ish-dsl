@@ -58,7 +58,7 @@ pub(super) enum Verdict {
 }
 
 /// Why a call is refused, as the `dto` file words the default answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Refusal {
     pub kind: &'static str,
     pub status: u16,
@@ -118,6 +118,30 @@ impl<'a> Machine<'a> {
     /// field) does in a store that holds `rows`. `late` takes the clock to be a little past the
     /// time the call names.
     pub fn run(&self, m: &PortMethod, rows: &[Row], args: &[Arg], late: bool) -> Verdict {
+        self.run_open(m, rows, args, late).0
+    }
+
+    /// [`Self::run`], with the refusals by conditions that hang on a value of the service's own: a
+    /// correct service may answer one of them in place of the verdict.
+    pub fn run_open(
+        &self,
+        m: &PortMethod,
+        rows: &[Row],
+        args: &[Arg],
+        late: bool,
+    ) -> (Verdict, Vec<Refusal>) {
+        let mut open = Vec::new();
+        (self.follow(m, rows, args, late, &mut open), open)
+    }
+
+    fn follow(
+        &self,
+        m: &PortMethod,
+        rows: &[Row],
+        args: &[Arg],
+        late: bool,
+        maybe: &mut Vec<Refusal>,
+    ) -> Verdict {
         let fns = self.fns(m);
         let Some(first) = fns.first() else {
             return Verdict::Unknown;
@@ -178,9 +202,9 @@ impl<'a> Machine<'a> {
             event: self.event(f, &args[event..inputs]),
             late,
             elems: std::cell::RefCell::new(vec![0; f.elems.len()]),
-            read: std::cell::Cell::default(),
+            own: std::cell::Cell::default(),
         };
-        call.run()
+        call.run(maybe)
     }
 
     fn event(&self, f: &FnDecl, args: &[Arg]) -> BTreeMap<String, Arg> {
@@ -241,13 +265,12 @@ struct Call<'c, 'a> {
     late: bool,
     /// The place in `rows` of each row a quantifier binds, while its body is evaluated.
     elems: std::cell::RefCell<Vec<usize>>,
-    /// Whether the condition under evaluation has read a value the model knows, and one that the
-    /// service picks itself.
-    read: std::cell::Cell<(bool, bool)>,
+    /// Whether the condition under evaluation has read a value that the service picks itself.
+    own: std::cell::Cell<bool>,
 }
 
 impl Call<'_, '_> {
-    fn run(&self) -> Verdict {
+    fn run(&self, maybe: &mut Vec<Refusal>) -> Verdict {
         let invalid = || {
             let detail = "the arguments do not fit together".to_string();
             Verdict::Refused(Refusal::of("InvalidArgument", 400, detail))
@@ -260,20 +283,19 @@ impl Call<'_, '_> {
             }
         }
         for c in &self.f.conditions {
-            self.read.set((false, false));
+            self.own.set(false);
             let holds = self.eval(&c.expr);
+            let refusal = || Refusal {
+                kind: "Rejected",
+                status: 422,
+                code: c.id.clone(),
+                detail: c.label.clone(),
+            };
             if holds == Some(false) {
-                return Verdict::Refused(Refusal {
-                    kind: "Rejected",
-                    status: 422,
-                    code: c.id.clone(),
-                    detail: c.label.clone(),
-                });
+                return Verdict::Refused(refusal());
             }
-            // One on a value of the service's own alone holds: the service picks one that fits.
-            // One that compares it with another value may do either.
-            if holds.is_none() && self.read.get() == (true, true) {
-                return Verdict::Unknown;
+            if holds.is_none() && self.own.get() {
+                maybe.push(refusal());
             }
         }
         if self.f.locals.iter().any(|l| self.local(l).is_none()) {
@@ -300,9 +322,7 @@ impl Call<'_, '_> {
     }
 
     fn noted(&self, value: Val) -> Val {
-        let (known, own) = self.read.get();
-        let is_own = value == Val::Unknown;
-        self.read.set((known || !is_own, own || is_own));
+        self.own.set(self.own.get() || value == Val::Unknown);
         value
     }
 

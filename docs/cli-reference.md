@@ -1341,6 +1341,14 @@ The answer has to be:
 | The model refuses it | The one of [the refusal](./codegen.md#the-dtos-of-an-api): 404, 409 or 422 | Unchanged |
 | The model runs it | 200 to 299 | The model's. A column that the service fills itself, such as an id or a total, is compared by null or not null alone, and one with `@on_update` or `@version` not at all |
 
+A condition or a `@range` on a value the service picks itself, such as a total that has to be within the credit of the account,
+has no answer in the model. Such a call may run, or be refused for that condition with the rows unchanged. The run counts the
+refused ones by API, and names an API of which no call ran:
+
+```text
+  http: 7 calls that run, 8 refused and 0 without a caller, through 2 APIs; refused for a value of the service's own, which the model cannot tell: PartyApi 2
+```
+
 The body of a call that runs has to be the DTO of the `response`. Each field that `maps_field` ties to a column has to equal the
 stored value of the row the call creates, changes or deletes, the values the service fills itself too: the new id, the total.
 A field the DTO does not mark `@null` has to be there, and a `Money` or `Decimal` has to be a text, as in
@@ -1367,13 +1375,16 @@ and `codegen --code` prints the same lines:
   http: 498 calls that run, 213 refused and 6 without a caller, through 7 APIs
     no call of KeepApi: add maps_field(KeepApi.id, Booking.id)
     only refused calls, so a handler that refuses each passes: LeaveApi
-    one value in every call that runs, so a handler that ignores it passes: AddShowRequest.title
+    one value in every call that runs, so a handler that ignores it passes: RoomRequest.floor
 ```
+
+For each API up to two more calls hold values unlike each other and unlike the ones of the traces, such as `3.25` for a price, and two
+different rows where the use case takes two of one entity. Two fields with the same two values to choose from hold each other's in the
+second call. So a field that the handler ignores, rounds or swaps shows. Where no
+such call runs, the lines name the fields that hold one value, or the same one.
 
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 
-- One whose answer hangs on a value the service picks itself, such as a total that a condition compares with the credit of
-  the account.
 - One that the model refuses for what no row shows, such as the id of a deleted row.
 - One whose answer changes in the moment after `now`. Set `SETS_CLOCK` in the file to `true` when `send` makes
   `request.now` the current time of the service.

@@ -159,7 +159,7 @@ fn number(word: Option<&str>) -> usize {
     word.and_then(|w| w.parse().ok()).unwrap_or_default()
 }
 
-fn run(machine: &Machine<'_>, m: &PortMethod, rows: &[Row], args: &[String]) -> Verdict {
+pub(super) fn run(machine: &Machine<'_>, m: &PortMethod, rows: &[Row], args: &[String]) -> Verdict {
     let args: Vec<Arg> = args.iter().map(|a| Arg::known(a)).collect();
     machine.run(m, rows, &args, false)
 }

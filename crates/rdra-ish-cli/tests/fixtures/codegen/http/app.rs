@@ -142,6 +142,7 @@ fn register(db: &mut Database, body: &str) -> Answer {
     let request: dto::RegisterRequest = read(body)?;
     let email = request.email;
     let out = execute_register(db, member().into(), |_, _| {
+        let email = if fault("email_fixed") { Sensitive::new("s@example.com".to_string()) } else { email };
         Ok::<_, RegisterError>(RegisterValues { account_id: None, account_email: email })
     })
     .map_err(failed)?;
@@ -151,13 +152,16 @@ fn register(db: &mut Database, body: &str) -> Answer {
 fn add_show(db: &mut Database, body: &str) -> Answer {
     let request: dto::AddShowRequest = read(body)?;
     let (mut price, mut stock) = (request.price, request.stock);
+    if fault("cents_dropped") {
+        price = price.as_str().split('.').next().unwrap().parse().unwrap();
+    }
     if fault("price_and_stock_swapped") {
-        (price, stock) = (stock.to_string().parse().unwrap(), price.as_str().parse().unwrap());
+        (price, stock) = (stock.to_string().parse().unwrap(), price.as_str().split('.').next().unwrap().parse().unwrap());
     }
     let out = execute_add_show(db, organizer().into(), |_, _| {
         Ok::<_, AddShowError>(AddShowValues {
             show_id: None,
-            show_title: request.title,
+            show_title: if fault("title_fixed") { "s".to_string() } else { request.title },
             show_price: price,
             show_stock: stock,
         })
@@ -185,7 +189,7 @@ fn place_order(db: &mut Database, body: &str, account: i64) -> Answer {
             order_id: None,
             order_quantity: quantity,
             // A total is the service's own: the model says nothing of it.
-            order_total: "12.50".parse().unwrap(),
+            order_total: if fault("total_negative") { "-1" } else { "12.50" }.parse().unwrap(),
             order_note: note,
             order_pay_by: time(3_600),
         })
