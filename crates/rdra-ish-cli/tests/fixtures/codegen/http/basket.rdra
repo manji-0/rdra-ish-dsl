@@ -1,0 +1,69 @@
+// An order of several lines, each of which takes its quantity from the stock of its own product.
+// expect check: ok
+// expect verify: ok
+actor Customer "Customer"
+actor Clerk "Clerk"
+business Shop "Shop"
+buc BucSell "Sell"
+belongs(BucSell, Shop)
+
+entity Product "Product" {
+  id: Int @pk @generated(identity)
+  stock: Int @default(0)
+}
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  note: String(1..50) @null
+  status: Enum(placed, paid) @default(placed) @end(paid)
+}
+entity OrderLine "Order line" {
+  id: Int @pk @generated(identity)
+  qty: Int @range(1..1000)
+  text: String(1..20)
+}
+relate(OrderLine, Order, N:1)
+relate(OrderLine, Product, N:1)
+
+usecase ReceiveProduct "Receive a new product"
+usecase PlaceOrder "Place an order"
+usecase Pay "Pay"
+performs(Clerk, ReceiveProduct)
+performs(Customer, PlaceOrder)
+performs(Customer, Pay)
+contains(BucSell, ReceiveProduct)
+contains(BucSell, PlaceOrder)
+contains(BucSell, Pay)
+
+creates(ReceiveProduct, Product)
+chooses(ReceiveProduct, Product.stock)
+creates(PlaceOrder, Order)
+chooses(PlaceOrder, Order.note)
+creates(PlaceOrder, OrderLine).many()
+chooses(PlaceOrder, OrderLine.qty)
+updates(PlaceOrder, Product)
+sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
+transitions(Pay, Order.status, placed -> paid)
+
+dto LineRequest "Line" {
+  product: Int
+  qty: Int @range(1..1000)
+  text: String(1..20)
+}
+dto OrderRequest "Order" {
+  note: String(1..50) @null
+  lines: List(LineRequest, 1..10)
+}
+dto OrderResponse "Order" {
+  id: Int
+  note: String(1..50) @null
+}
+maps_field(LineRequest.product, OrderLine.product_id)
+maps_field(LineRequest.qty, OrderLine.qty)
+maps_field(LineRequest.text, OrderLine.text)
+maps_field(OrderRequest.note, Order.note)
+maps_field(OrderResponse.id, Order.id)
+maps_field(OrderResponse.note, Order.note)
+api PlaceOrderApi "Place an order" method POST path "/orders" auth bearer
+request(PlaceOrderApi, OrderRequest)
+response(PlaceOrderApi, OrderResponse)
+invokes(PlaceOrder, PlaceOrderApi)

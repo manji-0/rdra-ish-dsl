@@ -5,7 +5,9 @@
 use rdra_ish_core::SemanticModel;
 
 use super::super::conformance::fuzzed;
-use super::super::ir::{Assigned, Field, FieldType, FnDecl, Limit, OutKind, RowIds, Scalar};
+use super::super::ir::{
+    Assigned, Field, FieldType, FnDecl, Limit, OutKind, PortMethod, RowIds, Scalar,
+};
 use super::machine::{open, Machine, Row, Verdict, NULL};
 use super::plan::{Goes, Plan};
 use super::walk::{self, clashes, Step};
@@ -52,7 +54,7 @@ fn vary<'a>(
     last_first: bool,
 ) -> (usize, Step<'a>) {
     let runs = |step: &Step<'_>, args: &[String]| {
-        super::is_read(machine, plan, args)
+        super::is_read(machine, plan, args, &[])
             && match walk::run(machine, step.method, &step.rows, args) {
                 Verdict::Runs(after) => {
                     clashes(model, machine, &after).is_none() && in_order(model, machine, &after)
@@ -96,7 +98,7 @@ fn vary<'a>(
     for _ in 0..2 {
         left.retain(|k| {
             let i = rows.len() + k;
-            let tries = values(machine, plan, *k);
+            let tries = values(machine, plan.method, *k);
             // The fields that have had their turn keep theirs.
             let unlike = |text: &String| {
                 let mut others = inputs.iter().map(|k| rows.len() + k);
@@ -133,14 +135,14 @@ fn vary<'a>(
     (changed, step)
 }
 
-/// The values to try for the `k`th input of the method, the ones unlike a default first.
-fn values(machine: &Machine<'_>, plan: &Plan<'_>, k: usize) -> Vec<String> {
-    let input = &plan.method.inputs[k];
+/// The values to try for the `k`th input of `method`, the ones unlike a default first.
+pub(super) fn values(machine: &Machine<'_>, method: &PortMethod, k: usize) -> Vec<String> {
+    let input = &method.inputs[k];
     // The slots whose ids keep the limits of the column.
-    if let Some(ids) = ids(machine, plan, &input.name) {
+    if let Some(ids) = ids(machine, method, &input.name) {
         return (3..10).map(|slot| ids.at(slot)).collect();
     }
-    let fractions: &[&str] = match scale(machine, plan, &input.name) {
+    let fractions: &[&str] = match scale(machine, method, &input.name) {
         0 => &[""],
         1 => &[".5", ""],
         _ => &[".25", ".75", ""],
@@ -162,7 +164,7 @@ fn values(machine: &Machine<'_>, plan: &Plan<'_>, k: usize) -> Vec<String> {
 }
 
 /// Whether each range that `no_overlap` reads starts before it ends: a database refuses others.
-fn in_order(model: &SemanticModel, machine: &Machine<'_>, rows: &[Row]) -> bool {
+pub(super) fn in_order(model: &SemanticModel, machine: &Machine<'_>, rows: &[Row]) -> bool {
     model.no_overlaps.iter().all(|rule| {
         let entity = machine.entity(&model.entities[rule.entity].id);
         (rows.iter().filter(|row| Some(row.entity) == entity)).all(|row| {
@@ -180,7 +182,7 @@ fn in_order(model: &SemanticModel, machine: &Machine<'_>, rows: &[Row]) -> bool 
 /// The columns that an input is written to, with the type of their row.
 fn written<'m>(
     machine: &'m Machine<'_>,
-    plan: &'m Plan<'_>,
+    method: &'m PortMethod,
     input: &'m str,
 ) -> impl Iterator<Item = (&'m str, &'m Field)> {
     let of_fn = move |f: &'m FnDecl| {
@@ -193,12 +195,12 @@ fn written<'m>(
             (fields.iter().filter(move |(_, a)| given(a))).map(move |(column, _)| (ty, column))
         })
     };
-    machine.fns(plan.method).into_iter().flat_map(of_fn)
+    machine.fns(method).into_iter().flat_map(of_fn)
 }
 
 /// The ids of the rows an input gives the key of; `None` for any other input.
-fn ids(machine: &Machine<'_>, plan: &Plan<'_>, input: &str) -> Option<RowIds> {
-    let (ty, column) = written(machine, plan, input).next()?;
+fn ids(machine: &Machine<'_>, method: &PortMethod, input: &str) -> Option<RowIds> {
+    let (ty, column) = written(machine, method, input).next()?;
     let e = (machine.port.entities.iter()).find(|e| super::is_row_type(machine.domain, e, ty))?;
     let part = e.key.parts.iter().position(|p| p.wire == column.wire)?;
     let ids = match e.key.parts.len() {
@@ -210,8 +212,8 @@ fn ids(machine: &Machine<'_>, plan: &Plan<'_>, input: &str) -> Option<RowIds> {
 
 /// How many digits after the point every column an input is written to keeps: 0 for one that is no
 /// `Money` or `Decimal`, or whose columns do not say.
-fn scale(machine: &Machine<'_>, plan: &Plan<'_>, input: &str) -> u32 {
-    let scales = written(machine, plan, input).map(|(_, column)| {
+fn scale(machine: &Machine<'_>, method: &PortMethod, input: &str) -> u32 {
+    let scales = written(machine, method, input).map(|(_, column)| {
         let decimal = matches!(
             column.ty,
             FieldType::Scalar(Scalar::Money | Scalar::Decimal)

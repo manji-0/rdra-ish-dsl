@@ -30,7 +30,7 @@ pub(super) struct Said {
 }
 
 /// What the response of `api` says of the rows of the call that `fns` run, and the fields that the
-/// check does not compare.
+/// check does not compare. A call may take more than one row of the entities `several`.
 pub(super) fn said(
     model: &SemanticModel,
     domain: &DomainModel,
@@ -38,6 +38,7 @@ pub(super) fn said(
     boundary: &ApiBoundaryModel,
     api: &ApiDecl,
     fns: &[&FnDecl],
+    several: &[&str],
 ) -> (Vec<Said>, Vec<String>) {
     let dto = match api.response.as_slice() {
         [] => return (Vec::new(), Vec::new()),
@@ -57,7 +58,7 @@ pub(super) fn said(
         let mut rows = columns.iter().filter_map(|(entity, column)| {
             let e = port.entities.iter().find(|e| e.entity == *entity)?;
             let at = e.columns.iter().position(|c| c.wire == *column)?;
-            let of = row_of(domain, e, fns)?;
+            let of = row_of(domain, e, fns).filter(|_| !several.contains(entity))?;
             alike(domain, of_dto, &e.columns[at]).then_some((e, at, of))
         });
         let (Some((e, at, of)), None) = (rows.next(), rows.next()) else {

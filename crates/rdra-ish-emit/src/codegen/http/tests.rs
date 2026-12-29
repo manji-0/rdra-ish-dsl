@@ -497,3 +497,98 @@ invokes(MoveOver, MoveApi)
     );
     assert!(!covers.contains("swaps them"), "{covers}");
 }
+
+const ORDERS: &str = r#"
+actor Buyer "Buyer"
+actor Clerk "Clerk"
+business Shop "Shop"
+buc Sell "Sell"
+belongs(Sell, Shop)
+entity Customer "Customer" { id: Int @pk @generated(identity) credit: Int @default(0) }
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  total: Int @default(0)
+  version: Int @version
+}
+entity Line "Line" { no: Int @pk(order_id, no) amount: Int note: String(1..9) @null }
+relate(Order, Customer, N:1)
+relate(Line, Order, N:1)
+usecase Join "Join"
+usecase Place "Place"
+performs(Clerk, Join)
+performs(Buyer, Place)
+contains(Sell, Join)
+contains(Sell, Place)
+creates(Join, Customer)
+chooses(Join, Customer.credit)
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.no)
+chooses(Place, Line.amount)
+sets(Place, Order.total == Order.total + Line.amount)
+condition WithinCredit "The total is within the credit"
+holds(WithinCredit, Order.total <= Customer.credit)
+applies_to(WithinCredit, Place)
+dto LineIn "Line" { no: Int amount: Int note: String(1..9) @null }
+dto OrderIn "Order" { lines: List(LineIn, 1..3) }
+dto OrderOut "Order" { id: Int total: Int amount: Int }
+maps_field(LineIn.no, Line.no)
+maps_field(LineIn.amount, Line.amount)
+maps_field(LineIn.note, Line.note)
+maps_field(OrderOut.id, Order.id)
+maps_field(OrderOut.total, Order.total)
+maps_field(OrderOut.amount, Line.amount)
+api PlaceApi "Place" method POST path "/orders" auth bearer
+request(PlaceApi, OrderIn)
+response(PlaceApi, OrderOut)
+invokes(Place, PlaceApi)
+"#;
+
+/// A list of the request becomes the call and a step for each further item, with the answer after
+/// the last one: the rows of all of them, or the refusal of one.
+#[test]
+fn a_request_holds_several_rows() {
+    let cases = cases_from(ORDERS);
+    let bodies = |answer: &str| -> Vec<(String, Vec<serde_json::Value>)> {
+        (cases.text.split("\nH ").skip(1))
+            .filter(|case| case.trim_end().lines().last().unwrap().starts_with(answer))
+            .map(|case| {
+                let body = case.lines().find_map(|l| l.strip_prefix("B ")).unwrap();
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                (case.to_string(), body["lines"].as_array().unwrap().clone())
+            })
+            .collect()
+    };
+    let runs = bodies("C");
+    assert!(runs.iter().any(|(_, l)| l.len() == 3), "{}", cases.text);
+    for (case, lines) in &runs {
+        let rows = case.lines().filter(|l| l.starts_with("E Line "));
+        assert_eq!(rows.count(), lines.len(), "{case}");
+        let total: i64 = lines.iter().map(|l| l["amount"].as_i64().unwrap()).sum();
+        let order = case.lines().find(|l| l.starts_with("E Order + ")).unwrap();
+        assert!(order.starts_with(&format!("E Order + {total} ")), "{case}");
+    }
+    let over = bodies("X Rejected 422 WithinCredit");
+    assert!(over.iter().any(|(_, l)| l.len() > 1), "{}", cases.text);
+    let covers = cases.coverage.join("\n");
+    assert!(!covers.contains("so a handler that"), "{covers}");
+    // A line of the response holds one of several values.
+    assert!(covers.contains("OrderOut.amount"), "{covers}");
+    assert!(!covers.contains("OrderOut.total"), "{covers}");
+
+    let one = cases_from(&ORDERS.replace("List(LineIn, 1..3)", "List(LineIn, 1..1)"));
+    let covers = one.coverage.join("\n");
+    assert!(
+        covers.contains("so a handler that takes the first alone passes: PlaceApi"),
+        "{covers}"
+    );
+    // The fields of one row beside each other, and no list.
+    let none = ORDERS
+        .replace("request(PlaceApi, OrderIn)", "request(PlaceApi, LineIn)")
+        .replace("dto OrderIn \"Order\" { lines: List(LineIn, 1..3) }", "");
+    let covers = cases_from(&none).coverage.join("\n");
+    assert!(
+        covers.contains("since the request has no list for them: PlaceApi"),
+        "{covers}"
+    );
+}

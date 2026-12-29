@@ -1383,6 +1383,12 @@ different rows where the use case takes two of one entity. Two fields with the s
 second call. So a field that the handler ignores, rounds or swaps shows. Where no
 such call runs, the lines name the fields that hold one value, or the same one.
 
+A use case with `creates(..).many()` creates several rows in one call, so its request has a list:
+`lines: List(OrderLineRequest, 1..10)`, with a `maps_field` from the fields of `OrderLineRequest` to the columns of the row.
+The check sends such an API requests of up to three items: unlike each other, two that are equal, and ones whose last item the
+model refuses, which has to leave no row at all. A list that starts at more items, `4..10`, gets as many. A response is not
+compared in a field about the items, since it does not say of which.
+
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 
 - One that the model refuses for what no row shows, such as the id of a deleted row.
@@ -1395,7 +1401,7 @@ Where no API can be called, the run says so in the warning `CodeHttpUncalled`, a
 Each API with an `auth` other than `none` gets one call again without a caller. An API with no `auth` in the model does not, and
 the coverage names it.
 
-A pass says nothing yet of a request with several lines, or of the body of a refusal ([the design](./design/http-check.md)). The calls are in `<traces>_http.txt` beside the traces, a generated file
+A pass says nothing yet of the body of a refusal ([the design](./design/http-check.md)). The calls are in `<traces>_http.txt` beside the traces, a generated file
 that `fresh` compares.
 
 #### Generated stores
