@@ -251,3 +251,61 @@ fn every_target_of_a_second_lifecycle_column_is_run() {
         );
     }
 }
+
+/// What `codegen --conformance` says of the traces of `source` at `states` states.
+fn coverage_at(name: &str, source: &str, states: &str) -> String {
+    let dir = scratch(name);
+    let model = dir.join("model.rdra");
+    std::fs::write(&model, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args([
+            "codegen",
+            "--lang",
+            "ts",
+            "--conformance-states",
+            states,
+            "-o",
+        ])
+        .arg(dir.join("domain.ts"))
+        .arg("--conformance")
+        .arg(dir.join(TRACES))
+        .arg(&model)
+        .output()
+        .expect("runs rdra-ish");
+    assert!(output.status.success(), "{}", text(&output));
+    text(&output)
+}
+
+/// Where the BFS stops at its cap over the numbers `check` runs at, the traces take fewer numbers
+/// before they give up a row or the refused calls, and say so.
+#[test]
+fn traces_take_fewer_numbers_before_they_stop_at_the_cap() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    let whole = coverage_at("numbers-whole", &source, "262144");
+    assert!(whole.contains("(Item=2, Line=2), Int 0..5\n"), "{whole}");
+    let fewer = coverage_at("numbers-fewer", &source, "500");
+    for part in [
+        "(Item=2, Line=2), Int 0..1 (the model was checked at 0..5, where the BFS stops at its cap)",
+        "BFS: complete",
+    ] {
+        assert!(fewer.contains(part), "{part}: {fewer}");
+    }
+    assert!(!fewer.contains("never run"), "{fewer}");
+}
+
+/// A range too small for a use case to run in is not taken: `Bulk` asks for 3 or more.
+#[test]
+fn traces_keep_the_numbers_a_use_case_asks_for() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap()
+        + "usecase Bulk \"Bulk\"\nupdates(Bulk, Item)\nsets(Bulk, Item.stock == 0)\n\
+           condition Many \"Many\"\nholds(Many, Item.stock >= 3)\napplies_to(Many, Bulk)\n";
+    let stopped = coverage_at("numbers-kept", &source, "500");
+    assert!(stopped.contains("Int 0..5\n"), "{stopped}");
+    assert!(
+        stopped.contains("BFS: stopped at its cap of 500 states"),
+        "{stopped}"
+    );
+    let fewer = coverage_at("numbers-enough", &source, "20000");
+    assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+    assert!(!fewer.contains("never run"), "{fewer}");
+}

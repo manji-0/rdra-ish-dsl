@@ -141,6 +141,12 @@ impl CallCone {
         self.states.is_empty()
     }
 
+    /// The covered actions that run from some state of the cone.
+    pub fn runs(&self) -> BTreeSet<ActId> {
+        let ran = self.edges.iter().map(|e| self.call(e).0);
+        ran.filter(|a| self.own.contains(a)).collect()
+    }
+
     pub fn own(&self) -> impl Iterator<Item = ActId> + '_ {
         self.own.iter().copied()
     }
@@ -788,6 +794,13 @@ impl Walker<'_, '_> {
 
     fn cover(&mut self) -> Result<(), WalkFault> {
         let cones = self.cones;
+        let roots: Vec<Vec<u32>> = (cones.cones.iter())
+            .map(|cone| {
+                cone.reached()
+                    .filter(|s| cone.parent[*s as usize] == Some(None))
+                    .collect()
+            })
+            .collect();
         let mut here: Option<(State, Vec<Option<u32>>)> = None;
         loop {
             let plan = match &here {
@@ -798,13 +811,7 @@ impl Walker<'_, '_> {
                 None => None,
             };
             let Some((ci, _, path)) = plan else {
-                let roots = |c: usize| -> Vec<u32> {
-                    let cone = &cones.cones[c];
-                    cone.reached()
-                        .filter(|s| cone.parent[*s as usize] == Some(None))
-                        .collect()
-                };
-                let Some((ci, root, _)) = self.nearest(&roots) else {
+                let Some((ci, root, _)) = self.nearest(&|c| roots[c].clone()) else {
                     return Ok(());
                 };
                 let state = cones.initial(&cones.cones[ci], root);

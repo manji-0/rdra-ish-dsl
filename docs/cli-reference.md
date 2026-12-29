@@ -393,8 +393,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
   with them, and alone in a table with no `probe`. An `OK` at `build` says nothing of a binary, a
   handler, or a file they do not reach.
 - Each trace runs on a fresh store: the harness calls `new` once per trace, which
-  on the clinic-ops sample at the default `conformance_states` is more than a hundred
-  thousand times (the counts are in [Costs](./codegen.md#costs)), and `seed` empties the store before
+  on the clinic-ops sample is 517 times (the counts are in [Costs](./codegen.md#costs)), and `seed` empties the store before
   it stores the trace's rows. Make `new` cheap: share one database and let `seed` clear it, rather than
   open or migrate one per call. Migrations, and data an earlier version of the service
   stored, are outside what the check runs.
@@ -472,8 +471,9 @@ there. A decimal with fewer digits than the number, such as `Decimal(2, 0)`, sti
 number: the generated stores' own test tables hold it, a table of yours may refuse it.
 A passing run means bounded conformance: under H1 to H5, the safety rules the model verified
 over tracked columns hold for runs driven through the port, with at most that many rows
-created per entity. It does not mean the service is equivalent to the model. When a BFS
-stopped at its cap, the `BFS` line says `stopped at its cap of <N> states for <use cases>`,
+created per entity. It does not mean the service is equivalent to the model. Where a BFS would stop at
+its cap, the traces take fewer numbers than `check` did, and the `bound:` line says so. When a BFS
+stopped at its cap even so, the `BFS` line says `stopped at its cap of <N> states for <use cases>`,
 the traces try no refused call of those use cases but the `NotFound` calls on rows that do not
 exist, and stderr gets `warning[CodeCoverageIncomplete]`: a service that runs a
 call the model refuses passes such a suite. The same warning names untried refusals and
@@ -1024,7 +1024,7 @@ OneTransaction = "../service/src/db.rs"
 | `domain` | The file `codegen` writes for the language. |
 | `adapter` | In place of `domain`: the [model adapter](#the-model-adapter) (`codegen --adapter`). Needs `traces`. `fresh` then compares only this file, the traces, and the probe, so the project may rename and edit the domain code it took. |
 | `traces` | The conformance traces. With it, `domain` also holds the conformance port and harness (`--conformance`). |
-| `conformance_states` | `--conformance-states` of the traces. Default `262144`. |
+| `conformance_states` | `--conformance-states` of the traces. Default `262144`. Past it the traces take fewer numbers ([The bounds](./codegen.md#what-it-rests-on)). |
 | `harness` | A file for the part of `domain` that only tests run: the conformance port and harness, and the tests of the service layer. See [The harness in its own file](./codegen.md#the-harness-in-its-own-file). Needs `domain` and `traces`. Go: in the directory of `domain`, not a `_test.go`. |
 | `probe` | The file `codegen --code` (or `--probe`) writes: one line per use case stating that `service` implements its contract (`<UseCase>UseCase`). Rust: a file under the service crate's `tests/`. TypeScript: a `.ts` file in the project; `codegen --code` also writes `tsconfig.rdra.json` in `root`. Go: a `_test.go` in the service's package directory (`package <svc>_test`). `build` needs it. |
 | `service` | The type that implements the contracts. Rust: its path, `svc::service::Service`. TypeScript: its file relative to `rdra.toml`, `#`, and the exported type, `../web/src/order_service.ts#OrderService`. Go: `<import path>.<Type>`. |

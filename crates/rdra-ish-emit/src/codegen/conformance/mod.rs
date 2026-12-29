@@ -21,8 +21,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
-    ActId, ActionOrigin, Bounds, CallCones, CallRules, Domain, EntId, Param, ParamRole, State,
-    StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
+    ActId, ActionOrigin, Bounds, CallCone, CallCones, CallRules, Domain, EntId, Param, ParamRole,
+    State, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
 use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::SemanticModel;
@@ -786,6 +786,9 @@ pub struct Traces {
     /// The entities with another count, as ` (Task=2)`, or nothing.
     pub more_rows: String,
     pub int_max: u8,
+    /// The top of the range the model was checked at, more than `int_max` where the BFS is
+    /// complete only at fewer numbers.
+    pub checked_int_max: u8,
     /// The state cap of each cone's BFS.
     pub cap: usize,
     /// The actions whose call takes one existing row, first: the calls an `X` row tries. Each
@@ -1135,26 +1138,74 @@ pub fn traces(
     cap: usize,
     header: &[String],
 ) -> Result<Traces, CodegenError> {
-    let bounds = trace_bounds(model, checked);
-    let out = traces_at(model, domain, cap, header, &bounds)?;
-    if !out.complete && bounds != *checked {
-        // A second row of those entities is worth less than the refused calls, which only a
-        // complete run can name.
-        let one = traces_at(model, domain, cap, header, checked)?;
-        if one.complete {
-            return Ok(one);
+    let rows = trace_bounds(model, checked);
+    let mut wide = BTreeSet::new();
+    let complete = |runs: &BTreeSet<String>, complete: bool| {
+        wide.clone_from(runs);
+        complete
+    };
+    if let Some(out) = traces_at(model, domain, cap, header, &rows, complete)? {
+        return Ok(out);
+    }
+    // A complete run tries the refused calls, which one stopped at its cap cannot name, so it is
+    // worth more than the larger numbers or the second row the stopped one has. The numbers go
+    // first: the values of the columns multiply, and the second row tells one row from another.
+    let mut fewer = vec![&rows];
+    if rows != *checked {
+        fewer.push(checked);
+    }
+    for (i, rows) in fewer.into_iter().enumerate() {
+        let mut best: Option<Traces> = None;
+        for int_max in 1..=checked.int_max {
+            let bounds = Bounds {
+                int_max,
+                ..rows.clone()
+            };
+            if i == 0 && int_max == checked.int_max {
+                break;
+            }
+            let mut capped = false;
+            let keeps = |runs: &BTreeSet<String>, complete: bool| {
+                capped = !complete;
+                complete && runs.is_superset(&wide)
+            };
+            let out = traces_at(model, domain, cap, header, &bounds, keeps)?;
+            if capped {
+                break;
+            }
+            // A condition that asks for a larger number leaves a use case out.
+            let Some(mut out) = out else { continue };
+            out.checked_int_max = checked.int_max;
+            let large = out.patterns + out.refused_patterns > ENOUGH_PATTERNS;
+            if !large || best.is_none() {
+                best = Some(out);
+            }
+            if large {
+                break;
+            }
+        }
+        if let Some(best) = best {
+            return Ok(best);
         }
     }
-    Ok(out)
+    let any = traces_at(model, domain, cap, header, &rows, |_, _| true)?;
+    Ok(any.expect("the stopped run is taken too"))
 }
 
+/// The patterns after which a complete run at fewer numbers takes no more of them: each is a
+/// call or two of the service, which over a database takes milliseconds.
+const ENOUGH_PATTERNS: usize = 2_000;
+
+/// The traces at `bounds`, unless `take` leaves them: it gets the use cases that run there and
+/// whether every BFS ended below the cap.
 fn traces_at(
     model: &SemanticModel,
     domain: &DomainModel,
     cap: usize,
     header: &[String],
     bounds: &Bounds,
-) -> Result<Traces, CodegenError> {
+    take: impl FnOnce(&BTreeSet<String>, bool) -> bool,
+) -> Result<Option<Traces>, CodegenError> {
     let port = domain
         .port
         .as_ref()
@@ -1183,6 +1234,12 @@ fn traces_at(
         }
     }
     let cones = ts.call_cones(&rules, cap);
+    let runs = (cones.cones().iter().flat_map(CallCone::runs))
+        .map(|a| ts.actions()[a.index()].name.clone())
+        .collect();
+    if !take(&runs, cones.cones().iter().all(|c| c.complete)) {
+        return Ok(None);
+    }
     let walk = cones.walk(&rules).map_err(walk_fault)?;
     let capped: BTreeSet<&str> = (cones.cones().iter())
         .filter(|c| !c.complete)
@@ -1199,6 +1256,7 @@ fn traces_at(
         instances: bounds.instances.get(),
         more_rows: bounds.per_entity_note(),
         int_max: bounds.int_max,
+        checked_int_max: bounds.int_max,
         cap,
         ..Traces::default()
     };
@@ -1366,7 +1424,7 @@ fn traces_at(
     }
     text.push_str(&body);
     out.text = text;
-    Ok(out)
+    Ok(Some(out))
 }
 
 fn joined(args: &[String]) -> String {
@@ -2098,11 +2156,12 @@ impl<'a> Cx<'a> {
     }
 
     /// The columns, as `Entity.column`, that the code lets go below 0, and past the top of the
-    /// Int range the model was checked at: by a `@range`, or a ceiling `[code.ceilings]` raises.
+    /// Int range the traces explore: by a `@range`, or a ceiling, which is the top of the range the
+    /// model was checked at where `[code.ceilings]` raises none.
     fn past_checked(&self) -> (Vec<String>, Vec<String>) {
         let top = i64::from(self.ts.bounds.int_max);
         let raised = (self.domain.ceilings().into_iter())
-            .filter(|c| c.value() > c.top)
+            .filter(|c| c.value() > top)
             .map(|c| c.key())
             .chain(self.domain.ranges_where(|(_, max)| max > top))
             .collect();

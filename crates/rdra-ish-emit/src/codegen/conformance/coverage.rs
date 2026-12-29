@@ -25,8 +25,18 @@ impl Traces {
         )];
         let rows = if self.instances == 1 { "row" } else { "rows" };
         lines.push(format!(
-            "  bound: {} {rows} created per entity{}, Int 0..{}",
-            self.instances, self.more_rows, self.int_max
+            "  bound: {} {rows} created per entity{}, Int 0..{}{}",
+            self.instances,
+            self.more_rows,
+            self.int_max,
+            if self.int_max < self.checked_int_max {
+                format!(
+                    " (the model was checked at 0..{}, where the BFS stops at its cap)",
+                    self.checked_int_max
+                )
+            } else {
+                String::new()
+            }
         ));
         let cones = plural(self.cones, "cone");
         lines.push(if self.complete {
@@ -89,8 +99,21 @@ impl Traces {
         }
         if self.untried.past_ceiling > 0 {
             lines.push(format!(
-                "  calls past a raised ceiling: {} not tried (the model, checked at Int 0..{}, refuses them; [code.ceilings] or a @range lets the code run them)",
-                self.untried.past_ceiling, self.int_max
+                "  calls past {}: {} not tried ({})",
+                if self.int_max < self.checked_int_max {
+                    "the explored range"
+                } else {
+                    "a raised ceiling"
+                },
+                self.untried.past_ceiling,
+                if self.int_max < self.checked_int_max {
+                    format!(
+                        "the traces hold no number past {}, and the code goes further",
+                        self.int_max
+                    )
+                } else {
+                    format!("the model, checked at Int 0..{}, refuses them; [code.ceilings] or a @range lets the code run them", self.int_max)
+                }
             ));
         }
         if self.seeded > 0 {
@@ -190,6 +213,7 @@ mod tests {
             interleavings: 2,
             instances: 1,
             int_max: 5,
+            checked_int_max: 5,
             cap: 4096,
             ..Traces::default()
         }

@@ -842,8 +842,15 @@ the model (a cone). Each stops at `--conformance-states` states
 The `# bounds:` line of a traces file is `check`'s line; the cap shows in the summary
 `codegen` prints and in the `BFS:` line of a run. An entity with a key to itself
 (`relate(Task, Task, N:1).optional()`) has two rows in the traces, so that a row's parent can be
-another row; it has one when the second would take a BFS past the cap. The `bound:` line of a
-run names such entities.
+another row. The `bound:` line of a run names such entities.
+
+Where a BFS would stop at the cap, the traces take fewer numbers: the values of several `Int` columns
+multiply, so an order with a price, a stock and a quantity can pass any cap at `0..5`. They
+keep the largest range at which every BFS ends below the cap and every use case still runs, up to about
+2,000 patterns, and give up the second row only when no range is small enough. The `bound:` line
+then says both ranges, such as `Int 0..1 (the model was checked at 0..5, where the BFS stops at its cap)`.
+A complete run at fewer numbers tries every refused call, which a run stopped at its cap cannot. What
+the service does with a larger number is for [tests of its own](./extending-generated-code.md#before-production).
 
 ### What the types enforce
 
@@ -929,8 +936,8 @@ of `OneTransaction`.
 - **Use cases with no function.** They are left out of the traces; the `left out` line names
   them.
 
-No sample reaches the cap at the default. If one of your models does, raise
-`conformance_states` and run `codegen --code` again.
+No sample reaches the cap at the default. A model whose BFS stops there even at `Int 0..1` gets the
+`CodeCoverageIncomplete` warning: raise `conformance_states` and run `codegen --code` again.
 
 ### Costs
 
