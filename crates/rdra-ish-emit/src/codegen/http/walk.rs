@@ -406,7 +406,7 @@ fn other(
     let mut rows = rows.to_vec();
     let mut twin = rows[at].clone();
     // Past the rows a trace makes, and in the limits of the column.
-    twin.texts[column] = (40..60)
+    twin.texts[column] = (5..10)
         .map(|slot| ids.at(slot))
         .find(|id| !(rows.iter()).any(|r| r.entity == twin.entity && r.texts[column] == *id))?;
     let place = rows.len();
