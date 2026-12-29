@@ -1071,7 +1071,7 @@ impl Printer for Rust<'_> {
 
     fn store(&self, e: &EntityStore<'_>, about: &str) -> String {
         let cx = super::rust::cx(self.domain).expect("a skeleton is of a service");
-        let hold = super::hold_note(e, &format!("`hold_{}`", snake(&e.port.entity)));
+        let hold = super::hold_note(e, &format!("`{}`", super::rust::hold(e)));
         let note = match hold.is_empty() {
             true => String::new(),
             false => format!("//{hold}\n"),

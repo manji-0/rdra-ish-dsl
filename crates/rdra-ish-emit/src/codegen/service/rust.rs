@@ -1764,7 +1764,7 @@ fn read(e: &EntityStore<'_>) -> String {
 }
 
 /// `hold_<entity>`, which keeps rows from being added below a row.
-fn hold(e: &EntityStore<'_>) -> String {
+pub(super) fn hold(e: &EntityStore<'_>) -> String {
     format!("hold_{}", noun(&e.port.entity))
 }
 

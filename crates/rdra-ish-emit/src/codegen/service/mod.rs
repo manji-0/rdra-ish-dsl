@@ -894,7 +894,7 @@ fn or(names: &[&str]) -> String {
 /// them out ([`EntityStore::guarded`], [`EntityStore::whole`]).
 fn joins_doc(alone: bool) -> &'static str {
     match alone {
-        true => " A condition depends on there being no more: keep new rows out too until then, by a lock on the table, or run every transaction at SERIALIZABLE.",
+        true => " A condition can depend on there being no more: keep new rows out until the transaction ends too, by a lock on the table, or run every transaction at SERIALIZABLE.",
         false => "",
     }
 }
@@ -903,7 +903,7 @@ fn joins_doc(alone: bool) -> &'static str {
 /// one it may leave out.
 fn hold_note(e: &EntityStore<'_>, hold: &str) -> String {
     match e.hold {
-        true => format!(" Write {hold} too, or run every transaction at SERIALIZABLE: without either, two calls at one time can break a condition of the model."),
+        true => format!(" Write {hold} too, or run every transaction at SERIALIZABLE: without either, two calls at one time can break a condition of the model, or each wait for the other."),
         false => String::new(),
     }
 }
