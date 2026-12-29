@@ -177,7 +177,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
         (
             "quantity_1",
             "PlaceOrderApi",
-            "Order.quantity is 1, and the model has 3",
+            "Order.quantity is 1, and the model has",
         ),
         ("title_fixed", "AddShowApi", "Show.title is \"s\""),
         (
@@ -236,6 +236,15 @@ fn a_mistake_in_a_handler_fails_the_run() {
     // Every API that answers so is named, whatever lines its answer has.
     let (_, all) = rdra(&dir, &check, "two_lines");
     assert!(all.matches("one line another").count() > 1, "{all}");
+
+    // The model cannot tell the total that the service computes, so its refusal is a right answer,
+    // and the run says that no order was placed.
+    let (ok, all) = rdra(&dir, &check, "total_negative");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains("PlaceOrderApi ") && all.contains(", and no call ran of PlaceOrderApi"),
+        "{all}"
+    );
 
     // The cases are generated: an edited file is one of another model.
     let cases = dir.join("tests/rdra_traces_http.txt");

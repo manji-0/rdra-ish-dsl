@@ -270,6 +270,7 @@ struct ConfHttpCase {
     before: Vec<String>,
     after: Vec<String>,
     said: Vec<String>,
+    maybe: Vec<String>,
 }
 
 /// Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
@@ -295,8 +296,10 @@ pub fn conform_http<Port: ConformancePort>(
     }
     let mut case = ConfHttpCase::default();
     let mut faults: ::std::collections::BTreeMap<String, String> = ::std::collections::BTreeMap::new();
+    let mut own: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     let mut unwritten: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     let mut called: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
+    let mut ran: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     let (mut runs, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize);
     let mut at_clock: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     for (n, line) in lines {
@@ -316,6 +319,7 @@ pub fn conform_http<Port: ConformancePort>(
             "B" => case.body = Some(rest.to_string()),
             "R" => case.before.push(rest.to_string()),
             "E" => case.after.push(rest.to_string()),
+            "M" => case.maybe.push(rest.to_string()),
             "A" => case.said.push(rest.to_string()),
             "C" | "X" => {
                 let case = ::core::mem::take(&mut case);
@@ -338,13 +342,18 @@ pub fn conform_http<Port: ConformancePort>(
                         let fault = fault.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
                         faults.insert(case.api, fault);
                     }
-                    Ok(()) => {
-                        called.insert(case.api);
+                    Ok(false) => {
+                        called.insert(case.api.clone());
+                        *own.entry(case.api).or_insert(0) += 1;
+                    }
+                    Ok(true) => {
+                        called.insert(case.api.clone());
                         if answer == Some("caller") {
                             callerless += 1;
                         } else if answer.is_some() {
                             refused += 1;
                         } else {
+                            ran.insert(case.api);
                             runs += 1;
                         }
                     }
@@ -369,20 +378,28 @@ pub fn conform_http<Port: ConformancePort>(
     if !at_clock.is_empty() {
         line.push_str(&format!("; not sent, since SETS_CLOCK is false: {}", each(&at_clock)));
     }
+    if !own.is_empty() {
+        line.push_str(&format!("; refused for a value of the service's own, which the model cannot tell: {}", each(&own)));
+        let never: Vec<&str> = own.keys().filter(|api| !ran.contains(*api)).map(String::as_str).collect();
+        if !never.is_empty() {
+            line.push_str(&format!(", and no call ran of {}", never.join(", ")));
+        }
+    }
     if !unwritten.is_empty() {
         line.push_str(&format!("; stopped at a function that is not written: {}", each(&unwritten)));
     }
     Ok(line)
 }
 
-/// Sends one request: `answer` is what the model refuses it with, none for a call it runs.
+/// Sends one request: `answer` is what the model refuses it with, none for a call it runs. Whether
+/// the service answers so, and not with a refusal that a value of its own may cause.
 fn conf_http_case<Port: ConformancePort>(
     port: &mut Port,
     case: &ConfHttpCase,
     answer: Option<&str>,
     status: &impl ::core::ops::Fn(u16, &str, &str) -> u16,
     send: &impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     // Whole seconds, which every database stores as they are.
     let now = ::std::time::SystemTime::now()
         .duration_since(::std::time::UNIX_EPOCH)
@@ -418,7 +435,21 @@ fn conf_http_case<Port: ConformancePort>(
     if !said.is_empty() {
         said = format!(" {said}");
     }
+    let unchanged = || match conf_http_changed(&before, &after) {
+        Some(entity) => Err(format!("is answered {is}, but changes the rows of {entity}")),
+        None => Ok(()),
+    };
+    let refused_as = |refusal: &str| {
+        let mut words = refusal.splitn(3, ' ');
+        let mut word = || words.next().unwrap_or_default();
+        let (given, code, detail) = (word(), word(), word());
+        is == status(given.parse().unwrap_or_default(), code, detail)
+    };
+    let own = case.maybe.iter().any(|refusal| refused_as(refusal));
     let Some(answer) = answer else {
+        if own {
+            return unchanged().map(|()| false);
+        }
         if !(200..300).contains(&is) {
             return Err(format!("is answered {is}{said}, and the model runs the call"));
         }
@@ -426,6 +457,7 @@ fn conf_http_case<Port: ConformancePort>(
         return match conf_http_rows(&after, &want)? {
             Some(why) => Err(format!("is answered {is}, but {why}")),
             None => conf_http_body(&before, &after, &case.said, &response.body, now)
+                .map(|()| true)
                 .map_err(|why| format!("is answered {is}, but {why}")),
         };
     };
@@ -448,13 +480,13 @@ fn conf_http_case<Port: ConformancePort>(
             (is == want, format!("the model refuses the call: {want}, {code} ({detail})"))
         }
     };
+    if !fits && own {
+        return unchanged().map(|()| false);
+    }
     if !fits {
         return Err(format!("is answered {is}{said}, and {wanted}"));
     }
-    match conf_http_changed(&before, &after) {
-        Some(entity) => Err(format!("is answered {is}, but changes the rows of {entity}")),
-        None => Ok(()),
-    }
+    unchanged().map(|()| true)
 }
 
 /// Compares what the body says of the rows, a line of `said` for each, with the store.
@@ -644,6 +676,7 @@ fn conf_http_end(from: &str) -> Option<usize> {
 }
 
 /// Whether two times are of one second: a database may keep fewer digits than the service has.
+#[allow(dead_code)]
 fn conf_http_same_second(a: &str, b: &str) -> bool {
     conf_http_second(a).is_some_and(|a| conf_http_second(b) == Some(a))
 }

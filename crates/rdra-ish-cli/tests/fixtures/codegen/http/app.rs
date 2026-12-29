@@ -189,7 +189,7 @@ fn place_order(db: &mut Database, body: &str, account: i64) -> Answer {
             order_id: None,
             order_quantity: quantity,
             // A total is the service's own: the model says nothing of it.
-            order_total: "12.50".parse().unwrap(),
+            order_total: if fault("total_negative") { "-1" } else { "12.50" }.parse().unwrap(),
             order_note: note,
             order_pay_by: time(3_600),
         })

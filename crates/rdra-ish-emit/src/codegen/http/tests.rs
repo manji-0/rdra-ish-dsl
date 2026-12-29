@@ -261,9 +261,9 @@ creates(Mail, Letter)
     case_with(&cases_from(&raised).text, "KeepApi", "C");
 }
 
-/// What a request does not decide is no case: a correct service may answer either way.
+/// What a request does not decide has two right answers, or is no case.
 #[test]
-fn a_call_that_hangs_on_what_no_request_says_is_not_sent() {
+fn a_call_that_hangs_on_what_no_request_says_is_not_held_to_one_answer() {
     // The fee is the service's own, and the room has what it is compared with.
     let capped = BOOKING
         .replace(
@@ -286,14 +286,10 @@ applies_to(InCap, Book)
         "{}",
         cases.text
     );
-    let covers = cases.coverage.join("\n");
+    let booked = case_with(&cases.text, "BookApi", "C");
     assert!(
-        covers.contains("calls that hang on a value the service picks itself"),
-        "{covers}"
-    );
-    assert!(
-        covers.contains("only refused calls, so a handler that refuses each passes: BookApi"),
-        "{covers}"
+        booked.contains("\nM 422 InCap The fee is within the cap\n"),
+        "{booked}"
     );
 
     // The key of a deleted row is taken in the model, and no row says so.
@@ -461,7 +457,8 @@ fn a_call_has_values_unlike_each_other() {
     let moves = format!(
         "{BOOKING}{}",
         r#"
-entity Move "Move" { id: Int @pk @generated(identity) low: Int @range(1..1) high: Int @range(1..1) }
+variation Size "Size" { small "S" big "B" }
+entity Move "Move" { id: Int @pk @generated(identity) low: Int @range(1..1) high: Int @range(1..1) first: Money(8, 2) last: Money(8, 2) wide: Size tall: Size }
 relate(Move, Room, N:1).role(from)
 relate(Move, Room, N:1).role(to)
 usecase MoveOver "Move over"
@@ -469,27 +466,34 @@ performs(Guest, MoveOver)
 creates(MoveOver, Move)
 chooses(MoveOver, Move.low)
 chooses(MoveOver, Move.high)
-dto MoveRequest "Move" { from: String to: String low: Int high: Int }
+dto MoveRequest "Move" { from: String to: String low: Int high: Int first: Money(8, 2) last: Money(8, 2) @check(last >= first) wide: Size tall: Size }
 api MoveApi "Move" method POST path "/moves"
 request(MoveApi, MoveRequest)
 maps_field(MoveRequest.from, Move.from_code)
 maps_field(MoveRequest.to, Move.to_code)
 maps_field(MoveRequest.low, Move.low)
 maps_field(MoveRequest.high, Move.high)
+maps_field(MoveRequest.first, Move.first)
+maps_field(MoveRequest.last, Move.last)
+maps_field(MoveRequest.wide, Move.wide)
+maps_field(MoveRequest.tall, Move.tall)
 invokes(MoveOver, MoveApi)
 "#
     );
     let cases = cases_from(&moves);
-    let apart = (cases.text.split("\nH MoveApi").skip(1)).any(|case| {
-        let body = case.lines().find_map(|l| l.strip_prefix("B ")).unwrap();
-        let body: serde_json::Value = serde_json::from_str(body).unwrap();
-        case.contains("\nC") && body["from"] != body["to"]
-    });
-    assert!(apart, "{}", cases.text);
-    // These two have one value each.
+    let sent: Vec<serde_json::Value> = (cases.text.split("\nH MoveApi").skip(1))
+        .filter(|case| case.contains("\nC"))
+        .map(|case| case.lines().find_map(|l| l.strip_prefix("B ")).unwrap())
+        .map(|body| serde_json::from_str(body).unwrap())
+        .collect();
+    for (a, b) in [("from", "to"), ("first", "last"), ("wide", "tall")] {
+        assert!(sent.iter().any(|s| s[a] != s[b]), "{a}: {}", cases.text);
+    }
+    // These two have one value each. The rest take several, the lower end of a pair too.
     let covers = cases.coverage.join("\n");
     assert!(
-        covers.contains("swaps them passes: MoveRequest.low and MoveRequest.high"),
+        covers.contains("ignores it passes: MoveRequest.low, MoveRequest.high\n"),
         "{covers}"
     );
+    assert!(!covers.contains("swaps them"), "{covers}");
 }

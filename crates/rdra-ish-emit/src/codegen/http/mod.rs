@@ -107,6 +107,8 @@ struct Case {
     left: Vec<(String, String)>,
     body: Option<String>,
     answer: Answer,
+    /// What the service may refuse it with instead, for a value of its own.
+    maybe: Vec<Refusal>,
     /// It holds only where the service's clock is at the time of the request.
     clock: bool,
 }
@@ -234,6 +236,7 @@ pub fn cases(
                         caller: None,
                         left: Vec::new(),
                         answer: Answer::NoCaller,
+                        maybe: Vec::new(),
                         ..case.clone()
                     };
                     write_case(&mut out.text, &machine, &plan, step, &case);
@@ -251,7 +254,8 @@ pub fn cases(
         let places = places(&machine, &plan);
         let mut alike: BTreeSet<(usize, usize)> = (0..places.len())
             .flat_map(|b| (0..b).map(move |a| (a, b)))
-            .filter(|(a, b)| places[*a].2 == places[*b].2)
+            // One value of the call may go to two places.
+            .filter(|(a, b)| places[*a].2 == places[*b].2 && places[*a].1 != places[*b].1)
             .collect();
         for i in kept {
             let (step, case, text) = &found[i];
@@ -291,7 +295,10 @@ pub fn cases(
         }
         let pairs = (0..places.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
         for (a, b) in pairs.filter(|pair| alike.contains(pair)) {
-            swapped.push(format!("{} and {}", places[a].0, places[b].0));
+            // A field with one value is named above already.
+            if ![a, b].iter().all(|i| constant.contains(&places[*i].0)) {
+                swapped.push(format!("{} and {}", places[a].0, places[b].0));
+            }
         }
     }
     let uncalled = (out.uncalled.iter()).map(|(api, why)| format!("no call of {api}: {why}"));
@@ -448,14 +455,15 @@ fn case(
         }
         args.push(arg);
     }
-    let verdict = machine.run(plan.method, &step.rows, &args, false);
-    let later = machine.run(plan.method, &step.rows, &args, true);
-    let clock = verdict != later;
+    let now = machine.run_open(plan.method, &step.rows, &args, false);
+    let clock = now != machine.run_open(plan.method, &step.rows, &args, true);
+    let (verdict, maybe) = now;
     let answer = if !is_read(machine, plan, &step.args) {
         Answer::NotRead
     } else {
         match (verdict, &step.refused) {
-            (Verdict::Runs(mut rows), None) => {
+            // With another value of its own the service runs a call that the traces refuse for it.
+            (Verdict::Runs(mut rows), refused) if refused.is_none() || !maybe.is_empty() => {
                 renewed(model, machine, step, &mut rows);
                 Answer::Runs(rows)
             }
@@ -516,6 +524,10 @@ fn case(
         caller: plan.caller.clone(),
         left,
         body,
+        maybe: match answer {
+            Answer::Runs(_) | Answer::Refused { .. } => maybe,
+            _ => Vec::new(),
+        },
         answer,
         clock,
     })
@@ -604,24 +616,28 @@ fn part_text(
 
 /// What a request carries: per field and parameter its name, the part of an argument it is, and
 /// its type as the wire has it.
-fn places(machine: &Machine<'_>, plan: &Plan<'_>) -> Vec<(String, plan::Part, Scalar)> {
+fn places<'d>(machine: &Machine<'d>, plan: &Plan<'d>) -> Vec<(String, plan::Part, FieldType)> {
+    let is = |scalar: Scalar| match scalar {
+        Scalar::Money | Scalar::Decimal => FieldType::Scalar(Scalar::Decimal),
+        other => FieldType::Scalar(other),
+    };
     let params = (plan.api.path_params.iter().zip(&plan.params)).map(|(param, at)| {
         let ty = machine.domain.scalar(part_type(machine, plan, *at));
         (
             format!("{}.{}", plan.api.id, param.name),
             *at,
-            ty.unwrap_or(Scalar::String),
+            is(ty.unwrap_or(Scalar::String)),
         )
     });
     let fields = plan.request.into_iter().flat_map(|dto| {
         (dto.fields.iter().zip(&plan.fields)).filter_map(|(field, at)| {
-            // An enum refuses the value of another, and two Bools take turns in the traces.
-            let of_enum = matches!(field.field.ty, FieldType::Enum(_));
-            (!of_enum).then_some((
-                format!("{}.{}", dto.id, field.field.wire),
-                (*at)?,
-                field.wire,
-            ))
+            let at = (*at)?;
+            // An enum refuses the value of another.
+            let ty = match part_type(machine, plan, at) {
+                FieldType::Enum(name) => FieldType::Enum(name.clone()),
+                _ => is(field.wire),
+            };
+            Some((format!("{}.{}", dto.id, field.field.wire), at, ty))
         })
     });
     params.chain(fields).collect()
@@ -804,7 +820,7 @@ fn json(text: &str) -> String {
 }
 
 /// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `R` the rows
-/// before it, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
+/// before it, `M` a refusal it may get instead, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
 /// refusal.
 fn write_case(
     out: &mut String,
@@ -830,6 +846,9 @@ fn write_case(
     }
     for row in &step.rows {
         out.push_str(&format!("R {}\n", now.row(machine, row)));
+    }
+    for r in &case.maybe {
+        out.push_str(&format!("M {} {} {}\n", r.status, r.code, r.detail));
     }
     match &case.answer {
         Answer::Runs(rows) => {
