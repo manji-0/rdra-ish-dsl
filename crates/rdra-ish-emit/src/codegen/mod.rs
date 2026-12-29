@@ -276,7 +276,7 @@ pub fn generate_all(
         match options.lang {
             Lang::Rust => http::rust::add(&domain, port, &mut code)?,
             Lang::TypeScript => http::ts::add(&domain, port, &mut code)?,
-            Lang::Go => {}
+            Lang::Go => http::go::add(&domain, port, &mut code)?,
         }
     }
     Ok(Generated {
@@ -399,12 +399,14 @@ pub struct ProbeBinding {
 #[derive(Clone, Debug)]
 pub struct HttpBinding {
     /// The file that sends the requests, from the probe's directory: in TypeScript its specifier.
+    /// Empty in Go, whose probe is of one package with it.
     pub file: String,
-    /// The cases, from the build directory.
+    /// The cases, from the build directory; in Go from the probe's.
     pub cases: String,
-    /// The module of the DTOs; empty in TypeScript, whose probe names none.
+    /// The module of the DTOs, in Go its import path; empty in TypeScript, whose probe names none.
     pub dto: String,
-    /// The database of the service `port` holds; in TypeScript a new one, for a port of its own.
+    /// The database of the service `port` holds; in TypeScript a new one, for a port of its own, and
+    /// in Go the port that holds it.
     pub database: String,
 }
 

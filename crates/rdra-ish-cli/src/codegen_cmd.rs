@@ -926,18 +926,29 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
-                if name == "go" && target.http_test.is_some() {
-                    bail!(
-                        "[code.{name}] in {}: `http_test` is for [code.rust] and [code.ts] only",
-                        shown(&manifest.path)
-                    );
-                }
                 let ext = if name == "rust" { "rs" } else { name };
                 if (target.http_test.as_ref())
                     .is_some_and(|file| file.extension().is_none_or(|e| e != ext))
                 {
                     bail!(
                         "[code.{name}] in {}: `http_test` names no .{ext} file, such as `../tests/support/http.{ext}`: `codegen --code` writes it once",
+                        shown(&manifest.path)
+                    );
+                }
+                // Go compiles a test file with the package of its directory.
+                let beside = |file: &Path| {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    // `go` leaves out a file whose name starts so.
+                    let read = name.ends_with("_test.go") && !name.starts_with(['_', '.']);
+                    let at =
+                        |file: &Path| crate::code_check::ts::normal(&manifest.dir().join(file));
+                    read && (target.probe.as_ref()).is_some_and(|probe| {
+                        at(file).parent() == at(probe).parent() && at(file) != at(probe)
+                    })
+                };
+                if name == "go" && target.http_test.as_deref().is_some_and(|f| !beside(f)) {
+                    bail!(
+                        "[code.go] in {}: `http_test` names no `_test.go` file in the directory of `probe`, such as `../service/http_test.go`: `codegen --code` writes it once, and the probe calls it",
                         shown(&manifest.path)
                     );
                 }

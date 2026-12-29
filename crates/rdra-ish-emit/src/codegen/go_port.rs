@@ -296,6 +296,7 @@ pub(super) fn probe(
     if conformance.is_some() {
         let (context, strings) = match &binding.stores {
             Some(_) if domain.keeps_stores() => ("\t\"context\"\n", "\t\"strings\"\n"),
+            _ if binding.http.is_some() => ("", "\t\"strings\"\n"),
             _ => ("", ""),
         };
         let text = reads.as_ref().map_or("", |check| &check.text);
@@ -309,8 +310,10 @@ pub(super) fn probe(
         ));
     }
     let dom_spec = (!same).then(|| (binding.module.as_str(), format!("{dom} ")));
+    let http = conformance.and(binding.http.as_ref());
+    let dto = http.map(|http| (http.dto.as_str(), "rdraDto ".to_string()));
     imports.push_str(&super::go::import_group(
-        dom_spec.into_iter().chain([(svc_import, String::new())]),
+        (dom_spec.into_iter().chain(dto)).chain([(svc_import, String::new())]),
     ));
     w.line(&imports);
     let receiver = format!("(*{svc}.{ty})");
@@ -344,15 +347,34 @@ pub(super) fn probe(
                     )
                 });
                 format!(
-                    "\n\tif path != {} {{\n\t\treturn\n\t}}\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}\n\tt.Log(\"{STORES_OK}\"){reads}",
-                    string_literal(traces),
+                    "\n\t// Each store by itself.\n\twrong := {dom}.{}(context.Background(), {db})\n\tfor _, w := range wrong {{\n\t\tif strings.Contains(w, {}) {{\n\t\t\treturn\n\t\t}}\n\t}}\n\tif len(wrong) > 0 {{\n\t\tt.Fatal(strings.Join(wrong, \"\\n\") + \"\\n{STORES_REPORT}\" + wrong[0])\n\t}}\n\tt.Log(\"{STORES_OK}\"){reads}",
                     super::service::check_name(domain),
                     string_literal(STORES_UNWRITTEN)
                 )
             })
             .unwrap_or_default();
+        let of_model = format!(
+            "\n\tif path != {} {{\n\t\treturn\n\t}}",
+            string_literal(traces)
+        );
+        // The check of the stores returns where they are not written, and the one after it runs.
+        let (stores, after) = match (http, stores.is_empty()) {
+            (Some(http), empty) => {
+                let by_itself = match empty {
+                    true => String::new(),
+                    false => format!("\n\nfunc rdraCheckStores(t *testing.T) {{{stores}\n}}"),
+                };
+                let call = if empty { "" } else { "\n\trdraCheckStores(t)" };
+                (
+                    format!("{of_model}{call}\n\trdraCheckHttp(t)"),
+                    format!("{by_itself}\n\n{}", http_check(domain, &dom, http)),
+                )
+            }
+            (None, true) => (String::new(), String::new()),
+            (None, false) => (format!("{of_model}{stores}"), String::new()),
+        };
         w.line(&format!(
-            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine()){stores}\n}}",
+            "// {CONFORMANCE_TEST} drives a fresh service per trace along the model's traces\n// ({traces}): `rdra-ish check --code=run` runs it.\nfunc {CONFORMANCE_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv(\"{TRACES_ENV}\"); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\treport, err := {dom}.Conform(func() {dom}.ConformancePort {{ return {new} }}, string(traces))\n\tif err != nil {{\n\t\tt.Fatal(\"rdra-ish conformance: \" + err.Error())\n\t}}\n\tt.Logf(\"ok %d traces, %d calls, %d refusals, %d interleavings\", report.Traces, report.Calls, report.Refusals, report.Interleavings)\n\tt.Log(report.UnimplementedLine()){stores}\n}}{after}",
             string_literal(traces)
         ));
     }
@@ -366,6 +388,31 @@ pub(super) fn probe(
         probe.text.pop();
     }
     Some(probe)
+}
+
+/// The function that sends the calls of the model to the service's handlers. A package of the
+/// project may have any name, so its own names start with `rdra`.
+fn http_check(domain: &DomainModel, dom: &str, http: &super::HttpBinding) -> String {
+    r#"// rdraCheckHttp sends the calls of the model through the handlers.
+func rdraCheckHttp(t *testing.T) {
+	rdraCases, rdraErr := os.ReadFile({cases})
+	if rdraErr != nil {
+		t.Fatal(rdraErr)
+	}
+	rdraStatus := func(status int, code, detail string) int {
+		return httpStatus(rdraDto.ApiRefusal{Status: status, Code: code, Detail: detail})
+	}
+	rdraSent, rdraFaults := {dom}.ConformHttp(func() {dom}.{port} { return {db}.{port} }, string(rdraCases), httpSetsClock, rdraStatus, httpSend)
+	if len(rdraFaults) > 0 {
+		t.Fatal("{report}\n" + strings.Join(rdraFaults, "\n"))
+	}
+	t.Log(rdraSent)
+}"#
+    .replace("{cases}", &string_literal(&http.cases))
+    .replace("{dom}", dom)
+    .replace("{db}", &http.database)
+    .replace("{port}", &super::service::port_name(domain))
+    .replace("{report}", super::http::HTTP_REPORT)
 }
 
 /// `skeletons`: with the service layer, whose check of the stores reads decimals too.
@@ -1026,7 +1073,7 @@ fn print_key_reader(domain: &DomainModel, id: &str, out: &mut String) {
 }
 
 /// An expression that reads the next value of `confA` as `ty`.
-fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+pub(super) fn parse(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
     parse_wrapped(domain, ty, nullable, false)
 }
 
@@ -1073,7 +1120,7 @@ fn scalar_parse(s: Scalar, t: &str) -> String {
 }
 
 /// [`text`] as the harness compares it: a decimal number by its value.
-fn compared(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
+pub(super) fn compared(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
     if let FieldType::Id(name) = ty {
         if let Some(parts) = domain.id_parts(name) {
             return parts

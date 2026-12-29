@@ -141,9 +141,12 @@ fn print_row(domain: &DomainModel, e: &PortEntity, out: &mut String) {
             true => format!("{place}.as_ref()"),
             false => format!("Some(&{place})"),
         };
-        let same = match column.ty {
+        let same = match &column.ty {
             FieldType::Scalar(Scalar::DateTime) => {
                 "|a, b| conf_http_same_second(a.as_str(), b.as_str())"
+            }
+            FieldType::Id(id) if domain.id_repr(id) == Scalar::DateTime => {
+                "|a, b| conf_http_same_second(a.0.as_str(), b.0.as_str())"
             }
             _ => "|_, _| false",
         };
@@ -327,7 +330,8 @@ pub fn conform_http<Port: ConformancePort>(
                     }
                     Err(why) => {
                         let body = case.body.as_ref().map_or(String::new(), |b| format!(" with {b}"));
-                        let fault = format!("{fault}{}: {} {}{body} {why} (case at line {})", case.api, case.method, case.path, n + 1);
+                        let said = conf_http_times(&format!("{}{body}", case.path), conf_http_now());
+                        let fault = format!("{fault}{}: {} {said} {why} (case at line {})", case.api, case.method, n + 1);
                         // One line, whatever the service says.
                         let fault = fault.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
                         faults.insert(case.api, fault);
@@ -390,10 +394,7 @@ fn conf_http_case<Port: ConformancePort>(
     status: &impl ::core::ops::Fn(u16, &str, &str) -> u16,
     send: &impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
 ) -> Result<bool, String> {
-    // Whole seconds, which every database stores as they are.
-    let now = ::std::time::SystemTime::now()
-        .duration_since(::std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let now = conf_http_now();
     let mut rows = StoreSnapshot::default();
     for line in &case.before {
         let line = conf_http_times(line, now);
@@ -663,6 +664,13 @@ fn conf_http_end(from: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// The current time in whole seconds, which every database stores as they are.
+fn conf_http_now() -> i64 {
+    ::std::time::SystemTime::now()
+        .duration_since(::std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 /// Whether two times are of one second: a database may keep fewer digits than the service has.

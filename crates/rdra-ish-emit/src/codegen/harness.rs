@@ -70,7 +70,7 @@ fn go(domain: &str, harness: &str) -> (String, String) {
         );
     };
     let (imports, body) = rest.split_once("\n)\n").unwrap_or((rest, ""));
-    let used = |text: &str| {
+    let used = |text: &str, without: &[&str]| {
         let names: BTreeSet<&str> = words(text, false)
             .into_iter()
             .filter(|w| w.next == Some('.'))
@@ -79,7 +79,7 @@ fn go(domain: &str, harness: &str) -> (String, String) {
         let kept: String = (imports.lines())
             .filter(|l| {
                 let path = l.trim().trim_matches('"');
-                names.contains(path.rsplit('/').next().unwrap_or(path))
+                !without.contains(&path) && names.contains(path.rsplit('/').next().unwrap_or(path))
             })
             .map(|l| format!("{l}\n"))
             .collect();
@@ -90,8 +90,9 @@ fn go(domain: &str, harness: &str) -> (String, String) {
         }
     };
     (
-        format!("{head}{}{body}", used(body)),
-        format!("{TITLE}\n{package}\n{}\n{harness}", used(harness)),
+        // A variable of the domain file can have the name of a package: `time` for a row of `Time`.
+        format!("{head}{}{body}", used(body, &super::http::go::OWN)),
+        format!("{TITLE}\n{package}\n{}\n{harness}", used(harness, &[])),
     )
 }
 
@@ -305,7 +306,7 @@ mod tests {
 
     #[test]
     fn a_go_harness_has_its_own_imports() {
-        let code = "// Head.\npackage domain\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc A(ctx context.Context) slog.Value\n\n// ── Conformance: x ──\n\n// B is not context.Context.\nfunc B() error { return fmt.Errorf(\"slog.\") }";
+        let code = "// Head.\npackage domain\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"log/slog\"\n\t\"time\"\n)\n\nfunc A(ctx context.Context) slog.Value\n\nfunc C() { return time.Id }\n\n// ── Conformance: x ──\n\n// B is not context.Context.\nfunc B() error { return fmt.Errorf(\"slog.\") }";
         let (domain, harness) = split(Lang::Go, code, "");
         assert!(
             domain.contains("import (\n\t\"context\"\n\t\"log/slog\"\n)\n\nfunc A"),

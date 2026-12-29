@@ -101,6 +101,19 @@ fn domain_import(target: &Target<'_>, svc: &Service, probe: &Path) -> String {
     parts.join("/")
 }
 
+/// What the file of the HTTP check names: its package, which is the probe's, and the import paths of
+/// the generated code and of the DTOs.
+pub(super) fn http_names(t: &Target<'_>) -> Option<[String; 3]> {
+    let svc = service(t)?;
+    let module = domain_import(t, &svc, t.target.probe.as_ref()?);
+    let dto = super::skeletons::go_import(normalize(&t.path(t.target.dto.as_ref()?)).parent()?)?;
+    let package = match &t.target.package {
+        Some(package) if module == svc.import => package.clone(),
+        _ => qualifier(&svc.import),
+    };
+    Some([format!("{package}_test"), module, dto])
+}
+
 /// The directory of the probe, relative to the build's root, as `go` takes a package:
 /// `./svc`.
 fn package_dir(target: &Target<'_>) -> Option<String> {
@@ -339,7 +352,7 @@ impl Backend for GoBackend {
             package: target.target.package.clone(),
             stores: super::skeletons::test_db(target),
             reads: super::skeletons::reads(target, &probe_dir),
-            http: None,
+            http: super::skeletons::http_binding(target, &path),
         };
         let domain = target.generated.domain.as_ref()?;
         // Each contract's methods, for `classify` to tell a use case with none from one with
