@@ -396,13 +396,13 @@ pub(super) fn not_run(t: &Target<'_>) -> Option<String> {
             t.name
         )
     } else if tested.len() == names.len() {
-        format!("run the tests written beside {them}")
+        format!("write the tests beside {them}")
     } else if tested.is_empty() {
         format!("test {them} in the service")
     } else {
         // The others are complete as written, until the service gives the ids itself.
         format!(
-            "run the tests written beside {}, and test the others in the service",
+            "write the tests beside {}, and test the others in the service",
             tested.join(", ")
         )
     };

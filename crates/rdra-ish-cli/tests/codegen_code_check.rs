@@ -494,7 +494,7 @@ fn a_conformance_run_states_its_coverage() {
             "  BFS: complete, 4 cones of the use cases, 6 states in the largest; the traces pass 6 states",
             "  patterns: 5 run and 9 refused, every one of the model",
             "  refused calls: 11 tried (NotEnabled 8, NotFound 2, Rejected 1); interleaved commits: 7",
-            "  seeded at a reached state: 2 traces, each then one call (H1: seed and path agree)",
+            "  seeded at a reached state: 3 traces, each then one call (H1: seed and path agree)",
             "  never refused: 1 (Place)",
         ],
         "{stdout}"

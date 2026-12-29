@@ -4,7 +4,7 @@
 //! where the table names one (`test_database`).
 
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -18,7 +18,7 @@ pub(super) const URL: &str = "TEST_DATABASE_URL";
 /// How long a server takes to answer, the pull of its image left out.
 const START: Duration = Duration::from_secs(60);
 
-/// A server lives at most this long, so an interrupted run leaves none behind.
+/// A server lives at most this long, where even [`Container::guard`] did not end it.
 const LIFETIME_SECONDS: &str = "3600";
 
 /// What the run of a table has for its tests.
@@ -38,10 +38,12 @@ impl TestDatabase {
         if !reads_the_url(name, target, manifest) {
             return Ok(TestDatabase::AsIs);
         }
+        let own_command = target.run.is_some();
         let table = format!("[code.{name}]");
         let given = std::env::var(URL).unwrap_or_default();
         if !given.is_empty() {
-            return Ok(match host_of(&given).filter(|host| !answers(host)) {
+            let named = host_of(&given).filter(|_| !own_command);
+            return Ok(match named.filter(|host| !answers(host)) {
                 None => TestDatabase::AsIs,
                 Some(host) => TestDatabase::Missing(missing(
                     format!("{table}: nothing answers at {host}, the server {URL} names"),
@@ -52,6 +54,8 @@ impl TestDatabase {
         }
         match &target.test_database {
             Some(image) => Ok(TestDatabase::Image(image.clone())),
+            // It may start a server, or name one, itself.
+            None if own_command => Ok(TestDatabase::AsIs),
             None => Ok(TestDatabase::Missing(missing(
                 format!("{table}: the tests need a PostgreSQL server, and {URL} is not set"),
                 format!(
@@ -62,12 +66,19 @@ impl TestDatabase {
     }
 }
 
-/// Whether the tests of the table read [`URL`]: its stores are over PostgreSQL, its commands are
-/// the default ones, and its `db`, which is the user's to edit, still names the variable.
+/// Whether the table's own `run` command is all that can know a server: the tests that the default
+/// commands run would find none.
+pub(super) fn left_to_run(name: &str, target: &CodeTarget, manifest: &Manifest) -> bool {
+    target.run.is_some()
+        && target.test_database.is_none()
+        && std::env::var_os(URL).is_none_or(|url| url.is_empty())
+        && reads_the_url(name, target, manifest)
+}
+
+/// Whether the tests of the table read [`URL`]: its stores are over PostgreSQL, and its `db`,
+/// which is the user's to edit, still names the variable.
 fn reads_the_url(name: &str, target: &CodeTarget, manifest: &Manifest) -> bool {
-    let (Some(StoreDialect::Postgres), Some(dir), None) =
-        (target.database(), &target.skeletons, &target.run)
-    else {
+    let (Some(StoreDialect::Postgres), Some(dir)) = (target.database(), &target.skeletons) else {
         return false;
     };
     let ext = if name == "rust" { "rs" } else { name };
@@ -115,6 +126,7 @@ fn answers(host: &str) -> bool {
 pub(super) struct Container {
     id: String,
     url: String,
+    guard: Option<Child>,
 }
 
 impl Container {
@@ -158,6 +170,7 @@ impl Container {
         ])?;
         // From here on a failure removes it.
         let mut started = Container {
+            guard: Container::guard(&id),
             id,
             url: String::new(),
         };
@@ -176,9 +189,25 @@ impl Container {
     }
 }
 
+impl Container {
+    /// A process in the container that ends it when this one is gone, by Ctrl-C or a kill, where no `drop`
+    /// runs: its input ends then.
+    fn guard(id: &str) -> Option<Child> {
+        let mut guard = Command::new("docker");
+        guard.args(["exec", "--interactive", "--user=root", id, "sh", "-c"]);
+        guard.arg("cat >/dev/null; kill -INT 1");
+        guard.stdin(Stdio::piped()).stdout(Stdio::null());
+        guard.stderr(Stdio::null()).spawn().ok()
+    }
+}
+
 impl Drop for Container {
     fn drop(&mut self) {
         let _ = docker(&["rm", "--force", "--volumes", &self.id]);
+        if let Some(guard) = &mut self.guard {
+            let _ = guard.kill();
+            let _ = guard.wait();
+        }
     }
 }
 

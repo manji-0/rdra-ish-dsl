@@ -380,7 +380,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeObligationUnknown_<name>` | warning | An owner names an obligation the model does not have. |
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeServiceTest` | error | `run`: a [test of your values functions](#tests-of-the-values-functions) fails, or did not compile. The `code:` line is where. The model's traces have passed by then, so look at the function and at what the test expects. |
-| `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. Found before the traces and the build. See [The database of the tests](#the-database-of-the-tests). |
+| `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. The first two are found before the traces, all of them before the build. See [The database of the tests](#the-database-of-the-tests). |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
@@ -425,7 +425,7 @@ coverage of [code.rust]: bounded conformance to the model, not equivalence
   BFS: complete, 4 cones of the use cases, 6 states in the largest; the traces pass 6 states
   patterns: 5 run and 9 refused, every one of the model
   refused calls: 11 tried (NotEnabled 8, NotFound 2, Rejected 1); interleaved commits: 7
-  seeded at a reached state: 2 traces, each then one call (H1: seed and path agree)
+  seeded at a reached state: 3 traces, each then one call (H1: seed and path agree)
   never refused: 1 (Place)
   assumes: H1 the service answers from the tracked columns and the call alone; H2 what a call does depends on the cells the model has it read and write; H3 seed and snapshot reach the real store; H4 every write goes through the port, one call one transaction; H5 the rules read tracked columns only
   cannot show: writes outside the port, locking, races, external effects, liveness, who issues a capability, data outside the model
@@ -521,7 +521,7 @@ A table with a [model adapter](#the-model-adapter) adds one line after the state
 from the line the adapter's conformance test prints on a pass:
 
 ```
-  ran: 11 traces, 21 calls, 11 refused calls, 7 interleaved commits; 32 calls made again by prepare and commit
+  ran: 12 traces, 22 calls, 11 refused calls, 7 interleaved commits; 33 calls made again by prepare and commit
 ```
 
 An adapter with `prepare` and `commit` runs the traces a second time with every call and
@@ -989,7 +989,7 @@ both.
 
 `codegen <INPUTS> --init <ts|rust|go>` writes the table for you, with a path for the domain code, the
 [harness](./codegen.md#the-harness-in-its-own-file), the traces, the probe and the
-[skeletons](#the-skeletons), and prints the commands to run next. It generates no code. The paths
+[skeletons](#the-skeletons) with [their tests](#tests-of-the-values-functions), and prints the commands to run next. It generates no code. The paths
 start from the service's directory: `--into <DIR>`, or the nearest one from the model up that has a
 `package.json`, `Cargo.toml` or `go.mod`. Where the model has no `rdra.toml` it writes one beside the
 model, whose `[model]` name is that directory's. It exits 1 with nothing written when the table is
@@ -1217,9 +1217,9 @@ its expression gives; one that reads the primary key is not compared where the s
 row that breaks a rule of the model is not tried, and so neither is a mistake
 that shows only in such a row.
 
-No run calls your values functions. A trace holds the values of its calls, so a function that
-adds to the stock where it should subtract passes. The coverage statement names them after the
-stores, and the service's own tests are what checks them:
+No trace calls your values functions. A trace holds the values of its calls, so a function that
+adds to the stock where it should subtract passes the traces. [Their tests](#tests-of-the-values-functions) are
+what checks them, and the run includes the written ones. Where none is written, the coverage statement says so:
 
 ```
   not run: 2 hand-written values functions (Pay, Ship2): the traces give the values themselves, so one may compute a wrong value and pass; test them in the service (`value_tests = true` in [code.ts] writes the tests to fill in)
@@ -1231,14 +1231,21 @@ names it, and `execute<UseCase>` answers `NotFound` there.
 #### Tests of the values functions
 
 `value_tests = true` beside `skeletons` and `traces` writes one test for each values function, once, in the
-directory of `skeletons`: `pay.test.ts`, `pay.test.rs` or `pay_test.go`. It stores the rows of a
-trace of the model that runs the use case, makes the calls that lead there, calls your function, and reads
-back what the store holds. Its last line fails as not implemented: write there what the call must store.
-The comment above it lists the values the model does not decide.
+directory of `skeletons`: `pay.test.ts`, `pay.test.rs` or `pay_test.go`. It puts the rows of the model from which
+the use case runs in the store, has the call of your function as a comment, and reads back what the store holds.
+The comment at its end lists the values the model does not decide.
 
 ```ts
-  const order = ok(OrderId.parse(101));
-  ok(await pay(db, { order }));
+  // What the store holds before Pay, from a trace of the model. Change the rows to what you
+  // want to test, with unequal numbers: where each is 1, a wrong total looks right.
+  await port.seed({
+    order: [
+      { id: ok(OrderId.parse(101)), status: "placed", paid_at: null },
+    ],
+  });
+  // Call your function as the service does, with what it takes now:
+  // const { pay } = await import("./pay.ts");
+  // ok(await pay(db, { order: ok(OrderId.parse(101)) }));
   const after = await port.snapshot();
   // Compare `after` with what the call must store, in place of the last line. The model does
   // not decide:
@@ -1246,8 +1253,15 @@ The comment above it lists the values the model does not decide.
   unwritten("the values of Pay", after);
 ```
 
-Change the rows too: those of a trace are the smallest that reach the call, with 1 where a wrong total looks
-right. A use case that no trace runs gets a test with no rows. A function
+To write one:
+
+1. Change the numbers of the rows, and add rows.
+2. Make the call code, with the arguments your function takes.
+3. Put what the store must hold in place of the last line.
+
+The call is a comment because you give the function parameters of its own, such as a quantity or the
+current time. A test that nobody has written compiles whatever the function takes, so it does not keep the
+others from running. A use case that no trace runs gets a test with no rows. A function
 that is complete as written, since the store gives its ids, gets none.
 
 `check --code=run` runs the ones that are written, after the model's traces pass, and a failure is
@@ -1256,6 +1270,10 @@ that is complete as written, since the store gives its ids, gets none.
 ```
   your functions: the tests of PayOrder, PlaceOrder passed; not tested: Register, where a wrong value passes
 ```
+
+A function counts as tested when a test of its file ran and the code of the file, not a comment, names the
+function. Otherwise the statement says which of the two is missing. A run in which every test is skipped is
+`CodeServiceTest`.
 
 It runs the tests you add to these files too. A file that nobody has written is `CodeSkeletonUnwritten`. Run
 them alone as the tests of the service, with `node --test`, `cargo test` or `go test`; over PostgreSQL they
@@ -1599,8 +1617,10 @@ docker run -d --name testdb -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:5433
 export TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5433/postgres
 ```
 
-A run looks for the server first, and ends with `CodeTestDatabase` in seconds when there is none. A
-table with a `run` command of its own is not asked for one.
+A run looks for the server first, and ends with `CodeTestDatabase` in seconds when there is none. The container ends
+with the run, also when you stop it with Ctrl-C. A `run` command of your own gets the variable too. Without
+`test_database` and the variable, such a command has to find its server itself, and the tests of your
+functions do not run: the statement says so.
 
 To move from memory to a database, change the key and delete `db.*`, and `codegen --code` writes both
 again. To write the stores yourself, remove the key, `stores.*` and `sql`: `codegen --code` then writes a

@@ -138,7 +138,7 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 ## What a pass does not show
 
 - `build` compiles the probe and what it imports, and in TypeScript the skeletons, not the rest of the application.
-- Each trace starts from a fresh store: `new` runs once per trace (517 times
+- Each trace starts from a fresh store: `new` runs once per trace (420 times
   on clinic-ops), and `seed` empties the store. Share one
   database and keep `new` cheap. Migrations and data an earlier version stored are not run.
 - A raised event is never consumed: the raise stays recorded on its row (a delete does not
@@ -146,7 +146,7 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
   history matters; `snapshot` lists it.
 - No trace calls a values function of `skeletons`: a trace holds the values itself. The tests of
   `value_tests` do, and the run names the functions without one (`not tested:`, or `not run:` where
-  none is written). It calls no handler or DTO.
+  none is written). A test that is skipped, or whose code never names the function, does not count. It calls no handler or DTO.
 
 ## Run the service
 

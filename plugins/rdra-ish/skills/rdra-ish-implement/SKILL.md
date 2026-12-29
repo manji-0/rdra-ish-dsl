@@ -34,6 +34,7 @@ output may change in any release.
    probe = "../tests/rdra_contract.rs"
    skeletons = "../src/service"
    stores = "memory"
+   value_tests = true
    ```
 
    With `skeletons` and `stores` the service layer is generated, and only the open values are left
@@ -62,7 +63,7 @@ output may change in any release.
    with their actors, permissions and DTOs.
 5. Write what the generator left open.
    - With `skeletons` (experimental): fill in the values function of each use case that has a
-     file, and a store per entity when the table has no `stores`. Call `execute<UseCase>` for the
+     file, and the test beside it (`value_tests`), and a store per entity when the table has no `stores`. Call `execute<UseCase>` for the
      others. See "The skeletons" in `references/contracts.md`.
    - Without: implement each `<UseCase>UseCase` and the `ConformancePort`, load rows through
      `fromRow`, call the dispatcher, and store each row in one transaction only where it still is
@@ -81,8 +82,8 @@ output may change in any release.
    key also runs generated cases at two rows per entity after the traces (experimental,
    `references/code-check.md`).
 8. Start the service and call its main use cases, as "Run the service" in
-   `references/code-check.md` says. Step 7 passes a values function that computes a wrong total,
-   and runs no handler, DTO, or read. Do not report the service done before this step; when you
+   `references/code-check.md` says. Step 7 runs no handler or DTO, and passes a wrong total in a function
+   it names as `not tested:`. Do not report the service done before this step; when you
    cannot start it, say so and name what stayed unchecked.
 9. After a model change, run `rdra-ish codegen model --code` again and repeat steps 7 and 8. In
    CI, `rdra-ish check model --code` (`fresh`, no compiler) fails when a generated file is

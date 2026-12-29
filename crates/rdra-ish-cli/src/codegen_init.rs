@@ -35,7 +35,7 @@ fn layout(lang: CodegenLang) -> Layout {
                 ("probe", "src/domain/contract.ts"),
             ],
             skeletons: "src/service",
-            after: None,
+            after: Some("npm install --save-dev typescript @types/node"),
         },
         CodegenLang::Rust => Layout {
             table: "rust",
@@ -116,7 +116,7 @@ pub(crate) fn run(inputs: &[PathBuf], lang: CodegenLang, into: Option<&Path>) ->
         table.push_str(&format!("{key} = {value}\n"));
     }
     // The service runs from the start; the stores move to a real database later.
-    table.push_str("stores = \"memory\"\n");
+    table.push_str("stores = \"memory\"\nvalue_tests = true\n");
     let text = match &manifest {
         Some(_) => {
             let old = std::fs::read_to_string(&path)
@@ -145,7 +145,7 @@ pub(crate) fn run(inputs: &[PathBuf], lang: CodegenLang, into: Option<&Path>) ->
         Some(format!("rdra-ish codegen {inputs} --code")),
         layout.after.map(str::to_string),
         Some(format!(
-            "fill in the functions in {}, then: rdra-ish check {inputs} --code=run",
+            "fill in a function in {} and the test beside it, then: rdra-ish check {inputs} --code=run",
             shown(&service.join(layout.skeletons))
         )),
     ];

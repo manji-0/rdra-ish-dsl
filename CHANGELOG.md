@@ -77,9 +77,10 @@
 
 - `check --code=run` runs the tests of your values functions (`value_tests`) after the model's traces, so one
   command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
-  traces, which hold the values themselves, passed it. The coverage statement names the functions with no test.
+  traces, which hold the values themselves, passed it. The coverage statement names the functions with no test,
+  also where the tests of a file are skipped or never name the function.
 - `test_database = "postgres:17"` in a `[code.<lang>]` table: `check --code=run` starts that server in Docker for
-  the tests and removes it. Without it and without `TEST_DATABASE_URL`, the check ends with `CodeTestDatabase` in
+  the tests and removes it, also after Ctrl-C. Without it and without `TEST_DATABASE_URL`, the check ends with `CodeTestDatabase` in
   seconds; it was a panic after the traces and the build.
 - The comments of generated code say what the functions you write have to keep to. Each open value names the
   conditions, ranges and formats that refuse the call for it (`Checked by UnderMost (At most what the house takes)`).
@@ -273,6 +274,12 @@
 
 ### Changed
 
+- The test that `value_tests` writes for a values function starts from rows you can edit, in place of the calls that
+  lead to them, and has the call of your function as a comment. Such a test stopped compiling once the function took a
+  parameter of its own, and in Rust and Go it took every other test with it. `codegen` does not change the tests you
+  have: delete one that nobody has written, and `codegen --code` writes it again.
+- `codegen --init` sets `value_tests = true`.
+- The conformance traces hold a trace for each use case that starts with it, so their counts grow by a few.
 - The conformance traces of a model with several `Int` columns no longer stop at their state cap. They take fewer
   numbers in place of a part of the calls: the largest range at which the search ends and every use case it had
   reached still runs, which the `bound:` line of the coverage statement names. Such a run now tries every call the model refuses.

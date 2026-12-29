@@ -116,8 +116,9 @@ pub(super) fn mutants(
                         format!("C {pick} {}", call.join(" ")),
                     );
                 }
-                if let [action, _id, rest @ ..] = call {
-                    if let Some((_, absent)) = one_row.iter().find(|(a, _)| a == action) {
+                if let [action, id, rest @ ..] = call {
+                    let absent = one_row.iter().find(|(a, _)| a == action);
+                    if let Some((_, absent)) = absent.filter(|(_, absent)| absent != id) {
                         let rest: String = rest.iter().map(|t| format!(" {t}")).collect();
                         push(
                             &mut candidates,

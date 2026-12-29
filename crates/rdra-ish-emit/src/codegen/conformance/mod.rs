@@ -18,6 +18,7 @@ pub mod replay;
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
@@ -1360,8 +1361,33 @@ fn traces_at(
     let mut unheld = untaken.clone();
     let mut looked: HashSet<State> = HashSet::new();
     // The first states a call reached and another left, for the traces seeded there.
-    let mut seedable: Vec<(State, ActId, Box<[u8]>, State)> = Vec::new();
+    let mut seedable: Vec<Seeded> = Vec::new();
     let mut seen: HashSet<State> = HashSet::new();
+    // A use case that no trace starts with gets one that does, for its test (`value_tests`): the
+    // call whose rows have the most numbers over 0, since any quantity of a price of 0 costs the
+    // same, and among those the fewest other rows.
+    let mut starts: BTreeSet<ActId> = BTreeSet::new();
+    let mut own: BTreeMap<ActId, ((usize, Reverse<usize>), Seeded)> = BTreeMap::new();
+    let telling = |act: ActId, params: &[u8], state: &State| {
+        let bound = (ts.actions()[act.index()].params.iter().zip(params))
+            .filter(|(p, _)| p.role == ParamRole::Existing);
+        let numbers = bound.flat_map(|(p, slot)| {
+            (ts.var_ids())
+                .filter(|v| ts.var(*v).kind.entity() == Some(p.entity))
+                .filter_map(|v| {
+                    let var = ts.var(v);
+                    (var.domain).number(state.get(ts, v, usize::from(*slot)))
+                })
+        });
+        let rows = ts
+            .entity_ids()
+            .flat_map(|e| (0..ts.slots(e)).filter(move |slot| state.is_present(ts, e, *slot)));
+        (numbers.filter(|n| *n > 0).count(), Reverse(rows.count()))
+    };
+    let unmarked = |state: &State| {
+        (cx.abstract_state(port, state).iter())
+            .all(|l| !l.starts_with("mark ") && !l.starts_with("raised "))
+    };
     let mut here: Option<State> = None;
     let mut called = false;
     for (i, step) in walk.steps.iter().enumerate() {
@@ -1382,15 +1408,22 @@ fn traces_at(
                 let pre = here.take().expect("a trace starts before its calls");
                 writer.call(*act, params, &pre, to)?;
                 let use_case = rules.covers.contains(act);
-                if called
-                    && use_case
-                    && seedable.len() < SEEDED
-                    && seen.len() < SEEDED * 16
-                    && seen.insert(pre.clone())
-                    && (cx.abstract_state(port, &pre).iter())
-                        .all(|l| !l.starts_with("mark ") && !l.starts_with("raised "))
-                {
-                    seedable.push((pre, *act, params.clone(), to.clone()));
+                if use_case && !called {
+                    starts.insert(*act);
+                }
+                if called && use_case {
+                    let seeded = || (pre.clone(), *act, params.clone(), to.clone());
+                    let score = telling(*act, params, &pre);
+                    if own.get(act).is_none_or(|(best, _)| *best < score) && unmarked(&pre) {
+                        own.insert(*act, (score, seeded()));
+                    }
+                    if seedable.len() < SEEDED
+                        && seen.len() < SEEDED * 16
+                        && seen.insert(pre.clone())
+                        && unmarked(&pre)
+                    {
+                        seedable.push(seeded());
+                    }
                 }
                 called |= use_case;
                 here = Some(to.clone());
@@ -1428,7 +1461,10 @@ fn traces_at(
     // Seed and path (H1): a few reached states seeded directly, each followed by one call out
     // of it, which the traces above make from the same state reached by calls. A state with a
     // run mark or a raise is left out: the rows of a seed do not hold those.
-    for (state, act, params, to) in &seedable {
+    own.retain(|act, _| !starts.contains(act));
+    let own: Vec<Seeded> = own.into_values().map(|(_, seeded)| seeded).collect();
+    seedable.retain(|s| !own.contains(s));
+    for (state, act, params, to) in own.iter().chain(&seedable) {
         writer.start(state);
         writer.call(*act, params, state, to)?;
         writer.out.seeded += 1;
@@ -3264,6 +3300,9 @@ fn given_amount(expr: &Expr) -> Option<GivenAmount<'_>> {
 
 /// The most traces seeded at a reached state.
 const SEEDED: usize = 16;
+
+/// A call to make from a state seeded as it is: the state, the call, and what it leaves.
+type Seeded = (State, ActId, Box<[u8]>, State);
 
 /// The most bindings of one method a state's refusals try.
 const BINDINGS: usize = 64;

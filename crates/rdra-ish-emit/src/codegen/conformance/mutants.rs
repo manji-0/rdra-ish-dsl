@@ -312,8 +312,12 @@ fn fast(
                     let pick = classes.nth_outside(skip, rng.below(count));
                     push(MutantKind::WrongState, pick);
                 }
-                if let (Some(action), Some(_id)) = (toks.next(), toks.next()) {
-                    if one_row.iter().any(|(a, _)| a == action) {
+                if let (Some(action), Some(id)) = (toks.next(), toks.next()) {
+                    // A key of few values can have no spelling that no row has: `x,false`.
+                    if one_row
+                        .iter()
+                        .any(|(a, absent)| a == action && absent != id)
+                    {
                         push(MutantKind::AbsentRow, to);
                     }
                 }
@@ -424,6 +428,19 @@ C 1 Place 1 1
             state: "1".to_string(),
             row: "X Rejected Cancel 1".to_string(),
         }]
+    }
+
+    /// Where the row of a call has the id that stands for an absent one, as a key of a `Bool` can, the
+    /// call names no absent row.
+    #[test]
+    fn a_call_on_the_absent_id_is_no_absent_row_mutant() {
+        let one_row = [("Pay".to_string(), "1".to_string())];
+        let m = mutants(TRACES, &one_row, &guards(), 9, 0);
+        assert!(m.mutants.iter().all(|x| x.now != x.was.1), "{m:?}");
+        assert!(
+            m.mutants.iter().all(|x| x.kind != MutantKind::AbsentRow),
+            "{m:?}"
+        );
     }
 
     #[test]

@@ -64,8 +64,8 @@ fn intro(a: &ActionPlan<'_>, case: Option<&Case>) -> [String; 2] {
     let action = &a.method.name;
     match case {
         Some(_) => [
-            format!("The rows and the call are of a trace of the model that runs {action}:"),
-            "change them to what you want to test.".to_string(),
+            format!("What the store holds before {action}, from a trace of the model. Change the rows to what you"),
+            "want to test, with unequal numbers: where each is 1, a wrong total looks right.".to_string(),
         ],
         None => [
             format!("No trace of the model runs {action}: store the rows it needs, call the"),
@@ -73,6 +73,10 @@ fn intro(a: &ActionPlan<'_>, case: Option<&Case>) -> [String; 2] {
         ],
     }
 }
+
+/// The line over the call. It is a comment, since what the function takes is its owner's to change: as
+/// code, it would no longer compile then, and neither would the tests beside it.
+const CALL: &str = "Call your function as the service does, with what it takes now:";
 
 const COMPARE: [&str; 2] = [
     "Compare `after` with what the call must store, in place of the last line. The model does",
@@ -246,7 +250,7 @@ impl Literals for TsLiterals<'_> {
 }
 
 const TS_OK: &str = "/** What `result` holds: an error fails the test. */
-const ok = <T>(result: @Result<T, unknown>): T => {
+export const ok = <T>(result: @Result<T, unknown>): T => {
   if (!result.ok) {
     assert.ifError(result.error);
     throw result.error;
@@ -330,48 +334,45 @@ impl TypeScript<'_> {
         }
         let function = ts::fn_name(&m.name);
         let called = beside(&function, &OWN);
-        let mut args = Vec::new();
-        for ((arg, texts), (n, _)) in
-            (spelled(self.domain, m, &case.args).iter()).zip(ts_port::params(m))
-        {
-            if !matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
-                continue;
-            }
-            let mut reserved = OWN.to_vec();
-            reserved.push(&called);
-            let local = beside(&n, &reserved);
-            out.push_str(&format!(
-                "  const {local} = {};\n",
-                match arg {
-                    // The texts of an object are literals, not any string.
-                    _ if literals.arg(arg, texts).starts_with('{') => {
-                        format!("{} as const", literals.arg(arg, texts))
-                    }
-                    _ => literals.arg(arg, texts),
-                }
-            ));
-            args.push((n, local));
-        }
+        let args: Vec<(String, String)> = (spelled(self.domain, m, &case.args)
+            .iter()
+            .zip(ts_port::params(m)))
+        .filter(|((arg, _), _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+        .map(|((arg, texts), (n, _))| (n, literals.arg(arg, texts)))
+        .collect();
         let given: String = std::iter::once("db".to_string())
             .chain(by(m))
             .chain((!args.is_empty()).then(|| ts::args_value(&args)))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(&format!(
-            "  ok(await {called}({given}));\n  const after = await port.snapshot();\n{}{}  {unwritten}({what}, after);\n}});\n",
-            commented(&COMPARE, "  "),
-            self.open_values(a, "  "),
-        ));
         let import = if called == function {
             function
         } else {
-            format!("{function} as {called}")
+            format!("{function}: {called}")
         };
-        let siblings = format!(
-            "import assert from \"node:assert/strict\";\nimport {{ test }} from \"node:test\";\nimport {{ openTestDb }} from \"./db.ts\";\nimport {{ {import} }} from {};\n",
-            string_literal(&format!("./{stem}.ts"))
-        );
-        self.file(&self.binding.harness, about, &siblings, &out)
+        let (call, used, _) = super::resolve_marked(&given, "");
+        let (_, held, _) = super::resolve_marked(&out, "");
+        let names: Vec<&str> = used.difference(&held).map(String::as_str).collect();
+        let mut lines = vec![CALL.to_string()];
+        let from = |names: &str, file: &str| {
+            format!(
+                "const {{ {names} }} = await import({});",
+                string_literal(file)
+            )
+        };
+        lines.push(from(&import, &format!("./{stem}.ts")));
+        if !names.is_empty() {
+            lines.push(from(&names.join(", "), &self.binding.harness));
+        }
+        lines.push(format!("ok(await {called}({call}));"));
+        out.push_str(&format!(
+            "{}  const after = await port.snapshot();\n{}{}  {unwritten}({what}, after);\n}});\n",
+            commented(&lines, "  "),
+            commented(&COMPARE, "  "),
+            self.open_values(a, "  "),
+        ));
+        let siblings = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { openTestDb } from \"./db.ts\";\n";
+        self.file(&self.binding.harness, about, siblings, &out)
     }
 
     /// The function that makes the conformance port of a database.
@@ -628,33 +629,20 @@ impl Rust<'_> {
             _ => "port.0.database()".to_string(),
         }];
         given.extend(by(m));
-        for ((arg, texts), p) in
-            (spelled(self.domain, m, &case.args).iter()).zip(rust_port::params(m))
-        {
+        for (arg, texts) in &spelled(self.domain, m, &case.args) {
             if !matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
                 continue;
             }
-            let (n, ty) = p.split_once(": ").unwrap_or((&p, ""));
-            let local = beside(n, &["port", "after"]);
-            // The call takes the value: a test compares with it after.
-            let copied = match arg {
-                PortArg::Id(a) => rs::clone_of(self.domain, &FieldType::Id(a.ty.clone())),
-                _ => ".clone()",
-            };
-            given.push(format!("{local}{copied}"));
-            let value = rs_laid_out(&literals.arg(arg, texts), tab);
-            // A struct literal names its type.
-            let ty = if value.contains(".parse()") && !value.contains(" {") {
-                format!(": {}", Self::typed(ty))
-            } else {
-                String::new()
-            };
-            out.push_str(&format!("{tab}let {local}{ty} = {value};\n"));
+            given.push(literals.arg(arg, texts));
         }
         let function = format!("super::{}::{}", rs::ident(stem), rs::fn_ident(&m.name));
-        let call = rs_call(tab, "", &function, &given, wait);
+        // By their whole path, so that the names of a comment need no `use`.
+        let call = rs_call("", "", &function, &given, wait);
+        let (call, _) = super::resolve(&call, &format!("{}::", self.binding.module));
+        let lines: Vec<&str> = std::iter::once(CALL).chain(call.lines()).collect();
         out.push_str(&format!(
-            "{call}{tab}let after = {conformance}::snapshot({db}port){wait};\n{}{}{tab}let _ = after;\n{tab}{RS_UNWRITTEN}\n",
+            "{}{tab}let after = {conformance}::snapshot({db}port){wait};\n{}{}{tab}let _ = after;\n{tab}{RS_UNWRITTEN}\n",
+            commented(&lines, tab),
             commented(&COMPARE, tab),
             self.open_values(a, tab),
         ));
@@ -842,34 +830,27 @@ impl Go<'_> {
         }
         let mut given = vec!["ctx".to_string(), "port.Db".to_string()];
         given.extend(by(m));
-        for ((arg, texts), p) in
-            (spelled(self.domain, m, &case.args).iter()).zip(go_port::params(m))
-        {
-            if !matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
-                continue;
+        for (arg, texts) in &spelled(self.domain, m, &case.args) {
+            if matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
+                given.push(literals.arg(arg, texts));
             }
-            let pointed = (literals.lets.iter()).filter_map(|l| l.trim_start().split(' ').next());
-            let own = [
-                "after",
-                "context",
-                "ctx",
-                "err",
-                "port",
-                "rows",
-                "t",
-                "testing",
-                &self.binding.package,
-            ];
-            let own: Vec<&str> = own.into_iter().chain(pointed).collect();
-            let local = beside(super::super::go::name_of(&p), &own);
-            out.push_str(&format!("\t{local} := {}\n", literals.arg(arg, texts)));
-            given.push(local);
         }
         let function = Self::function(&m.name);
+        let lines = [
+            CALL.to_string(),
+            format!(
+                "if _, err := {function}({}); err != nil {{",
+                given.join(", ")
+            ),
+            format!(
+                "\tt.Fatal({}, err)",
+                string_literal(&format!("{}:", m.name))
+            ),
+            "}".to_string(),
+        ];
         out.push_str(&format!(
-            "\tif _, err := {function}({}); err != nil {{\n\t\tt.Fatal({}, err)\n\t}}\n\tafter, err := port.Snapshot(ctx)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n{}{}\t_ = after\n\tt.Fatal({})\n}}\n",
-            given.join(", "),
-            string_literal(&format!("{}:", m.name)),
+            "{}\tafter, err := port.Snapshot(ctx)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n{}{}\t_ = after\n\tt.Fatal({})\n}}\n",
+            commented(&lines, "\t"),
             commented(&COMPARE, "\t"),
             self.open_values(a, "\t"),
             self.unwritten(),

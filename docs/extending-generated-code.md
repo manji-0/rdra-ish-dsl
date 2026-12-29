@@ -196,6 +196,34 @@ const timed = <E>(db: Db<E>, seen: (ms: number, ok: boolean) => void): Db<E> => 
   it fails as `StoreFailed`, so map the ones a user can cause.
 - In Rust a deadlock (`40P01`) comes back as an error: retry the call where you wrap it.
 
+## Test it together
+
+One command says whether the generated code and yours work together:
+
+```sh
+rdra-ish check model --code=run
+```
+
+It stops at the first of these that fails:
+
+| Step | What it finds |
+|---|---|
+| The database of the tests | None is there. [`test_database`](./cli-reference.md#the-database-of-the-tests) in the table starts one in Docker |
+| The generated files | One is older than the model, or was edited |
+| The build | A use case the service lacks, a type that changed |
+| The model's calls | A store or a query of yours that moves rows another way than the model does, or runs a call the model refuses |
+| [The tests of your functions](./cli-reference.md#tests-of-the-values-functions) | A wrong total, time or copied value |
+
+Work on one function at a time:
+
+1. Write the function, with the parameters it needs.
+2. Write the test beside it: change the numbers of its rows, make its call code, and say what the store
+   must hold.
+3. Run the command. For a shorter round, run that test alone with `cargo test`, `go test` or `node --test`.
+
+The run ends with what it did not show: the functions with no test, and the range of numbers the model's calls
+hold. What is outside the store is in the list below.
+
 ## Before production
 
 `check --code=run` shows that the service moves its rows as the model does, within the bounds it prints.
@@ -206,9 +234,8 @@ The rest is yours. Go through this list, and keep what you find as tests of the 
    generated stores own what they keep. Give each of the rest an owner, and check that the owner keeps it
    ([Obligations](./codegen.md#obligations)).
 3. **Values functions and validators.** Test each with ordinary, boundary and refused input. Use
-   unequal numbers and more than one row: with a quantity of 1 a wrong total looks right.
-   `value_tests = true` writes a test of each function
-   [up to what you expect](./cli-reference.md#tests-of-the-values-functions).
+   unequal numbers and more than one row: with a quantity of 1 a wrong total looks right. The run names the
+   functions with no test ([Test it together](#test-it-together)).
 4. **The outside.** Start the service with its own entry point and migrations, and call it as a client
    does: a good request, one the DTO refuses, one the model refuses, one by the wrong caller.
 5. **Reads.** Call each past its first page.
@@ -218,7 +245,8 @@ The rest is yours. Go through this list, and keep what you find as tests of the 
    the tables you have, and what to do with their rows, is yours. An old row that breaks a new rule is
    refused when it is loaded.
 8. **Personal data.** Search for `expose` (`Expose` in Go), and for logs of a row (TypeScript prints its values).
-9. **CI.** Run `check --code` on every change, and `check --code=run` against a test database.
+9. **CI.** Run `check --code=run` on every change. Its database is `test_database`, or a service of the CI job
+   that `TEST_DATABASE_URL` names.
 
 ## When the model changes
 
@@ -227,4 +255,4 @@ The rest is yours. Go through this list, and keep what you find as tests of the 
    others alone.
 3. Build. What you wrote against a type that changed no longer compiles, and that is the list of what to
    change. A rule that moved into the model can now leave your validator.
-4. Run `check --code=run` and the tests of the service.
+4. Run `check --code=run`, and the tests you wrote elsewhere.

@@ -224,9 +224,12 @@ impl Backend for Rust {
         Some(head.into_iter().chain(tests).collect())
     }
 
-    fn ran_a_test(&self, output: &str) -> bool {
-        let mut counts = output.lines().filter_map(|l| l.strip_prefix("running "));
-        counts.any(|l| !l.starts_with("0 "))
+    fn ran_a_test_of(&self, t: &Target<'_>, file: &TestFile, output: &str) -> bool {
+        let Some(module) = super::skeletons::module_in_crate(t) else {
+            return false;
+        };
+        let head = format!("test {module}::{}_test::", service_tests::stem(&file.path));
+        (output.lines()).any(|l| l.starts_with(&head) && l.ends_with(" ... ok"))
     }
 
     fn parse_messages(&self, stdout: &str, _stderr: &str) -> Vec<CompilerMessage> {
