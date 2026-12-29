@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Bounds, CallCone, CallCones, CallRules, Domain, EntId, Param, ParamRole,
-    State, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
+    RangeLeftOut, State, StateDiag, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault,
+    WalkStep,
 };
 use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::SemanticModel;
@@ -1144,7 +1145,14 @@ pub fn traces(
         wide.clone_from(runs);
         complete
     };
-    if let Some(out) = traces_at(model, domain, cap, header, &rows, complete)? {
+    if let Some(out) = traces_at(
+        model,
+        domain,
+        cap,
+        header,
+        (&rows, checked.int_max),
+        complete,
+    )? {
         return Ok(out);
     }
     // A complete run tries the refused calls, which one stopped at its cap cannot name, so it is
@@ -1154,7 +1162,7 @@ pub fn traces(
     if rows != *checked {
         fewer.push(checked);
     }
-    let least = least_range(&TransitionSystem::build_for_code(model, rows.clone()).ts);
+    let least = least_range(model, &rows);
     for (i, rows) in fewer.into_iter().enumerate() {
         let mut best: Option<Traces> = None;
         for int_max in least..=checked.int_max {
@@ -1170,13 +1178,19 @@ pub fn traces(
                 capped = !complete;
                 complete && runs.is_superset(&wide)
             };
-            let out = traces_at(model, domain, cap, header, &bounds, keeps)?;
+            let out = traces_at(
+                model,
+                domain,
+                cap,
+                header,
+                (&bounds, checked.int_max),
+                keeps,
+            )?;
             if capped {
                 break;
             }
-            // Another cause than a condition's literal can keep a use case from running there.
-            let Some(mut out) = out else { continue };
-            out.checked_int_max = checked.int_max;
+            // Another cause than a number of the model can keep a use case from running there.
+            let Some(out) = out else { continue };
             let large = out.patterns + out.refused_patterns > ENOUGH_PATTERNS;
             if !large || best.is_none() {
                 best = Some(out);
@@ -1189,52 +1203,58 @@ pub fn traces(
             return Ok(best);
         }
     }
-    let any = traces_at(model, domain, cap, header, &rows, |_, _| true)?;
+    let any = traces_at(
+        model,
+        domain,
+        cap,
+        header,
+        (&rows, checked.int_max),
+        |_, _| true,
+    )?;
     Ok(any.expect("the stopped run is taken too"))
 }
 
-/// The least top of the Int range at which each condition of a use case can hold and can fail: one
-/// past every number a condition compares with, as `stock <= 3` fails first at 4.
-fn least_range(ts: &TransitionSystem) -> u8 {
-    use rdra_ish_core::lifecycle::{GuardWhy, Pred, Term};
-    fn largest(pred: &Pred) -> i64 {
-        let of = |t: &Term| match t {
-            Term::Int(n) => *n,
-            _ => 0,
+/// The least top of the Int range that holds every number the model writes, in a condition, a
+/// `sets` or a `@default`, and one more: `stock <= 3` fails first at 4. Below it the model would
+/// leave a column at 0 where the code writes the number. A number past `rows`' own range counts
+/// no more than it did there.
+fn least_range(model: &SemanticModel, rows: &Bounds) -> u8 {
+    let left_out = |int_max: u8| {
+        let bounds = Bounds {
+            int_max,
+            ..rows.clone()
         };
-        match pred {
-            Pred::True | Pred::False => 0,
-            Pred::Cmp(a, _, b) => of(a).max(of(b)),
-            Pred::In(term, among) => among.iter().map(of).fold(of(term), i64::max),
-            Pred::Not(p) => largest(p),
-            Pred::And(all) | Pred::Or(all) => all.iter().map(largest).max().unwrap_or(0),
-            Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
-                largest(body)
-            }
-        }
-    }
-    let conditions = (ts.actions().iter().flat_map(|a| &a.guards)).filter(|g| {
-        matches!(
-            g.why,
-            GuardWhy::Condition { .. } | GuardWhy::ArmCondition { .. }
-        )
-    });
-    let most = conditions.map(|g| largest(&g.pred)).max().unwrap_or(0);
-    u8::try_from(most.saturating_add(1)).unwrap_or(u8::MAX)
+        let built = TransitionSystem::build_for_code(model, bounds);
+        (built.diags.iter().chain(&built.selection.deferred))
+            .filter(|d| {
+                matches!(
+                    d.diag,
+                    StateDiag::IntLiteralOutOfBounds { .. }
+                        | StateDiag::RangeNotExplored {
+                            left_out: RangeLeftOut::All,
+                            ..
+                        }
+                )
+            })
+            .count()
+    };
+    let kept = left_out(rows.int_max);
+    let holds = (0..rows.int_max).find(|top| left_out(*top) <= kept);
+    holds.map_or(rows.int_max, |top| top + 1)
 }
 
 /// The patterns after which a complete run at fewer numbers takes no more of them: each is a
 /// call or two of the service, which over a database takes milliseconds.
 const ENOUGH_PATTERNS: usize = 2_000;
 
-/// The traces at `bounds`, unless `take` leaves them: it gets the use cases that run there and
+/// The traces at `bounds`, of a model checked at `0..=checked_int_max`, unless `take` leaves them: it gets the use cases that run there and
 /// whether every BFS ended below the cap.
 fn traces_at(
     model: &SemanticModel,
     domain: &DomainModel,
     cap: usize,
     header: &[String],
-    bounds: &Bounds,
+    (bounds, checked_int_max): (&Bounds, u8),
     take: impl FnOnce(&BTreeSet<String>, bool) -> bool,
 ) -> Result<Option<Traces>, CodegenError> {
     let port = domain
@@ -1287,7 +1307,7 @@ fn traces_at(
         instances: bounds.instances.get(),
         more_rows: bounds.per_entity_note(),
         int_max: bounds.int_max,
-        checked_int_max: bounds.int_max,
+        checked_int_max,
         cap,
         ..Traces::default()
     };
@@ -1421,6 +1441,10 @@ fn traces_at(
     text.push('\n');
     for line in header {
         text.push_str(&format!("# {line}\n"));
+    }
+    if bounds.int_max < checked_int_max {
+        let top = bounds.int_max;
+        text.push_str(&format!("# traces: Int 0..{top}, below those bounds\n"));
     }
     // The states first, so the harness knows each before a trace names it.
     for (id, lines) in states.iter().enumerate() {

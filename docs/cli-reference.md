@@ -3425,7 +3425,7 @@ while `Seed` runs (SQLite: `PRAGMA foreign_keys = OFF` around the inserts; a def
 still fails at the commit), or give the model a use case that creates the child after its parent so the warning goes away.
 The harness does not invent the missing parent, because the model's state has no such row.
 
-**Traces.** A text file of calls at `check`'s bounds, running every pattern of a use case with
+**Traces.** A text file of calls at `check`'s bounds, or at fewer numbers where those are too many, running every pattern of a use case with
 a function, trying every pattern the model refuses, with the kind it must fail with (`X <kind>
 <call>`, `-` for any kind; see [What a run covers](#what-a-run-covers)), and once a call on a row that
 does not exist (`X NotFound <call>`). A use case whose BFS stops at `--conformance-states` has

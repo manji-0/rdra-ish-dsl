@@ -550,7 +550,7 @@ harness file what only its tests run.
 
 #### The traces
 
-The traces are a text file of calls on the model at `check`'s bounds. They run every *pattern*
+The traces are a text file of calls on the model at `check`'s bounds, or at [fewer numbers](#what-it-rests-on) where those are too many. They run every *pattern*
 of a use case that has a function: a call, the values it reads and writes as they were before,
 and what it leaves. They also try every pattern the model refuses, with the kind of error it must
 fail with. Two states that differ only in values the call does not touch are one pattern, so a
@@ -839,16 +839,16 @@ can still fail at larger ones: run [`verify`](./formal-verification.md) for thos
 The traces come from more BFS runs, one for each group of use cases that read the same part of
 the model (a cone). Each stops at `--conformance-states` states
 (`conformance_states` in the table, default 262,144).
-The `# bounds:` line of a traces file is `check`'s line; the cap shows in the summary
+The `# bounds:` line of a traces file is `check`'s line, and a `# traces:` line follows where the traces take fewer numbers; the cap shows in the summary
 `codegen` prints and in the `BFS:` line of a run. An entity with a key to itself
 (`relate(Task, Task, N:1).optional()`) has two rows in the traces, so that a row's parent can be
 another row. The `bound:` line of a run names such entities.
 
 Where a BFS would stop at the cap, the traces take fewer numbers: the values of several `Int` columns
 multiply, so an order with a price, a stock and a quantity can pass any cap at `0..5`. They
-keep the largest range at which every BFS ends below the cap and every use case still runs, up to about
-2,000 patterns. The range goes past each number a condition compares with: `stock <= 3` keeps `0..4`, where it
-can fail. They give up the second row only when no such range is small enough. The `bound:` line
+keep the largest range at which every BFS ends below the cap and every use case that ran before the stop still runs, up to about
+2,000 patterns. The range goes one past each number the model writes, in a condition, a `sets` or a `@default`:
+`stock <= 3` keeps `0..4`, where it can fail. They give up the second row only when no such range is small enough. The `bound:` line
 then says both ranges, such as `Int 0..1 (the model was checked at 0..5, where the BFS stops at its cap)`.
 A complete run at fewer numbers tries every refused call, which a run stopped at its cap cannot. What
 the service does with a larger number is for [tests of its own](./extending-generated-code.md#before-production).
@@ -947,13 +947,13 @@ Counts from `codegen --lang rust --conformance <FILE>` on rdra-ish 5.4.0:
 | Sample | States of the largest cone | Patterns run / refused | Traces | Traces file | Rust code |
 |---|---|---|---|---|---|
 | `samples/ec-site` | 18 | 31 / 28 | 48 | 52,879 bytes | 187 KiB |
-| `samples/clinic-ops` | 6,416 | 178 / 451 | 517 | 3,660,685 bytes | 1.5 MiB |
+| `samples/clinic-ops` | 6,416 | 178 / 451 | 420 | 3,660,685 bytes | 1.5 MiB |
 | `samples/oidc-auth` | 60,547 | 731 / 4,805 | 1,137 | 4,322,694 bytes | 1.1 MiB |
 
 `codegen --check` and `check --code=fresh` compare a traces file by hash, reading it once
 without holding it. The TypeScript harness reads the file as an `AsyncIterable` of lines.
 
-The harness calls `new` once per trace (517 times on clinic-ops) and `seed` empties the store
+The harness calls `new` once per trace (420 times on clinic-ops) and `seed` empties the store
 each time. Make `new` cheap: share one database and let `seed` clear it.
 
 ## Known limitations

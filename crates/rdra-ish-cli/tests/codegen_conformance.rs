@@ -317,3 +317,26 @@ fn traces_keep_the_numbers_a_condition_compares_with() {
         assert!(fewer.contains("never refused: 1 (AddItem)"), "{fewer}");
     }
 }
+
+/// The model writes 0 for a number past its range, and the code writes the number: the traces keep
+/// each number a `@default` or a `sets` writes.
+#[test]
+fn traces_keep_the_numbers_the_model_writes() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    let default = format!(
+        "{}condition Few \"Few\"\nholds(Few, Line.qty <= Item.most)\napplies_to(Few, Sell)\n",
+        source.replace("  stock: Int\n", "  stock: Int\n  most: Int @default(3)\n")
+    );
+    let sets = format!(
+        "{source}usecase Reset \"Reset\"\nupdates(Reset, Item)\nsets(Reset, Item.stock == 3)\n"
+    );
+    for (name, source, states) in [("default", default, "20000"), ("sets", sets, "40000")] {
+        let stopped = coverage_at(&format!("{name}-kept"), &source, "500");
+        assert!(stopped.contains("Int 0..5\n"), "{stopped}");
+        let fewer = coverage_at(&format!("{name}-enough"), &source, states);
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+        let dir = scratch(&format!("{name}-enough"));
+        let traces = std::fs::read_to_string(dir.join(TRACES)).unwrap();
+        assert!(traces.contains("\n# traces: Int 0..4, below those bounds\n"));
+    }
+}

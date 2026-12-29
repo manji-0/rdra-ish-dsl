@@ -268,11 +268,11 @@
 ### Changed
 
 - The conformance traces of a model with several `Int` columns no longer stop at their state cap. They take fewer
-  numbers in place of a part of the calls: the largest range at which the search ends and every use case still runs,
-  which the `bound:` line of the coverage statement names. Such a run now tries every call the model refuses.
+  numbers in place of a part of the calls: the largest range at which the search ends and every use case it had
+  reached still runs, which the `bound:` line of the coverage statement names. Such a run now tries every call the model refuses.
   For a ticket service with six entities, `codegen --code` went from 68 s to 5 s, its traces from 23 MB to
   155 KB, and the conformance run over PostgreSQL from 18 minutes to seconds. Run `codegen --code` again: the
-  traces of such a model change. Those of a model below the cap stay as they are.
+  traces of such a model change.
 - A body that is none of the several DTOs an API takes or returns is refused with what is wrong with it as the closest
   DTO. The error said that it was none of them, and no field.
 - The generated DTO readers in Rust and Go name the first ten fields that are not of the DTO, as the one in TypeScript
