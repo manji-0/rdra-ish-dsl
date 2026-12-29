@@ -204,8 +204,9 @@ impl Cx<'_> {
             "",
             &format!("{RESULT}<Self::Tx{at}, <Self::Tx{at} as {tx}>::Error>"),
         );
+        let isolation = doc(&super::isolation_doc(&self.service), "").replace("/// ", "///\n/// ");
         out.push_str(&format!(
-            "/// The database of the service.\npub trait {db} {{\n    /// A transaction. Dropping one that is not committed rolls it back.\n    {decl}\n\n    /// Begins a transaction.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when it cannot.\n    {begin};\n}}\n\n"
+            "/// The database of the service.\n{isolation}pub trait {db} {{\n    /// A transaction. Dropping one that is not committed rolls it back.\n    {decl}\n\n    /// Begins a transaction.\n    ///\n    /// # Errors\n    ///\n    /// The store's error when it cannot.\n    {begin};\n}}\n\n"
         ));
     }
 
@@ -311,8 +312,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "Every row whose `{}` is the value. Hold them until the transaction ends.{}",
+                    "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}",
                     f.wire,
+                    super::joins_doc(e.guarded.contains(&f.wire)),
                     e.left_out_doc(f)
                 ),
                 &finder(e, f),
@@ -321,7 +323,7 @@ impl Cx<'_> {
             ));
         }
         out.push(Member::new(
-            "Every row. The tests read it, and so does a use case whose condition ranges over all of them.",
+            &format!("Every row. The tests read it, and so does a use case whose condition ranges over all of them.{}", super::joins_doc(e.whole)),
             &format!("all_{noun}"),
             &[],
             &format!("{VEC}<{row}>"),
@@ -728,6 +730,7 @@ impl Cx<'_> {
             "`{asked}` runs inside the transaction, and an error it returns rolls back and is returned"
         );
         let d = self.db_param();
+        let rules = super::asked_docs(&asked, db, false);
         let costs = super::batch::costs(self.domain, &self.service, a);
         let (entry, lines, answer, ask, given) = if open {
             (
@@ -783,7 +786,7 @@ impl Cx<'_> {
         let mutable = if a.more.is_empty() { "mut " } else { "" };
         // `execute_.._if` links the function whose comment has them.
         let costs = if open { &costs[..] } else { &[] };
-        out.push_str(&doc(&[&lines[..], costs].concat(), ""));
+        out.push_str(&doc(&[&lines[..], &rules, costs].concat(), ""));
         out.push_str(&errors(&format!(", and what `{asked}` returns")));
         out.push_str(&allow_arguments(count, ""));
         out.push_str(&format!(

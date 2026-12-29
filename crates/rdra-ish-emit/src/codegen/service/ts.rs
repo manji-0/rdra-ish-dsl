@@ -57,7 +57,9 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
         out.push_str(&format!("  runs: {runs}<E>;\n"));
     }
     out.push_str("}>;\n\n");
-    out.push_str(&doc1("The database of the service. `E` is its own error."));
+    let mut lines = vec!["The database of the service. `E` is its own error.".to_string()];
+    lines.extend(super::isolation_doc(&service));
+    out.push_str(&doc(&lines, ""));
     out.push_str(&format!(
         "export type {db}<E> = Readonly<{{\n  /** Runs `body` in one transaction and returns what it returned: commits when that is ok, and rolls back when it is an error or `body` rejects. Rejects with what `body` rejected with, and with an error of its own when the database fails to begin or to commit. */\n  transaction: <T, F>(body: (stores: {stores}<E>) => Promise<Result<T, F>>) => Promise<Result<T, F>>;\n}}>;\n\n"
     ));
@@ -180,8 +182,9 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
     for f in &e.finders {
         out.push(Member::new(
             &format!(
-                "Every row whose `{}` is the value. Hold them until the transaction ends.{}",
+                "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}",
                 f.wire,
+                super::joins_doc(e.guarded.contains(&f.wire)),
                 e.left_out_doc(f)
             ),
             &finder(&f.wire),
@@ -190,7 +193,7 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
         ));
     }
     out.push(Member::new(
-        "Every row. The tests read it, and so does a use case whose condition ranges over all of them.",
+        &format!("Every row. The tests read it, and so does a use case whose condition ranges over all of them.{}", super::joins_doc(e.whole)),
         "all",
         &[],
         &format!("readonly {row}[]"),
@@ -552,6 +555,11 @@ fn print_action(
     if !a.more.is_empty() {
         lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
     }
+    lines.extend(super::asked_docs(
+        if open { "values" } else { "allow" },
+        db,
+        true,
+    ));
     lines.extend(super::batch::costs(domain, service, a));
     out.push_str(&doc(&lines, ""));
     let usecase = string_literal(&m.usecase);

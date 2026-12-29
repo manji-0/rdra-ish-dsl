@@ -363,6 +363,8 @@ functions are left. Without it, it writes a file for each store to fill in.
   `.reylo.yaml`, and bring it up to date before `check --code` when the model changes.
 - A transaction runs at `READ COMMITTED` with row locks. A values function that decides on rows it
   reads itself, beyond the model's conditions, needs `SERIALIZABLE` in `db` for the whole service.
+  The comments of `Db` and `execute<UseCase>` in the domain module say so, and those of the values type
+  name the conditions that check each value.
 - To move from memory to a database, change the key, delete `db.*`, and run `codegen --code`.
 
 ### Declared reads

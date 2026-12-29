@@ -75,6 +75,13 @@
 
 ### Added
 
+- The comments of generated code say what the functions you write have to keep to. Each open value names the
+  conditions, ranges and formats that refuse the call for it (`Checked by UnderMost (At most what the house takes)`).
+  `execute<UseCase>` says what a values function or an `allow` must not do, and `Db` and the PostgreSQL `db` file
+  when `READ COMMITTED` is enough and when the service needs `SERIALIZABLE`. The skeleton of a store
+  named no `hold` where a condition depends on rows that are not there: written as its comments said, it let two calls at one
+  time break the condition. It now asks for `hold` or `SERIALIZABLE`. Run `codegen --code` for the comments of the
+  domain module; files written once stay as they are.
 - `check --code` warns of a list that a values function or an `allow` reads by itself and that no lock keeps new rows
   out of (`CodeReadUnlocked`), with generated stores over PostgreSQL. What the model's conditions read is locked, and a list
   read beside them was not: two calls at the same time could both decide on a row the other was adding.

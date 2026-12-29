@@ -121,6 +121,10 @@ loaded:
 - **`allow`**, where it leaves none. Pass it last to `execute<UseCase>`, which in Rust is
   `execute_<use_case>_if`.
 
+The comments of the generated code say what each has to keep to. In the values type, a value has the columns
+it goes to and the conditions, ranges and formats that refuse the call for it. `execute<UseCase>` has the rules of
+the transaction, and `Db` the isolation level.
+
 Both see the rows as they are locked, so what you decide on is still true at the commit. A list that you read
 yourself through the stores is another matter: the rows found are locked, and a call at the same time can add one. `check
 --code` warns of it over PostgreSQL (`CodeReadUnlocked`). State such a rule as a condition of the model. A check in the

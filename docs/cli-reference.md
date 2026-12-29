@@ -1148,8 +1148,10 @@ skeletons = "../src/svc"
 ```
 
 - `<use_case>`, one for each use case that leaves a value open: a function that returns the
-  values. Its comment lists them with the columns they go to. It gets the rows as loaded and the
-  stores of the transaction, and refuses the call by returning an error of your own.
+  values. Its comment lists them with the columns they go to and the conditions, ranges and formats
+  that refuse the call for them. It gets the rows as loaded and the stores of the transaction, and
+  refuses the call by returning an error of your own. The comment of `execute<UseCase>` in the domain
+  module says what it must not do. That module is written again with the model, and this file is not.
   The id of a new row may be left out: the store numbers it, unless the use case
   [`chooses`](./language-reference.md#choosing-a-value-again-chooses) it. Where ids are all that is left open,
   the file is complete as written.
@@ -1162,7 +1164,11 @@ skeletons = "../src/svc"
 - `<entity>_store`: how the entity's rows are read and written in a transaction. Each method's
   comment says what it does. `nextId` (`next_order_id` in Rust, `NextId` in Go) returns the id of a
   new row: a sequence's next value, or a UUID. `run_store` holds the run marks of split use cases.
-- `db`: the transaction type of your database library, `transaction`, and a test database.
+  Where a condition depends on rows that are not there, the comment asks for a lock that keeps new
+  ones out, or for `SERIALIZABLE`.
+- `db`: the transaction type of your database library, `transaction`, and a test database. The comment
+  of `Db` in the domain module says when `READ COMMITTED` is enough and when the service needs
+  `SERIALIZABLE`.
 - Rust also has a `mod.rs`, which is generated on every run. It declares a `dto`
   file in the directory too. For a `domain` or `dto` in a directory below, such as `svc/wire/dto.rs`, it declares `wire`,
   and `svc/wire/mod.rs` is yours to write unless it is the `domain` itself. A `domain` file declares the `dto`
