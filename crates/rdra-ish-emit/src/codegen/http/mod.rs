@@ -2,8 +2,8 @@
 //! the handlers of the service, with what the model says each answers and leaves in the store.
 //!
 //! [`walk`] follows the traces with whole rows, [`plan`] finds the place of each value in the
-//! request of the API, and [`cases`] writes both down for the runner that [`rust`] prints into the
-//! harness. A call that the generator cannot decide is not sent, and the coverage says so.
+//! request of the API, and [`cases`] writes both down for the runner that [`rust`] or [`ts`] prints
+//! into the harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
 mod answer;
 mod lines;
@@ -12,6 +12,7 @@ mod plan;
 pub mod rust;
 #[cfg(test)]
 mod tests;
+pub mod ts;
 mod vary;
 mod walk;
 
@@ -25,6 +26,7 @@ use super::ir::{
     ArgCheck, DomainModel, Field, FieldType, FnDecl, PortDecl, PortEntity, PortMethod, Scalar,
 };
 use super::service::computed;
+use super::CodegenError;
 use answer::Of;
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use plan::{Goes, Plan};
@@ -45,6 +47,9 @@ pub const HTTP_OK: &str = "rdra-ish http: ok, ";
 
 /// What it prints where the service does not send yet.
 pub const HTTP_UNWRITTEN: &str = "rdra-ish http: not run: ";
+
+/// What the file that `http_test` names is about.
+pub const SENDER: &str = "the HTTP check";
 
 /// The most calls the check sends to one API.
 const MOST: usize = 200;
@@ -70,6 +75,29 @@ pub struct Cases {
     pub uncalled: Vec<(String, String)>,
     /// The lines of the traces that no function explains: none, or a bug in rdra-ish.
     pub lost: Vec<String>,
+}
+
+/// Refuses a declaration of `code` that has one of `names`: `items` are the words that declare one,
+/// after `public`.
+fn refuse_taken(
+    code: &str,
+    names: &[&str],
+    items: &[&str],
+    public: &str,
+) -> Result<(), CodegenError> {
+    let taken = |name: &&&str| {
+        items.iter().any(|item| {
+            let head = format!("{public}{item} {name}");
+            (code.lines().filter_map(|l| l.strip_prefix(&head)))
+                .any(|rest| rest.starts_with([' ', '<', '(', ';', ':']))
+        })
+    };
+    match names.iter().find(taken) {
+        None => Ok(()),
+        Some(name) => Err(CodegenError::Http(format!(
+            "a declaration of the model generates the type name `{name}`, which the HTTP check takes"
+        ))),
+    }
 }
 
 impl Cases {

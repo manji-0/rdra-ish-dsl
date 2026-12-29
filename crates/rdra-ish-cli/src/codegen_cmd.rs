@@ -77,7 +77,7 @@ pub(crate) struct Request {
     /// declare.
     pub modules: BTreeSet<String>,
     /// Rust: the calls of the traces as requests, and their runner in the harness
-    /// (`[code.rust] http_test`).
+    /// (`http_test`).
     pub http: bool,
     /// The code is the model adapter (`--adapter`, `[code.<lang>] adapter`), not the domain.
     pub adapter: bool,
@@ -926,9 +926,18 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
-                if name != "rust" && target.http_test.is_some() {
+                if name == "go" && target.http_test.is_some() {
                     bail!(
-                        "[code.{name}] in {}: `http_test` is for [code.rust] only",
+                        "[code.{name}] in {}: `http_test` is for [code.rust] and [code.ts] only",
+                        shown(&manifest.path)
+                    );
+                }
+                let ext = if name == "rust" { "rs" } else { name };
+                if (target.http_test.as_ref())
+                    .is_some_and(|file| file.extension().is_none_or(|e| e != ext))
+                {
+                    bail!(
+                        "[code.{name}] in {}: `http_test` names no .{ext} file, such as `../tests/support/http.{ext}`: `codegen --code` writes it once",
                         shown(&manifest.path)
                     );
                 }

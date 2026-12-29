@@ -107,6 +107,7 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
         out
     };
     let (theirs, own) = (declared(domain), declared(harness));
+    let bound = bound(harness);
     let mut imported: BTreeSet<&str> = BTreeSet::new();
     for w in words(harness, true) {
         let Some((value, _)) = theirs.get(w.text) else {
@@ -120,7 +121,7 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
                 && *value
                 && !matches!(w.next, Some('(' | '<' | '[' | '.' | ',' | ')' | ';')))
             || w.key;
-        if !other && !own.contains_key(w.text) {
+        if !other && !own.contains_key(w.text) && !(lower && bound.contains(w.text)) {
             imported.insert(w.text);
         }
     }
@@ -149,6 +150,25 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
         domain,
         format!("{TITLE}\n{import}export * from {module};\n\n{harness}"),
     )
+}
+
+/// The names that `const` and `let` bind in the functions of the TypeScript `text`, and its typed
+/// parameters: the function of a use case `Send` is not what `send` is there.
+fn bound(text: &str) -> BTreeSet<&str> {
+    let words = words(text, true);
+    let mut out: BTreeSet<&str> = (words.iter().filter(|w| w.key)).map(|w| w.text).collect();
+    for line in text.lines() {
+        let line = line.trim_start().trim_start_matches("for (");
+        let rest = line.strip_prefix("const ").or(line.strip_prefix("let "));
+        let rest = rest.unwrap_or("");
+        // A pattern may have defaults: `const [a = "", b] = ..`.
+        let head = match rest.find(['[', '{']) {
+            Some(0) => (rest.find("] ").or(rest.find("} "))).map_or(rest, |at| &rest[..at]),
+            _ => rest.split(['=', ':', ' ']).next().unwrap_or(rest),
+        };
+        out.extend(head.split(|c| !is_word(c)).filter(|w| !w.is_empty()));
+    }
+    out
 }
 
 /// The name a top-level line of TypeScript declares, whether it is a value, and whether the line
@@ -284,6 +304,16 @@ mod tests {
         assert!(harness.contains(
             "import {\n  $load,\n  type Db,\n  Id,\n  type Row,\n} from \"./domain.ts\";\n\nexport * from \"./domain.ts\";\n"
         ), "{harness}");
+    }
+
+    #[test]
+    fn a_name_the_harness_binds_is_not_imported() {
+        let code = "export function send() {}\nexport function count() {}\nexport function open() {}\nexport function pay() {}\n// ── Conformance: x ──\nfunction f(send: () => void) {\n  const count = 1;\n  for (const [n, open = \"\"] of g()) {\n    send(count, open);\n    pay();\n  }\n}";
+        let (_, harness) = split(Lang::TypeScript, code, "./domain.ts");
+        assert!(
+            harness.contains("import {\n  pay,\n} from \"./domain.ts\";\n"),
+            "{harness}"
+        );
     }
 
     #[test]

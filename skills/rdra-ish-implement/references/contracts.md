@@ -51,7 +51,7 @@ new = "svc.New()"
 | `serde` | Rust: `true` derives `::serde::Serialize` and `::serde::Deserialize` on ids, scalars, value sets, rows, records, events and run marks, in the model's spelling; an entity with states goes over the wire as its row and comes back through `from_row`. The crate needs `serde` with `derive`. Default `false`. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs ([The DTOs of an API](#the-dtos-of-an-api)). Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `validate` | The DTOs whose generated reader also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file once. Needs `dto`. |
-| `http_test` | Experimental, Rust: the file with the function that gives a request to the service's router, written once. `check --code=run` then sends the model's calls through the handlers (`code-check.md`). Needs `dto`, `traces`, `probe` and `skeletons`. |
+| `http_test` | Experimental, Rust and TypeScript: the file with the function that gives a request to the service's router, written once. `check --code=run` then sends the model's calls through the handlers (`code-check.md`). Needs `dto`, `traces`, `probe` and `skeletons`. |
 | `root` | Where the build runs. Default: the nearest directory above `domain` with `Cargo.toml`, `go.mod`, `package.json`, or `tsconfig.json`. |
 | `build`, `run` | A command list replacing the language's default. |
 | `conformance_states` | The states the BFS of each cone (the part of the model behind one or more use cases) explores at most. Default `262144`. |

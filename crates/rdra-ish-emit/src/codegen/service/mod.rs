@@ -721,6 +721,11 @@ pub(super) fn check_name(domain: &DomainModel) -> String {
     name(domain, "CheckStores")
 }
 
+/// The name of the function that makes the conformance port of a database.
+pub(super) fn port_name(domain: &DomainModel) -> String {
+    name(domain, "ServicePort")
+}
+
 /// The service layer of `domain`: `None` for a model with no contract to run.
 pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
     let port = domain.port.as_ref().filter(|p| !p.methods.is_empty())?;

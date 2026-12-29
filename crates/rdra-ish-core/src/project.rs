@@ -154,8 +154,8 @@ pub struct CodeTarget {
     /// The file of the DTOs of the model's APIs (docs/design/api-dto-codecs.md): what reads and
     /// writes them as JSON. In Go it is in a package of its own.
     pub dto: Option<PathBuf>,
-    /// Rust: the file with the function that gives a request to the service's router, which
-    /// `codegen --code` writes once: with it, `check --code=run` sends the calls of the traces
+    /// Rust and TypeScript: the file with the function that gives a request to the service's router,
+    /// which `codegen --code` writes once: with it, `check --code=run` sends the calls of the traces
     /// through the handlers too (docs/design/http-check.md). Needs `dto`, `traces`, `probe` and
     /// `skeletons`.
     pub http_test: Option<PathBuf>,
@@ -274,9 +274,6 @@ impl CodeTarget {
             }
             _ if self.test_database.is_some() && self.database() != Some(StoreDialect::Postgres) => {
                 Some("names `test_database` without stores over PostgreSQL: the tests of the others need no server")
-            }
-            _ if (self.http_test.as_ref()).is_some_and(|file| file.extension().is_none_or(|e| e != "rs")) => {
-                Some("names as `http_test` no Rust file, such as `../tests/support/http.rs`: `codegen --code` writes it once")
             }
             _ if self.http_test.is_some()
                 && (self.dto.is_none()

@@ -381,7 +381,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeSkeletonMissing` | error | A file of [`skeletons`](#the-skeletons) or a validator of `validate` is not there. `codegen --code` writes it. |
 | `CodeServiceTest` | error | `run`: a [test of your values functions](#tests-of-the-values-functions) fails, or did not compile. The `code:` line is where. The model's traces have passed by then, so look at the function and at what the test expects. |
 | `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. The first two are found before the traces, all of them before the build. See [The database of the tests](#the-database-of-the-tests). |
-| `CodeSkeletonOther` | error | The file `http_test` names is not the one `codegen --code` writes for [the HTTP check](#the-http-check): it lacks `SETS_CLOCK`, `send` or `status`. |
+| `CodeSkeletonOther` | error | The file `http_test` names is not the one `codegen --code` writes for [the HTTP check](#the-http-check): it lacks `SETS_CLOCK` (in TypeScript `setsClock`), `send` or `status`. |
 | `CodeHttpUncalled` | warning | `http_test` is set and the HTTP check can call no API. An error with `--deny-incomplete`. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
@@ -1045,7 +1045,7 @@ OneTransaction = "../service/src/db.rs"
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 | `dto` | Experimental: a file for the DTOs of the model's APIs, with what reads and writes them as JSON. See [The DTOs of an API](./codegen.md#the-dtos-of-an-api). Needs `domain`. Rust: a module of the same crate, which needs `serde` with `derive`. Go: in another directory than `domain`, with Go 1.27 or later in `go.mod`. |
 | `validate` | Experimental: the DTOs whose reader in `dto` also calls a validator of the service's own, such as `["CreateOrderRequest"]`. `codegen --code` writes `<dto>_validator` beside the `dto` file, in snake case, and never overwrites it. See [Validate a request](./extending-generated-code.md#validate-a-request). Needs `dto`. |
-| `http_test` | Experimental, Rust: the file with the function that gives a request to the service's router, which `codegen --code` writes once. With it, `check --code=run` sends the calls of the traces through the handlers too. See [The HTTP check](#the-http-check). Needs `dto`, `traces`, `probe` and `skeletons`, and the `Port` of `skeletons` as `service`. |
+| `http_test` | Experimental, Rust and TypeScript: the file with the function that gives a request to the service's router, which `codegen --code` writes once. With it, `check --code=run` sends the calls of the traces through the handlers too. See [The HTTP check](#the-http-check). Needs `dto`, `traces`, `probe` and `skeletons`, and the `Port` of `skeletons` as `service`. |
 | `skeletons` | Experimental: the directory of the files you write once, a store per entity and the open values per use case, which `codegen --code` creates and never overwrites. See [The skeletons](#the-skeletons). Needs `domain`, in another directory. |
 | `stores` | Experimental: generates the stores and the database of `skeletons` too, over `"memory"`, `"postgres"` or `"sqlite"`, or by `"sqlx"` in Rust, `"sqlc"` in Go and `"reylo"` in TypeScript, which leaves only the open values to you. See [Generated stores](#generated-stores). Needs `skeletons`. With `async`, `"memory"` or `"sqlx"`. |
 | `test_database` | The image of a PostgreSQL server, such as `"postgres:17"`: `check --code=run` starts it in Docker for the tests and removes it. See [The database of the tests](#the-database-of-the-tests). Needs stores over PostgreSQL. |
@@ -1063,7 +1063,7 @@ table with `adapter`, `skeletons` in a table with `adapter` or naming the direct
 `stores = "reylo"` without `dialect` or outside `[code.ts]`,
 `dialect` with other `stores`, `sqlx_checked` without `stores = "sqlx"`, `value_tests` without
 `skeletons` or `traces`,
-`http_test` outside `[code.rust]`, naming no `.rs` file, without `dto`, `traces`, `probe` or `skeletons`, or for a model with no API
+`http_test` in `[code.go]`, naming no `.rs` file in Rust or `.ts` file in TypeScript, without `dto`, `traces`, `probe` or `skeletons`, or for a model with no API
 that has a `method` and a `path`,
 `harness` in a table with `adapter`, without `traces`, or naming the file of `domain`,
 `dto` in a table with `adapter`, naming the file of `domain` or `harness`, or in Go the directory of
@@ -1291,7 +1291,7 @@ and with `"reylo"` Node needs `--import reylo/register`. In Rust, a `db.rs` that
 <!-- derived-from ./design/http-check.md -->
 
 The traces call the functions of the use cases, not the HTTP handlers in front of them. A handler that swaps two
-arguments, or answers 200 for a refused call, passes them. With `http_test`, in Rust for now, `check --code=run`
+arguments, or answers 200 for a refused call, passes them. With `http_test`, in Rust and TypeScript for now, `check --code=run`
 also sends the calls of the traces through the handlers:
 
 ```toml
@@ -1320,12 +1320,23 @@ pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
 }
 ```
 
-`token_for` and `app::router` are the service's. `HttpRequest` has:
+With Hono, in `[code.ts]` with `http_test = "../tests/support/http.ts"`:
+
+```ts
+export const send = async (db: ReturnType<typeof openTestDb>, request: HttpRequest): Promise<HttpResponse> => {
+  const account = request.left["parent_account"] ?? "";
+  const headers: Record<string, string> = request.caller === null ? {} : { authorization: `Bearer ${tokenFor(request.caller, account)}` };
+  const said = await router(db).request(request.path, { method: request.method, headers, body: request.body });
+  return { status: said.status, body: await said.text() };
+};
+```
+
+`token_for` and `app::router`, `tokenFor` and `router`, are the service's. `HttpRequest` has:
 
 | Field | What it holds |
 |---|---|
 | `api`, `method`, `path`, `body` | The request, with the body as JSON text |
-| `caller` | The actor that performs the use case. Add what says who that is. None in the request that tries the API without a caller |
+| `caller` | The actor that performs the use case. Add what says who that is. None (`null`) in the request that tries the API without a caller |
 | `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account`. Empty without a caller |
 | `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
 | `now` | The time the times of the rows are told from |
@@ -1365,6 +1376,12 @@ pub fn status(refusal: &ApiRefusal) -> u16 {
         _ => refusal.status,
     }
 }
+```
+
+In TypeScript:
+
+```ts
+export const status = (refusal: ApiRefusal): number => (refusal.code === "request" ? 422 : refusal.status);
 ```
 
 The values of a request come from `maps_field`, which ties a field of the request DTO, or a parameter of the path, to a

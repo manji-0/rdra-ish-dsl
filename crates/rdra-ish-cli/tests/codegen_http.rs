@@ -1,6 +1,6 @@
-//! `[code.rust] http_test` (docs/design/http-check.md): `check --code=run` sends the calls of the
-//! traces through the handlers of a service written by hand (`fixtures/codegen/http/app.rs`),
-//! and names the mistakes planted in them. Without cargo the tests are skipped, except under
+//! `http_test` (docs/design/http-check.md): `check --code=run` sends the calls of the traces through
+//! the handlers of a service written by hand (`fixtures/codegen/http/app.*`), and names the mistakes
+//! planted in them. Without the tools of the language its tests are skipped, except under
 //! `RDRA_REQUIRE_CODEGEN_TOOLS=1`.
 
 use std::path::{Path, PathBuf};
@@ -66,6 +66,46 @@ const SEND: &str = r#"    // The model says who may call at all; the session say
     HttpResponse { status, body }
 "#;
 
+const TS_TABLE: &str = r#"[model]
+name = "ticket"
+
+[code.ts]
+domain = "../src/domain.ts"
+harness = "../src/harness.ts"
+traces = "../tests/rdra_traces.txt"
+probe = "../tests/rdra_contract.ts"
+dto = "../src/dto.ts"
+skeletons = "../src/service"
+stores = "memory"
+http_test = "../tests/support/http.ts"
+"#;
+
+const TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src", "tests"]
+}
+"#;
+
+const TS_UNWRITTEN: &str = "  return unwritten(\"send\", db, request);\n";
+const TS_SEND: &str = r#"  // The model says who may call at all; the session says whose order it is.
+  const fault = process.env["FAULT"];
+  const [any, first] = [request.rows.account[0], request.rows.order[0]];
+  const account = fault === "any_account" && any !== undefined ? any.id : Number(request.left["parent_account"] ?? "0");
+  const path = fault === "any_order" && first !== undefined ? request.path.replace("/orders/101", `/orders/${first.id}`) : request.path;
+  return answer(db, request.method, path, request.body ?? "", request.caller, account);
+"#;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen/http")
 }
@@ -76,14 +116,7 @@ fn project(name: &str, more: &str) -> PathBuf {
 }
 
 fn project_of(model: &str, name: &str, more: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("rdra-ish-http-{}", std::process::id()))
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    // A `.git` marks the project's top, so no rdra.toml above it applies.
-    for d in ["model", ".git", "src", "tests"] {
-        std::fs::create_dir_all(dir.join(d)).unwrap();
-    }
+    let dir = files_of(model, name, &format!("{TABLE}{more}"));
     let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
     write("Cargo.toml", CARGO);
     // The versions the workspace has fetched already.
@@ -93,7 +126,28 @@ fn project_of(model: &str, name: &str, more: &str) -> PathBuf {
         "src/lib.rs",
         "pub mod domain;\npub mod dto;\npub mod service;\n",
     );
-    write("model/rdra.toml", &format!("{TABLE}{more}"));
+    dir
+}
+
+/// [`project_of`] in TypeScript.
+fn ts_project_of(model: &str, name: &str) -> PathBuf {
+    let dir = files_of(model, name, TS_TABLE);
+    std::fs::write(dir.join("package.json"), "{ \"type\": \"module\" }\n").unwrap();
+    std::fs::write(dir.join("tsconfig.json"), TSCONFIG).unwrap();
+    dir
+}
+
+/// A project with the fixture `model` and `table` as its rdra.toml.
+fn files_of(model: &str, name: &str, table: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-http-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", ".git", "src", "tests"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
     std::fs::copy(
         fixtures().join(format!("{model}.rdra")),
         dir.join(format!("model/{model}.rdra")),
@@ -141,6 +195,22 @@ fn finish(dir: &Path, app: &str, send: &str) {
     replace(&dir.join("tests/support/http.rs"), UNWRITTEN, send);
 }
 
+/// [`finish`] in TypeScript.
+fn ts_finish(dir: &Path, app: &str, send: &str) {
+    std::fs::copy(fixtures().join(app), dir.join("src/app.ts")).unwrap();
+    let sender = dir.join("tests/support/http.ts");
+    replace(&sender, TS_UNWRITTEN, send);
+    replace(
+        &sender,
+        "type HttpResponse, unwritten } from \"../../src/harness.ts\";\n",
+        "type HttpResponse } from \"../../src/harness.ts\";\nimport { answer } from \"../../src/app.ts\";\n",
+    );
+    let text = std::fs::read_to_string(&sender).unwrap();
+    let declared =
+        "declare const process: { readonly env: { readonly [name: string]: string | undefined } };";
+    std::fs::write(sender, format!("{text}\n{declared}\n")).unwrap();
+}
+
 /// Runs the check with each mistake, whose report names the API and says so.
 fn finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
     let finds = |(fault, api, says): (&str, &str, &str)| {
@@ -165,6 +235,34 @@ fn finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
     });
 }
 
+/// Each mistake, the API it is reported for, and what the report says.
+const LINE_FAULTS: [(&str, &str, &str); 8] = [
+    (
+        "first_alone",
+        "PlaceOrderApi",
+        "the store has no new OrderLine",
+    ),
+    (
+        "equal_lines_once",
+        "PlaceOrderApi",
+        "the store has no new OrderLine",
+    ),
+    ("first_qty", "PlaceOrderApi", "and the model has"),
+    (
+        "first_product",
+        "PlaceOrderApi",
+        "and the model runs the call",
+    ),
+    ("first_text", "PlaceOrderApi", "OrderLine.text is"),
+    (
+        "refused_line_dropped",
+        "PlaceOrderApi",
+        "the model refuses the call",
+    ),
+    ("missing_product_dropped", "PlaceOrderApi", "404, NotFound"),
+    ("further_swapped", "PlaceOrderApi", "in the new OrderLine"),
+];
+
 #[test]
 fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
     if !tools(&["cargo"], CODEGEN) {
@@ -181,21 +279,68 @@ fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
     assert!(!all.contains("so a handler that"), "{all}");
-    let api = "PlaceOrderApi";
-    finds_each(
-        &dir,
-        &[
-            ("first_alone", api, "the store has no new OrderLine"),
-            ("equal_lines_once", api, "the store has no new OrderLine"),
-            ("first_qty", api, "and the model has"),
-            ("first_product", api, "and the model runs the call"),
-            ("first_text", api, "OrderLine.text is"),
-            ("refused_line_dropped", api, "the model refuses the call"),
-            ("missing_product_dropped", api, "404, NotFound"),
-            ("further_swapped", api, "in the new OrderLine"),
-        ],
-    );
+    finds_each(&dir, &LINE_FAULTS);
 }
+
+/// Each mistake in a handler, as [`LINE_FAULTS`] has those of the lines.
+const FAULTS: [(&str, &str, &str); 20] = [
+    (
+        "price_and_stock_swapped",
+        "AddShowApi",
+        "but in the new Show, Show.price is",
+    ),
+    ("close_opens", "CloseSalesApi", "is answered 409"),
+    (
+        "note_dropped",
+        "PlaceOrderApi",
+        "Order.note is null, and the model has",
+    ),
+    ("missing_row_500", "PayApi", "is answered 500"),
+    ("every_error_400", "CancelApi", "is answered 400"),
+    (
+        "pay_cancels",
+        "PayApi",
+        "Order.status is Cancelled, and the model has paid",
+    ),
+    ("pay_error_200", "PayApi", "is answered 200"),
+    (
+        "quantity_1",
+        "PlaceOrderApi",
+        "Order.quantity is 1, and the model has",
+    ),
+    ("title_fixed", "AddShowApi", "Show.title is \"s\""),
+    (
+        "email_fixed",
+        "RegisterApi",
+        "Account.email is another value",
+    ),
+    ("cents_dropped", "AddShowApi", "and the model has 3.25"),
+    ("any_order", "PayApi", "/orders/101/pay"),
+    ("any_account", "PlaceOrderApi", "Order.account_id is"),
+    (
+        "total_0",
+        "PlaceOrderApi",
+        "Order.total is Money(\"12.50\"), and `total` of the body is 0",
+    ),
+    (
+        "note_marked",
+        "PayApi",
+        "Order.note is null, and `note` of the body is ?",
+    ),
+    ("another_id", "CancelApi", "and `id` of the body is 999"),
+    (
+        "price_left_out",
+        "OpenSalesApi",
+        "but the body has no `price`",
+    ),
+    (
+        "total_as_number",
+        "PayApi",
+        "but `total` of the body is no text",
+    ),
+    ("anyone", "CancelApi", "is answered 200"),
+    ("two_lines", "PayApi", "is answered 500 one line another"),
+];
 
 #[test]
 fn a_mistake_in_a_handler_fails_the_run() {
@@ -218,66 +363,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
     );
     assert!(!all.contains("so a handler that"), "{all}");
 
-    // Each mistake, the API it is reported for, and what the report says.
-    let faults = [
-        (
-            "price_and_stock_swapped",
-            "AddShowApi",
-            "but in the new Show, Show.price is",
-        ),
-        ("close_opens", "CloseSalesApi", "is answered 409"),
-        (
-            "note_dropped",
-            "PlaceOrderApi",
-            "Order.note is null, and the model has",
-        ),
-        ("missing_row_500", "PayApi", "is answered 500"),
-        ("every_error_400", "CancelApi", "is answered 400"),
-        (
-            "pay_cancels",
-            "PayApi",
-            "Order.status is Cancelled, and the model has paid",
-        ),
-        ("pay_error_200", "PayApi", "is answered 200"),
-        (
-            "quantity_1",
-            "PlaceOrderApi",
-            "Order.quantity is 1, and the model has",
-        ),
-        ("title_fixed", "AddShowApi", "Show.title is \"s\""),
-        (
-            "email_fixed",
-            "RegisterApi",
-            "Account.email is another value",
-        ),
-        ("cents_dropped", "AddShowApi", "and the model has 3.25"),
-        ("any_order", "PayApi", "/orders/101/pay"),
-        ("any_account", "PlaceOrderApi", "Order.account_id is"),
-        (
-            "total_0",
-            "PlaceOrderApi",
-            "Order.total is Money(\"12.50\"), and `total` of the body is 0",
-        ),
-        (
-            "note_marked",
-            "PayApi",
-            "Order.note is null, and `note` of the body is ?",
-        ),
-        ("another_id", "CancelApi", "and `id` of the body is 999"),
-        (
-            "price_left_out",
-            "OpenSalesApi",
-            "but the body has no `price`",
-        ),
-        (
-            "total_as_number",
-            "PayApi",
-            "but `total` of the body is no text",
-        ),
-        ("anyone", "CancelApi", "is answered 200"),
-        ("two_lines", "PayApi", "is answered 500 one line another"),
-    ];
-    finds_each(&dir, &faults);
+    finds_each(&dir, &FAULTS);
 
     // Every API that answers so is named, whatever lines its answer has.
     let (_, all) = rdra(&dir, &check, "two_lines");
@@ -327,6 +413,101 @@ fn a_run_says_that_send_is_not_written() {
 }
 
 #[test]
+fn a_mistake_in_a_typescript_handler_fails_the_run() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = ts_project_of("ticket", "ts-faults");
+    generate(&dir);
+    let check = ["check", "model", "--code=run"];
+    let (ok, all) = rdra(&dir, &check, "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: not run: no request reaches"), "{all}");
+    ts_finish(&dir, "app.ts", TS_SEND);
+    typed(&dir);
+
+    let (ok, all) = rdra(&dir, &check, "");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains(" refused and 6 without a caller, through 7 APIs"),
+        "{all}"
+    );
+    // A value is told as JSON spells it.
+    let says = |says: &'static str| match says {
+        "Order.status is Cancelled, and the model has paid" => {
+            "Order.status is \"cancelled\", and the model has paid"
+        }
+        "Order.total is Money(\"12.50\"), and `total` of the body is 0" => {
+            "Order.total is \"12.50\", and `total` of the body is 0"
+        }
+        _ => says,
+    };
+    ts_finds_each(
+        &dir,
+        &FAULTS.map(|(fault, api, text)| (fault, api, says(text))),
+    );
+
+    let (ok, all) = rdra(&dir, &check, "total_negative");
+    assert!(ok, "{all}");
+    assert!(all.contains(", and no call ran of PlaceOrderApi"), "{all}");
+
+    // The service answers 500 for the error of a function that nobody has written.
+    let (ok, all) = rdra(&dir, &check, "pay_unwritten");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains("; stopped at a function that is not written: PayApi "),
+        "{all}"
+    );
+}
+
+#[test]
+fn a_mistake_in_the_lines_of_a_typescript_request_fails_the_run() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = ts_project_of("basket", "ts-lines");
+    generate(&dir);
+    ts_finish(
+        &dir,
+        "basket.ts",
+        "  return answer(db, request.body ?? \"\", request.caller);\n",
+    );
+    typed(&dir);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    ts_finds_each(&dir, &LINE_FAULTS);
+}
+
+/// [`finds_each`] in TypeScript: the check itself for the first mistake alone, since each would run
+/// `tsc` again, and what it runs for all.
+fn ts_finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
+    finds_each(dir, &faults[..1]);
+    for (fault, api, says) in faults {
+        let out = Command::new("node")
+            .current_dir(dir)
+            .arg("tests/rdra_contract.ts")
+            .env("FAULT", fault)
+            .output()
+            .expect("runs node");
+        let all = text_slashed(&out);
+        assert!(!out.status.success(), "{fault} passes: {all}");
+        let line = (all.lines()).find(|l| l.starts_with(&format!("http: {api}: ")));
+        assert!(line.is_some_and(|l| l.contains(says)), "{fault}: {all}");
+    }
+}
+
+/// The project compiles under the strictest flags of its own.
+fn typed(dir: &Path) {
+    let out = Command::new("tsc")
+        .current_dir(dir)
+        .args(["-p", "."])
+        .output()
+        .expect("runs tsc");
+    assert!(out.status.success(), "{}", text_slashed(&out));
+}
+
+#[test]
 fn a_table_that_cannot_hold_the_check_is_refused() {
     let dir = project("refused", "");
     let says = |table: String, why: &str| {
@@ -340,8 +521,8 @@ fn a_table_that_cannot_hold_the_check_is_refused() {
         "names `http_test` without `dto`, `traces`, `probe` and `skeletons`",
     );
     says(
-        TABLE.replace("[code.rust]", "[code.ts]"),
-        "[code.ts] in model/rdra.toml: `http_test` is for [code.rust] only",
+        TABLE.replace("[code.rust]", "[code.go]"),
+        "[code.go] in model/rdra.toml: `http_test` is for [code.rust] and [code.ts] only",
     );
     says(
         format!("{TABLE}service = \"ticket::other::Port\"\n"),
@@ -349,7 +530,7 @@ fn a_table_that_cannot_hold_the_check_is_refused() {
     );
     says(
         TABLE.replace("../tests/support/http.rs", ""),
-        "names as `http_test` no Rust file",
+        "`http_test` names no .rs file",
     );
     let model = std::fs::read_to_string(dir.join("model/ticket.rdra")).unwrap();
     let without: Vec<&str> = (model.lines())

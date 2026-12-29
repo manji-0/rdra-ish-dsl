@@ -228,6 +228,13 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
             string_literal(module)
         ));
     }
+    let http = binding.http.as_ref().filter(|_| test.is_some());
+    if let Some(http) = http {
+        w.line(&format!(
+            "import * as http from {};",
+            string_literal(&http.file)
+        ));
+    }
     w.line("");
     w.line(&format!("type Service = service.{ty};"));
     w.line("");
@@ -247,6 +254,14 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         );
         w.line("// Node is declared here, so the probe builds with or without @types/node.");
         for line in probe_traces(traces) {
+            // The cases are read whole.
+            let line = match http {
+                Some(_) => line.replace(
+                    "Readonly<{ createReadStream: (path: string) => unknown }>",
+                    "Readonly<{ createReadStream: (path: string) => unknown; readFileSync: (path: string, encoding: \"utf8\") => string }>",
+                ),
+                None => line,
+            };
             w.line(&line);
         }
         if let Some((_, check)) = &reads {
@@ -275,7 +290,7 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
         };
         threw(&mut w);
         match binding.stores.as_ref().filter(|_| domain.keeps_stores()) {
-            None => w.line(");"),
+            None => {}
             Some(db) => {
                 w.line(&format!(
                     ").then(async () => (process.env[{}] ? null : domain.{}({db}))).then(",
@@ -302,37 +317,76 @@ pub(super) fn probe(domain: &DomainModel, binding: &super::ProbeBinding) -> Opti
                 w.line("    }");
                 w.line("  },");
                 threw(&mut w);
-                let Some((_, check)) = &reads else {
-                    w.line(");");
-                    return Some(w.finish());
-                };
-                w.line(&format!(
-                    ").then(async () => (process.env[{}] || process.exitCode ? null : checkReads())).then(",
-                    string_literal(TRACES_ENV)
-                ));
-                w.line("  // Each declared read by itself.");
-                w.line("  (wrong) => {");
-                w.line("    if (wrong === null) {");
-                w.line("      return;");
-                w.line("    }");
-                w.line("    const [first] = wrong;");
-                w.line("    if (first === undefined) {");
-                w.line(&format!(
-                    "      console.log(\"{READS_OK}{}\");",
-                    check.covers
-                ));
-                w.line("    } else {");
-                w.line("      console.error(wrong.join(\"\\n\"));");
-                w.line(&format!("      console.error(`{READS_REPORT}${{first}}`);"));
-                w.line("      process.exitCode = 1;");
-                w.line("    }");
-                w.line("  },");
-                threw(&mut w);
-                w.line(");");
+                if let Some((_, check)) = &reads {
+                    w.line(&format!(
+                        ").then(async () => (process.env[{}] || process.exitCode ? null : checkReads())).then(",
+                        string_literal(TRACES_ENV)
+                    ));
+                    w.line("  // Each declared read by itself.");
+                    w.line("  (wrong) => {");
+                    w.line("    if (wrong === null) {");
+                    w.line("      return;");
+                    w.line("    }");
+                    w.line("    const [first] = wrong;");
+                    w.line("    if (first === undefined) {");
+                    w.line(&format!(
+                        "      console.log(\"{READS_OK}{}\");",
+                        check.covers
+                    ));
+                    w.line("    } else {");
+                    w.line("      console.error(wrong.join(\"\\n\"));");
+                    w.line(&format!("      console.error(`{READS_REPORT}${{first}}`);"));
+                    w.line("      process.exitCode = 1;");
+                    w.line("    }");
+                    w.line("  },");
+                    threw(&mut w);
+                }
             }
         }
+        if let Some(http) = http {
+            http_check(&mut w, domain, http);
+            threw(&mut w);
+        }
+        w.line(");");
     }
     Some(w.finish())
+}
+
+/// The lines of the conformance test that send the calls of the model to the service's handlers.
+fn http_check(w: &mut ProbeWriter, domain: &DomainModel, http: &super::HttpBinding) {
+    use super::http::HTTP_REPORT;
+    let port = super::ts::fn_name(&super::service::port_name(domain));
+    w.line(").then(async () => {");
+    w.line("  // The calls of the model through the handlers, but not a substitute's.");
+    w.line(&format!(
+        "  if (process.env[{}] || process.exitCode) {{",
+        string_literal(TRACES_ENV)
+    ));
+    w.line("    return null;");
+    w.line("  }");
+    w.line(&format!(
+        "  const cases = process.getBuiltinModule(\"node:fs\").readFileSync({}, \"utf8\");",
+        string_literal(&http.cases)
+    ));
+    w.line("  const open = () => {");
+    w.line(&format!("    const db = {};", http.database));
+    w.line(&format!("    return {{ db, port: domain.{port}(db) }};"));
+    w.line("  };");
+    w.line("  return domain.conformHttp(open, cases, http.setsClock, http.status, http.send);");
+    w.line("}).then(");
+    w.line("  (sent) => {");
+    w.line("    if (sent === null) {");
+    w.line("      return;");
+    w.line("    }");
+    w.line("    if (sent.ok) {");
+    w.line("      console.log(sent.value);");
+    w.line("    } else {");
+    w.line(&format!(
+        "      console.error(`{HTTP_REPORT}\\n${{sent.error.join(\"\\n\")}}`);"
+    ));
+    w.line("      process.exitCode = 1;");
+    w.line("    }");
+    w.line("  },");
 }
 
 /// `Unimplemented` and `UnimplementedConformancePort` (docs/design/algebraic-codegen.md, "The
@@ -1152,7 +1206,7 @@ fn print_key_reader(domain: &DomainModel, id: &str, p: &mut String) {
 }
 
 /// The reader of a value of `ty` from the traces' text: `(text: string) => Result<T, string>`.
-fn reader(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
+pub(super) fn reader(domain: &DomainModel, ty: &FieldType, nullable: bool) -> String {
     let read = match ty {
         FieldType::Scalar(Scalar::Int) => "$confNum($int)".to_string(),
         FieldType::Scalar(Scalar::Bool) => "$confBool".to_string(),

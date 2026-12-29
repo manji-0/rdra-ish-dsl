@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreKind};
 use rdra_ish_emit::codegen::dto::{calls, is_validator, DtoBinding, GO_VERSION};
-use rdra_ish_emit::codegen::http::rust::{sender, SENDER};
+use rdra_ish_emit::codegen::http::{self, SENDER};
 use rdra_ish_emit::codegen::skeleton::{
     is_value_test, skeletons, unwritten_mark, Skeleton, SkeletonBinding, Stores, HEADER, SQL_HEADER,
 };
@@ -172,12 +172,21 @@ fn http_modules(t: &Target<'_>) -> Option<[String; 3]> {
 pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> {
     let file = t.target.http_test.as_ref()?;
     let probe_dir = normalize(&t.path(probe)).parent()?.to_path_buf();
-    let [_, dto, _] = http_modules(t)?;
     let cases = t.path(&t.target.http_cases()?);
+    let cases = (cases.strip_prefix(t.root()).ok()?.to_string_lossy()).replace('\\', "/");
+    if t.request.lang == Lang::TypeScript {
+        return Some(HttpBinding {
+            file: super::ts::specifier(&probe_dir, &normalize(&t.path(file))),
+            cases,
+            dto: String::new(),
+            database: test_db(t)?,
+        });
+    }
+    let [_, dto, _] = http_modules(t)?;
     let own = if t.request.asynchronous { "&" } else { "&mut " };
     Some(HttpBinding {
         file: relative(&probe_dir, &normalize(&t.path(file))),
-        cases: (cases.strip_prefix(t.root()).ok()?.to_string_lossy()).replace('\\', "/"),
+        cases,
         dto,
         database: match t.generated.stores {
             Stores::ByHand | Stores::Memory => format!("{own}port.0"),
@@ -401,13 +410,26 @@ pub(super) fn once(t: &Target<'_>) -> Vec<(PathBuf, Skeleton)> {
         let validators = t.generated.validators.iter().cloned();
         files.extend(validators.map(|s| (dir.join(&s.file), s)));
     }
-    if let (Some(file), Some([domain, dto, db])) = (&t.target.http_test, http_modules(t)) {
-        files.push((
-            file.clone(),
-            sender(&domain, &dto, &db, t.request.asynchronous),
-        ));
-    }
+    files.extend(http_sender(t));
     files
+}
+
+/// The file that sends the requests of the HTTP check, when the table has `http_test`.
+fn http_sender(t: &Target<'_>) -> Option<(PathBuf, Skeleton)> {
+    let file = t.target.http_test.as_ref()?;
+    let sender = if t.request.lang == Lang::TypeScript {
+        let from = normalize(&t.path(file)).parent()?.to_path_buf();
+        let module = |path: &Path| super::ts::specifier(&from, &normalize(&t.path(path)));
+        http::ts::sender(
+            &module(t.target.harness_file()),
+            &module(t.target.dto.as_ref()?),
+            &module(&t.target.skeletons.as_ref()?.join("db.ts")),
+        )
+    } else {
+        let [domain, dto, db] = http_modules(t)?;
+        http::rust::sender(&domain, &dto, &db, t.request.asynchronous)
+    };
+    Some((file.clone(), sender))
 }
 
 /// The directory of the DTOs' file, relative to rdra.toml: the validators are in it.
@@ -590,6 +612,10 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         .collect();
     let files = once(t);
     let mark = unwritten_mark(t.request.lang);
+    let needed = match t.request.lang {
+        Lang::TypeScript => ["setsClock", "send", "status"],
+        _ => ["SETS_CLOCK", "fn send", "fn status"],
+    };
     let (mut missing, mut unwritten, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
     let mut other = Vec::new();
     for (path, s) in &files {
@@ -601,11 +627,7 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         }
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("failed to read {}", shown(&path)))?;
-        if s.about == SENDER
-            && !["SETS_CLOCK", "fn send", "fn status"]
-                .iter()
-                .all(|item| text.contains(item))
-        {
+        if s.about == SENDER && !needed.iter().all(|item| text.contains(item)) {
             other.push(line);
         } else if text.contains(mark) {
             unwritten.push(line);
@@ -678,7 +700,10 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
         finding(
             "Other",
             other,
-            "that `http_test` names, without the `SETS_CLOCK`, `send` and `status` the HTTP check calls",
+            &format!(
+                "that `http_test` names, without the `{}`, `send` and `status` the HTTP check calls",
+                needed[0]
+            ),
             "name a new file as `http_test`, and run `rdra-ish codegen --code`, which writes it with the three",
             false,
         ),

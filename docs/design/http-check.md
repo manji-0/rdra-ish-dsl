@@ -194,7 +194,7 @@ Each step is a pull request that is useful by itself.
 2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
 3. Values that differ, for the tenth. Done.
 4. Requests with several rows. Done.
-5. TypeScript and Go.
+5. TypeScript and Go. Done in TypeScript: over the same cases, the generated check finds the same mistakes in the same service.
 
 Each step plants its mistakes in a generated service in a test, and the ticket service has to pass.
 

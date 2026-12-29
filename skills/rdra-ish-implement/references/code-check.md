@@ -152,11 +152,11 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 ## The HTTP check
 <!-- derived-from ../../../docs/cli-reference.md#the-http-check -->
 
-In Rust, set `http_test = "../tests/support/http.rs"` in the table and run `codegen model --code`. It writes the file
+Set `http_test = "../tests/support/http.rs"` in a Rust table, or `http.ts` in a TypeScript one, and run `codegen model --code`. It writes the file
 once: fill in `send`, which builds the router over the given database, adds the token or session of
 `request.caller`, and returns the status and the body. `request.left` has the ids the service finds by
 itself, such as the account of the session. The run then compares the status, the rows and the body of each call with the model, and
-tries each API that has an `auth` without a caller: `request.caller` is none then, and `send` adds no token.
+tries each API that has an `auth` without a caller: `request.caller` is none (`null`) then, and `send` adds no token.
 
 - Add each `maps_field` line that the `http:` lines of the run ask for. An API without one gets no call.
 - A warning `CodeHttpUncalled` means that no API has what it takes, so no handler was checked.
