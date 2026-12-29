@@ -12,6 +12,7 @@ pub(super) mod reads_check;
 pub(super) mod rust;
 pub mod skeleton;
 pub(super) mod ts;
+pub mod unlocked;
 
 use rdra_ish_core::model::TypeDetail;
 

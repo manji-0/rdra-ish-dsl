@@ -74,7 +74,7 @@ pub(super) fn member(entity: &str) -> String {
 }
 
 /// `By<Column>`, the lookup by a column.
-fn finder(column: &str) -> String {
+pub(super) fn finder(column: &str) -> String {
     format!("By{}", type_ident(column))
 }
 

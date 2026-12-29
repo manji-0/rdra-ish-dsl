@@ -101,7 +101,7 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
 }
 
 /// The snake_case name of `entity` in the methods of its store.
-fn noun(entity: &str) -> String {
+pub(super) fn noun(entity: &str) -> String {
     snake(&type_ident(entity))
 }
 
@@ -1771,7 +1771,7 @@ fn key_column(e: &EntityStore<'_>) -> String {
 }
 
 /// `<entity>_by_<column>`, the lookup by a column.
-fn finder(e: &EntityStore<'_>, f: &Field) -> String {
+pub(super) fn finder(e: &EntityStore<'_>, f: &Field) -> String {
     format!(
         "{}_by_{}",
         noun(&e.port.entity),

@@ -30,7 +30,7 @@ pub mod rust_pbt;
 mod rust_port;
 mod service;
 mod slice;
-pub use service::skeleton;
+pub use service::{skeleton, unlocked};
 pub use slice::JsonSlice;
 mod states;
 mod text_format;

@@ -242,6 +242,110 @@ fn check_names_the_files_to_write_and_to_delete() {
     assert!(all.contains("src/svc/pay.ts (the values of Pay)"), "{all}");
 }
 
+/// A list that a values function or an `allow` reads by itself is named, unless the locks of the
+/// use case's conditions keep new rows out of it, or the service's transactions find the conflict.
+#[test]
+fn a_list_read_with_no_lock_on_it_is_a_warning() {
+    let model = std::fs::read_to_string(fixtures().join("../lookups.rdra")).unwrap();
+    for (lang, stores, place, all, open, held, level) in [
+        (
+            &TS,
+            "stores = \"postgres\"\n",
+            "return unwritten(",
+            "await stores.order\n      .all();\n",
+            "await stores.token.byGrantId(id);\n",
+            "await stores.session.byMemberId(id); await stores.grant.bySessionId(id);\n",
+            ("READ COMMITTED\"", "SERIALIZABLE\""),
+        ),
+        (
+            &RUST,
+            "stores = \"sqlx\"\ndialect = \"postgres\"\nasync = true\n",
+            "let _ = (cx, tx);",
+            "tx\n            .all_order().await?;\n",
+            "tx.token_by_grant_id_many(&[id]).await?;\n",
+            "tx.session_by_member_id(id).await?; tx.grant_by_session_id(id).await?;\n",
+            (
+                "use ",
+                "// at Serializable\nconst LEVEL: &str = \"SERIALIZABLE\";\nuse ",
+            ),
+        ),
+        (
+            &GO,
+            "stores = \"postgres\"\n",
+            "return domain.PlaceValues{}",
+            "stores.Order().\n\t\t\tAll(ctx)\n",
+            "stores.Token().ByGrantId(ctx, id)\n",
+            "stores.Session().ByMemberId(ctx, id); stores.Grant().BySessionId(ctx, id)\n",
+            ("import (", "const level = \"SERIALIZABLE\"\n\nimport ("),
+        ),
+    ] {
+        let dir = project("unlocked", lang, stores);
+        std::fs::write(dir.join("model/shop.rdra"), &model).unwrap();
+        generate(&dir);
+        let file = |name: &str| dir.join("src/svc").join(format!("{name}.{}", lang.ext));
+        let written = std::fs::read_to_string(file("place")).unwrap();
+        let reads = |calls: &str, name: &str| {
+            assert!(written.contains(place), "{written}");
+            let text = written.replacen(place, &format!("{calls}    {place}"), 1);
+            std::fs::write(file(name), text).unwrap();
+            let (_, all) = rdra(&dir, &["check", "model", "--code=fresh"], "");
+            assert!(all.contains("OK: code"), "{all}");
+            all
+        };
+        let name = "CodeReadUnlocked";
+        let quiet = reads(&format!("{held}    // {open}"), "place");
+        assert!(!quiet.contains(name), "{quiet}");
+        let said = reads(&format!("{all}    {open}    {held}"), "place");
+        assert!(
+            said.contains(&format!(
+                "warning[{name}]: [code.{}]: lists are read",
+                lang.table
+            )),
+            "{said}"
+        );
+        assert_eq!(
+            said.matches(&format!("place.{}: ", lang.ext)).count(),
+            2,
+            "{said}"
+        );
+        // No use case runs in a file that only reads, and a test has no other call beside it.
+        std::fs::write(file("place"), &written).unwrap();
+        std::fs::write(file("report"), format!("{all}{open}")).unwrap();
+        let test = if lang.ext == "go" {
+            "place_test"
+        } else {
+            "place.test"
+        };
+        let quiet = reads(all, test);
+        assert!(!quiet.contains(name), "{quiet}");
+        // A handler that passes `allow` is a file of the service as well.
+        let handler = reads(open, "handler");
+        assert!(handler.contains("a list is read"), "{handler}");
+        assert!(
+            handler.contains(&format!("handler.{}: ", lang.ext)),
+            "{handler}"
+        );
+        let db = std::fs::read_to_string(file("db")).unwrap();
+        assert!(db.contains(level.0), "{db}");
+        std::fs::write(file("db"), db.replacen(level.0, level.1, 1)).unwrap();
+        let quiet = reads(open, "handler");
+        assert!(!quiet.contains(name), "{quiet}");
+    }
+    let dir = project("unlocked-sqlite", &TS, "stores = \"sqlite\"\n");
+    std::fs::write(dir.join("model/shop.rdra"), &model).unwrap();
+    generate(&dir);
+    let place = dir.join("src/svc/place.ts");
+    let text = std::fs::read_to_string(&place).unwrap();
+    let text = text.replacen(
+        "return unwritten(",
+        "await stores.order.all();\nreturn unwritten(",
+        1,
+    );
+    std::fs::write(&place, text).unwrap();
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=fresh"], "");
+    assert!(ok && !all.contains("CodeReadUnlocked"), "{all}");
+}
+
 /// A table no skeleton can be written for is refused before anything is written.
 #[test]
 fn a_table_that_cannot_hold_skeletons_is_refused() {
