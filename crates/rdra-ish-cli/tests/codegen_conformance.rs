@@ -293,19 +293,27 @@ fn traces_take_fewer_numbers_before_they_stop_at_the_cap() {
     assert!(!fewer.contains("never run"), "{fewer}");
 }
 
-/// A range too small for a use case to run in is not taken: `Bulk` asks for 3 or more.
+/// A range at which a condition can only hold, or only fail, is not taken: `Bulk` runs from 3 on, and
+/// `Few` refuses from 4 on.
 #[test]
-fn traces_keep_the_numbers_a_use_case_asks_for() {
-    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap()
-        + "usecase Bulk \"Bulk\"\nupdates(Bulk, Item)\nsets(Bulk, Item.stock == 0)\n\
-           condition Many \"Many\"\nholds(Many, Item.stock >= 3)\napplies_to(Many, Bulk)\n";
-    let stopped = coverage_at("numbers-kept", &source, "500");
-    assert!(stopped.contains("Int 0..5\n"), "{stopped}");
-    assert!(
-        stopped.contains("BFS: stopped at its cap of 500 states"),
-        "{stopped}"
-    );
-    let fewer = coverage_at("numbers-enough", &source, "20000");
-    assert!(fewer.contains("Int 0..4 ("), "{fewer}");
-    assert!(!fewer.contains("never run"), "{fewer}");
+fn traces_keep_the_numbers_a_condition_compares_with() {
+    let source = std::fs::read_to_string(fixture().join("stock_numbers.rdra")).unwrap();
+    for (name, holds) in [("bulk", ">= 3"), ("few", "<= 3")] {
+        let source = format!(
+            "{source}usecase Clear \"Clear\"\nupdates(Clear, Item)\nsets(Clear, Item.stock == 0)\n\
+             condition Limit \"Limit\"\nholds(Limit, Item.stock {holds})\napplies_to(Limit, Clear)\n"
+        );
+        let stopped = coverage_at(&format!("{name}-kept"), &source, "500");
+        assert!(stopped.contains("Int 0..5\n"), "{stopped}");
+        let stops = "BFS: stopped at its cap of 500 states";
+        assert!(stopped.contains(stops), "{stopped}");
+        let fewer = coverage_at(&format!("{name}-enough"), &source, "20000");
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+        assert!(
+            fewer.contains("every one of the model at these numbers"),
+            "{fewer}"
+        );
+        assert!(!fewer.contains("never run"), "{fewer}");
+        assert!(fewer.contains("never refused: 1 (AddItem)"), "{fewer}");
+    }
 }

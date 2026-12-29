@@ -393,7 +393,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
   with them, and alone in a table with no `probe`. An `OK` at `build` says nothing of a binary, a
   handler, or a file they do not reach.
 - Each trace runs on a fresh store: the harness calls `new` once per trace, which
-  on the clinic-ops sample is 517 times (the counts are in [Costs](./codegen.md#costs)), and `seed` empties the store before
+  on the clinic-ops sample is some hundred times (the counts are in [Costs](./codegen.md#costs)), and `seed` empties the store before
   it stores the trace's rows. Make `new` cheap: share one database and let `seed` clear it, rather than
   open or migrate one per call. Migrations, and data an earlier version of the service
   stored, are outside what the check runs.

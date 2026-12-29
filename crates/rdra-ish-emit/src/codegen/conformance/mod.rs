@@ -1154,9 +1154,10 @@ pub fn traces(
     if rows != *checked {
         fewer.push(checked);
     }
+    let least = least_range(&TransitionSystem::build_for_code(model, rows.clone()).ts);
     for (i, rows) in fewer.into_iter().enumerate() {
         let mut best: Option<Traces> = None;
-        for int_max in 1..=checked.int_max {
+        for int_max in least..=checked.int_max {
             let bounds = Bounds {
                 int_max,
                 ..rows.clone()
@@ -1173,7 +1174,7 @@ pub fn traces(
             if capped {
                 break;
             }
-            // A condition that asks for a larger number leaves a use case out.
+            // Another cause than a condition's literal can keep a use case from running there.
             let Some(mut out) = out else { continue };
             out.checked_int_max = checked.int_max;
             let large = out.patterns + out.refused_patterns > ENOUGH_PATTERNS;
@@ -1190,6 +1191,36 @@ pub fn traces(
     }
     let any = traces_at(model, domain, cap, header, &rows, |_, _| true)?;
     Ok(any.expect("the stopped run is taken too"))
+}
+
+/// The least top of the Int range at which each condition of a use case can hold and can fail: one
+/// past every number a condition compares with, as `stock <= 3` fails first at 4.
+fn least_range(ts: &TransitionSystem) -> u8 {
+    use rdra_ish_core::lifecycle::{GuardWhy, Pred, Term};
+    fn largest(pred: &Pred) -> i64 {
+        let of = |t: &Term| match t {
+            Term::Int(n) => *n,
+            _ => 0,
+        };
+        match pred {
+            Pred::True | Pred::False => 0,
+            Pred::Cmp(a, _, b) => of(a).max(of(b)),
+            Pred::In(term, among) => among.iter().map(of).fold(of(term), i64::max),
+            Pred::Not(p) => largest(p),
+            Pred::And(all) | Pred::Or(all) => all.iter().map(largest).max().unwrap_or(0),
+            Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
+                largest(body)
+            }
+        }
+    }
+    let conditions = (ts.actions().iter().flat_map(|a| &a.guards)).filter(|g| {
+        matches!(
+            g.why,
+            GuardWhy::Condition { .. } | GuardWhy::ArmCondition { .. }
+        )
+    });
+    let most = conditions.map(|g| largest(&g.pred)).max().unwrap_or(0);
+    u8::try_from(most.saturating_add(1)).unwrap_or(u8::MAX)
 }
 
 /// The patterns after which a complete run at fewer numbers takes no more of them: each is a

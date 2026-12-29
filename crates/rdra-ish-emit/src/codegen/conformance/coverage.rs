@@ -55,8 +55,13 @@ impl Traces {
         let mut patterns = format!("  patterns: {} run", self.patterns);
         if self.complete {
             patterns.push_str(&format!(
-                " and {} refused, every one of the model",
-                self.refused_patterns
+                " and {} refused, every one of the model{}",
+                self.refused_patterns,
+                if self.int_max < self.checked_int_max {
+                    " at these numbers"
+                } else {
+                    ""
+                }
             ));
         } else {
             patterns.push_str(&format!(
