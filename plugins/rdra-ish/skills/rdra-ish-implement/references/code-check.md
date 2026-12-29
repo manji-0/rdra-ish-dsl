@@ -163,7 +163,9 @@ tries each API that has an `auth` without a caller: `request.caller` is none the
 - A line `one value in every call that runs` names the fields a handler can ignore and still pass. Test
   those by hand.
 - A field of a response is compared where a `maps_field` ties it to a column of the row the call is about.
-- It compares no body of a refusal, and sends no request with several lines.
+- A use case with `creates(..).many()` gets requests of several items where the request DTO has a `List(..)` whose
+  fields `maps_field` ties to the columns of the row.
+- It compares no body of a refusal.
 
 ## Run the service
 

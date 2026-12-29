@@ -38,7 +38,8 @@ slow-timeout = "10s"
 # services each: 4 to 12 s here. Its `_a_call_takes_further_rows` and
 # `_each_line_takes_from_its_own_product` tests build and run one each. Its tests of `value_tests`
 # build the tests of one service a language, or of several.
-# codegen_http's two tests build a service each, and one runs `check --code` ten times: 50 s here.
+# codegen_http's three tests build a service each, and two run `check --code` for each of their
+# mistakes: 60 s and 9 s here.
 # codegen_stores' two tests over the real drivers take a minute or
 # more, and only the `sql-stores` job has the drivers and the server.
 #
@@ -70,7 +71,7 @@ not (
   | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile) | test(=typescript_runs_with_a_harness_file) | test(=rust_runs_with_a_harness_file) | test(=go_runs_with_a_harness_file) | test(=typescript_memory_stores_pass_as_written) | test(=rust_memory_stores_pass_as_written) | test(=async_rust_memory_stores_pass_as_written) | test(=go_memory_stores_pass_as_written) | test(=typescript_a_call_takes_further_rows) | test(=rust_a_call_takes_further_rows) | test(=go_a_call_takes_further_rows) | test(=typescript_each_line_takes_from_its_own_product) | test(=rust_each_line_takes_from_its_own_product) | test(=go_each_line_takes_from_its_own_product) | test(=typescript_value_tests_find_a_wrong_value) | test(=rust_value_tests_find_a_wrong_value) | test(=go_value_tests_find_a_wrong_value) | test(=value_tests_of_other_models_compile)))
   | (binary_id(rdra-ish-cli::codegen_stores) & (test(=sqlite_stores_pass_as_written) | test(=typescript_sqlite_stores_pass_as_written) | test(=postgres_stores_pass_as_written) | test(=a_store_that_swaps_columns_or_cuts_values_fails) | test(=every_store_rounds_alike)))
   | (binary_id(rdra-ish-cli::codegen_dto) & (test(=rust_reads_the_dtos_of_an_api) | test(=go_reads_the_dtos_of_an_api) | test(=rust_dtos_beside_the_skeletons_are_compiled)))
-  | (binary_id(rdra-ish-cli::codegen_http) & (test(=a_mistake_in_a_handler_fails_the_run) | test(=a_run_says_that_send_is_not_written)))
+  | (binary_id(rdra-ish-cli::codegen_http) & (test(=a_mistake_in_a_handler_fails_the_run) | test(=a_mistake_in_the_lines_of_a_request_fails_the_run) | test(=a_run_says_that_send_is_not_written)))
   | (binary_id(rdra-ish-cli::codegen_validators) & test(=rust_takes_a_validator_later))
   | (binary_id(rdra-ish-cli::codegen_async_rust) & (test(=the_property_test_runs_on_an_async_service) | test(=an_async_service_passes_the_traces_without_an_adapter)))
   | (binary_id(rdra-ish-cli::codegen_replay) & test(=the_generators_own_traces_replay_to_the_service))

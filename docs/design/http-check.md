@@ -4,7 +4,7 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: steps 1 to 3 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+Status: steps 1 to 4 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
 settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
@@ -158,10 +158,21 @@ value after the other to one that the call still runs with. A second call starts
 values between them, such as those of an enum, differ in one of the calls. Where it finds none, the statement of the run says that an ignored
 field can pass.
 
+### Several rows in one request
+
+An order of three lines is one request but three calls of the model: the one of the use case, and one of the step that
+`creates(..).many()` adds for each further row. The traces take them one after the other. `http/lines.rs` makes the request: it runs a call,
+then the step for each further item on the rows that the call before it left, and the answer is the one after the last. A refused item refuses
+the request, and no row of it stays. The items are chosen as the varied values are, by trying which ones the functions run with: unlike
+each other, equal, and for each reason of a refusal one that is refused last.
+
+A service may write the items in another order, and is asked to where two calls could deadlock. The rows are compared as a set. An item
+can break two rules, a repeated key and a limit on the total, and then the order decides which refusal comes first. So the generator runs
+the items in every order, and sends only a request whose answer is the same in each. Of a list of four or more it runs the last item at
+each place, and the list backwards.
+
 ## What it does not show
 
-- **Several rows in one request.** An order of three lines is one request but three calls of the model. The prototype sent orders of one line, so
-  a handler that keeps the first line alone passes. Joining the calls into one request is a step of its own below.
 - **Reads.** The model declares a list and its order, but no query parameters, so it cannot write the request for the second page.
 - **Workers.** A use case with no API is still tested by its function alone.
 - **Rules that the model does not have,** such as whose order it is.
@@ -182,7 +193,7 @@ Each step is a pull request that is useful by itself.
    Done: the generated check finds 8 in the ticket service of its test, whose traces order two tickets in some calls.
 2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
 3. Values that differ, for the tenth. Done.
-4. Requests with several rows.
+4. Requests with several rows. Done.
 5. TypeScript and Go.
 
 Each step plants its mistakes in a generated service in a test, and the ticket service has to pass.

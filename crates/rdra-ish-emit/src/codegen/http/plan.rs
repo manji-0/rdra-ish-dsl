@@ -2,14 +2,19 @@
 
 use std::collections::BTreeSet;
 
+use rdra_ish_core::model::NodeRef;
 use rdra_ish_core::SemanticModel;
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl};
 use super::super::ir::{
-    ArgCheck, Assigned, DomainModel, FnDecl, OutKind, PortDecl, PortMethod, RowParam,
+    AddedRow, ArgCheck, Assigned, DomainModel, FnDecl, ListDecl, OutKind, PortDecl, PortMethod,
+    RowParam,
 };
 use super::answer::{self, Said};
 use super::is_row_type;
+
+/// The most items of a request.
+const MOST_ITEMS: u32 = 20;
 
 /// What the check does with an argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +38,8 @@ pub(super) enum Goes {
 enum Place {
     Field(usize),
     Param(usize),
+    /// A field of an item of the list ([`Lines`]).
+    Item(usize),
 }
 
 /// The part of an argument that a place takes: a key over several columns has one per column.
@@ -50,12 +57,51 @@ pub(super) struct Plan<'a> {
     pub fields: Vec<Option<Part>>,
     /// Per parameter of the path.
     pub params: Vec<Part>,
+    pub lines: Option<Lines<'a>>,
     /// The first actor that performs the use case.
     pub caller: Option<String>,
     /// What the body of the response says of the rows.
     pub said: Vec<Said>,
     /// The fields of the response that the check does not compare.
     pub unsaid: Vec<String>,
+}
+
+/// The list of the request of a use case that creates several rows in one call. Its first item goes
+/// into the call, and each further one into a call of the step that adds a row.
+#[derive(Debug)]
+pub(super) struct Lines<'a> {
+    pub list: &'a ListDecl,
+    pub item: &'a DtoDecl,
+    /// Per field of the item, the part of an argument of the call; `None` for one left out.
+    pub first: Vec<Option<Part>>,
+    pub step: &'a PortMethod,
+    pub adds: &'a AddedRow,
+    /// Per argument of the step.
+    pub takes: Vec<Take>,
+    /// The arguments of the call with a key that the service picks for the row the step adds to.
+    pub keys: Vec<usize>,
+}
+
+/// Where an argument of the step that adds a row comes from.
+#[derive(Debug)]
+pub(super) enum Take {
+    /// The request: per part of the argument.
+    Sent(Vec<From>),
+    /// The row that the call created.
+    Created,
+    /// The parent of another row of the step.
+    Follows,
+    Fixed(String),
+    Clock,
+    Own,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum From {
+    /// The field of the item.
+    Item(usize),
+    /// What the call takes once, for every item.
+    Call(Part),
 }
 
 /// The first of what keeps an API from being called, and the fields of its request that the check
@@ -109,19 +155,23 @@ fn plan_api<'a>(
     let methods: Vec<&PortMethod> = (port.methods.iter())
         .filter(|m| m.usecase == *usecase)
         .collect();
-    let method = match methods.as_slice() {
+    let (method, step) = match methods.as_slice() {
         [] => {
             return Err(format!(
                 "the port has no function for {usecase}: it changes no row, or codegen left it out"
             ))
         }
-        [one] => *one,
-        steps if steps.iter().any(|m| m.adds.is_some()) => {
-            return Err(format!("{usecase} creates several rows in one call"))
+        [one] => (*one, None),
+        [one, step] if one.adds.is_none() && step.adds.is_some() => (*one, Some(*step)),
+        [_, steps @ ..] if steps.iter().all(|m| m.adds.is_some()) => {
+            return Err(format!(
+                "{usecase} creates several rows of more than one entity in one call"
+            ))
         }
         _ => return Err(format!("{usecase} runs in several steps")),
     };
-    if !method.marks.is_empty() || method.event.is_some() {
+    let goes_on = |m: &PortMethod| !m.marks.is_empty() || m.event.is_some();
+    if goes_on(method) || step.is_some_and(goes_on) {
         return Err(format!(
             "{usecase} goes on from an event or an earlier step"
         ));
@@ -131,17 +181,59 @@ fn plan_api<'a>(
         [one] => boundary.dtos.iter().find(|d| d.name == *one),
         several => return Err(format!("it takes one of {}", several.join(", "))),
     };
-    if let Some(list) = (request.iter().flat_map(|d| &d.lists)).find(|l| !l.nullable) {
-        return Err(format!(
-            "the check sends no list yet, and its request has {}",
-            list.wire
-        ));
-    }
-
     let fns: Vec<&FnDecl> = (domain.fns.iter())
         .filter(|f| f.action == method.action)
         .collect();
     let columns = columns_of(domain, port, method, &fns);
+    let step_fns: Vec<&FnDecl> = (domain.fns.iter())
+        .filter(|f| step.is_some_and(|m| f.action == m.action))
+        .collect();
+    let step_columns = step.map_or(Vec::new(), |m| columns_of(domain, port, m, &step_fns));
+    // The list whose items say what a further row holds.
+    let list = (request.into_iter().flat_map(|d| &d.lists)).find_map(|list| {
+        let item = boundary.dtos.iter().find(|d| d.name == list.of)?;
+        let fills = (model.dto_mappings.iter())
+            .filter(|m| model.dtos[m.dto].id == item.id)
+            .any(|m| {
+                let entity = &model.entities[m.entity].id;
+                let is = |c: &Column| c.entity == *entity && c.name == m.column;
+                step_columns.iter().flatten().any(is)
+            });
+        fills.then_some((list, item))
+    });
+    let unsent = |d: &'a DtoDecl| {
+        let taken = |l: &ListDecl| list.is_some_and(|(of, _)| of.wire == l.wire);
+        d.lists.iter().find(move |l| !l.nullable && !taken(l))
+    };
+    let item_list = list.and_then(|(_, item)| item.lists.iter().find(|l| !l.nullable));
+    if let Some(list) = request.and_then(unsent).or(item_list) {
+        return Err(match step {
+            Some(_) => format!(
+                "its request has the list {}, and no maps_field ties a field of its items to a column of the rows that {usecase} creates",
+                list.wire
+            ),
+            None if model.many_creates.iter().any(|(by, _)| {
+                matches!(by, NodeRef::UseCase(u) if model.use_cases[*u].id == *usecase)
+            }) =>
+            {
+                format!("codegen left out the function that adds a row to {usecase}, and says why, so nothing fills the list {}", list.wire)
+            }
+            None => format!(
+                "{usecase} does not create several rows in one call, and its request has the list {}",
+                list.wire
+            ),
+        });
+    }
+
+    // Each item is chosen by running all of them in several orders.
+    if let Some((list, _)) = list.filter(|(l, _)| l.min.is_some_and(|n| n > MOST_ITEMS)) {
+        return Err(format!(
+            "its list {} takes no fewer than {} items, and the check sends {MOST_ITEMS} at most",
+            list.wire,
+            list.min.unwrap_or_default()
+        ));
+    }
+
     let mut places: Vec<(Place, String, String)> = Vec::new();
     if let Some(dto) = request {
         for m in &model.dto_mappings {
@@ -151,6 +243,17 @@ fn plan_api<'a>(
             if let Some(i) = field {
                 let entity = model.entities[m.entity].id.clone();
                 places.push((Place::Field(i), entity, m.column.clone()));
+            }
+        }
+    }
+    if let Some((_, item)) = list {
+        for m in &model.dto_mappings {
+            let field = (model.dtos[m.dto].id == item.id)
+                .then(|| item.fields.iter().position(|f| f.field.wire == m.field))
+                .flatten();
+            if let Some(i) = field {
+                let entity = model.entities[m.entity].id.clone();
+                places.push((Place::Item(i), entity, m.column.clone()));
             }
         }
     }
@@ -165,29 +268,7 @@ fn plan_api<'a>(
     }
 
     let names: Vec<String> = method.args().map(|a| a.name().to_string()).collect();
-    let takers = |entity: &str, column: &str| -> Vec<Part> {
-        let mut parts = Vec::new();
-        for (i, of) in columns.iter().enumerate() {
-            let at = of.iter().find(|c| c.entity == entity && c.name == column);
-            parts.extend(at.map(|c| (i, c.part)));
-        }
-        parts
-    };
-    let mut given: Vec<(Place, Vec<Part>)> = (places.iter())
-        .map(|(place, entity, column)| (*place, takers(entity, column)))
-        .collect();
-    // Of two rows of one entity, the one that a foreign key places elsewhere is not the one here.
-    let placed: BTreeSet<Part> = (given.iter())
-        .filter_map(|(_, parts)| match parts.as_slice() {
-            [one] => Some(*one),
-            _ => None,
-        })
-        .collect();
-    for (_, parts) in &mut given {
-        if parts.len() > 1 {
-            parts.retain(|p| !placed.contains(p));
-        }
-    }
+    let given = takers(&places, &columns);
     let part_of = |place: Place| -> Result<Option<Part>, String> {
         match given
             .iter()
@@ -241,12 +322,33 @@ fn plan_api<'a>(
                 Err(which) => return Err(ambiguous(&dto.id, name, which)),
             }
         }
-        omitted.extend(dto.lists.iter().map(|l| format!("{}.{}", dto.id, l.wire)));
+        let others = (dto.lists.iter()).filter(|l| list.is_none_or(|(of, _)| of.wire != l.wire));
+        omitted.extend(others.map(|l| format!("{}.{}", dto.id, l.wire)));
+    }
+    let mut first = Vec::new();
+    if let Some((_, item)) = list {
+        for (i, field) in item.fields.iter().enumerate() {
+            let (name, place) = (&field.field.wire, Place::Item(i));
+            match part_of(place) {
+                Ok(Some(part)) => first.push(Some(part)),
+                Ok(None) if field.field.nullable => {
+                    omitted.push(format!("{}.{name}", item.id));
+                    first.push(None);
+                }
+                Ok(None) => return Err(missing(&item.id, name, place)),
+                Err(which) => return Err(ambiguous(&item.id, name, which)),
+            }
+        }
+        omitted.extend(item.lists.iter().map(|l| format!("{}.{}", item.id, l.wire)));
     }
 
     let sent = |i: usize| {
         let parts = columns[i].iter().map(|c| c.part).max().unwrap_or(0);
-        let has = |part| params.contains(&(i, part)) || fields.contains(&Some((i, part)));
+        let has = |part| {
+            params.contains(&(i, part))
+                || fields.contains(&Some((i, part)))
+                || first.contains(&Some((i, part)))
+        };
         (0..=parts).all(has)
     };
     let mut args = Vec::new();
@@ -256,20 +358,7 @@ fn plan_api<'a>(
         let goes = if sent(i) {
             Goes::Sent
         } else if let Some(k) = choice {
-            let of = |f: &FnDecl| {
-                let chosen = f
-                    .chosen
-                    .iter()
-                    .find(|c| f.choice_name(c) == method.choices[k].name);
-                chosen.map(|c| c.value.wire.clone())
-            };
-            let targets: BTreeSet<_> = fns.iter().map(|f| of(f)).collect();
-            if targets.len() > 1 {
-                return Err(format!(
-                    "nothing in its request says which {} to take: map a field to it",
-                    method.choices[k].name
-                ));
-            }
+            fixed(&fns, method, k)?;
             Goes::Fixed
         } else if let Some(k) = input {
             match method.inputs[k].clock {
@@ -288,8 +377,73 @@ fn plan_api<'a>(
         .and_then(|c| c.caller.as_ref())
         .and_then(|c| c.actors.first())
         .map(|i| domain.capabilities[*i].actor.clone());
-    let (said, unsaid) = answer::said(model, domain, port, boundary, api, &fns);
+    let lines = match (list, step, step.and_then(|m| m.adds.as_ref())) {
+        (Some((list, item)), Some(step), Some(adds)) => {
+            let given = takers(&places, &step_columns);
+            let from = |i: usize, part: usize| {
+                let is = |(_, parts): &&(Place, Vec<Part>)| parts.as_slice() == [(i, part)];
+                let mut all = given.iter().filter(is).map(|(place, _)| match place {
+                    Place::Item(j) => Some(From::Item(*j)),
+                    Place::Field(j) => fields[*j].map(From::Call),
+                    Place::Param(j) => Some(From::Call(params[*j])),
+                });
+                all.find_map(|from| from)
+            };
+            let mut takes = Vec::new();
+            for (i, arg) in step.args().enumerate() {
+                let parts = step_columns[i].iter().map(|c| c.part).max().unwrap_or(0);
+                let sent: Option<Vec<From>> = (0..=parts).map(|part| from(i, part)).collect();
+                let input = i.checked_sub(step.rows.len());
+                let choice = input.and_then(|k| k.checked_sub(step.inputs.len()));
+                takes.push(if i == adds.at {
+                    Take::Created
+                } else if let Some(sent) = sent {
+                    Take::Sent(sent)
+                } else if let Some(k) = choice {
+                    Take::Fixed(fixed(&step_fns, step, k)?)
+                } else if let Some(k) = input {
+                    match step.inputs[k].clock {
+                        true => Take::Clock,
+                        false => Take::Own,
+                    }
+                } else if follows(&step_fns, i) {
+                    Take::Follows
+                } else {
+                    return Err(format!(
+                        "nothing in an item of {} says which {} a further row takes",
+                        list.wire,
+                        arg.name()
+                    ));
+                });
+            }
+            let key = (port.entities.iter()).find(|e| e.entity == adds.parent);
+            let is_key =
+                |c: &Column| c.entity == adds.parent && key.is_some_and(|e| e.key.has(&c.name));
+            let keys = (args.iter().enumerate())
+                .filter(|(i, (_, goes))| *goes == Goes::Own && columns[*i].iter().any(is_key));
+            Some(Lines {
+                keys: keys.map(|(i, _)| i).collect(),
+                list,
+                item,
+                first,
+                step,
+                adds,
+                takes,
+            })
+        }
+        _ => None,
+    };
+    // A response says one value of a row, and does not say of which line.
+    let several: Vec<&str> = (lines.iter())
+        .flat_map(|lines| {
+            let named = step_fns[0].rows.iter().zip(&lines.takes);
+            let named = named.filter(|(_, take)| matches!(take, Take::Sent(_)));
+            (named.map(|(row, _)| row.entity.as_str())).chain([lines.adds.child.as_str()])
+        })
+        .collect();
+    let (said, unsaid) = answer::said(model, domain, port, boundary, api, &fns, &several);
     Ok(Plan {
+        lines,
         api,
         method,
         request,
@@ -300,6 +454,50 @@ fn plan_api<'a>(
         said,
         unsaid,
     })
+}
+
+/// Per place, the parts of arguments that take the column it maps to.
+fn takers(places: &[(Place, String, String)], columns: &[Vec<Column>]) -> Vec<(Place, Vec<Part>)> {
+    let of = |entity: &str, column: &str| -> Vec<Part> {
+        let mut parts = Vec::new();
+        for (i, of) in columns.iter().enumerate() {
+            let at = of.iter().find(|c| c.entity == entity && c.name == column);
+            parts.extend(at.map(|c| (i, c.part)));
+        }
+        parts
+    };
+    let mut given: Vec<(Place, Vec<Part>)> = (places.iter())
+        .map(|(place, entity, column)| (*place, of(entity, column)))
+        .collect();
+    // Of two rows of one entity, the one that a foreign key places elsewhere is not the one here.
+    let placed: BTreeSet<Part> = (given.iter())
+        .filter_map(|(_, parts)| match parts.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        })
+        .collect();
+    for (_, parts) in &mut given {
+        if parts.len() > 1 {
+            parts.retain(|p| !placed.contains(p));
+        }
+    }
+    given
+}
+
+/// The one value that every function picks for the `k`th choice of `method`.
+fn fixed(fns: &[&FnDecl], method: &PortMethod, k: usize) -> Result<String, String> {
+    let name = &method.choices[k].name;
+    let of = |f: &&FnDecl| {
+        let chosen = f.chosen.iter().find(|c| f.choice_name(c) == *name);
+        chosen.map(|c| c.value.wire.clone())
+    };
+    let targets: BTreeSet<Option<String>> = fns.iter().map(of).collect();
+    if targets.len() > 1 {
+        return Err(format!(
+            "nothing in its request says which {name} to take: map a field to it"
+        ));
+    }
+    Ok(targets.into_iter().flatten().next().unwrap_or_default())
 }
 
 /// Whether every function finds the row `r` as the parent of another row it loads.

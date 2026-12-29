@@ -28,6 +28,8 @@ pub(super) struct Step<'a> {
     pub taken: bool,
     /// The rows of the method that have another row of their entity beside them ([`beside`]).
     pub beside: Vec<usize>,
+    /// The further lines of the request ([`super::lines`]): a text per field of the item.
+    pub more: Vec<Vec<String>>,
 }
 
 /// What [`steps`] finds.
@@ -128,6 +130,7 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     refused: refused.clone(),
                     taken,
                     beside: Vec::new(),
+                    more: Vec::new(),
                 });
                 if refused.is_none() {
                     state = number(next);

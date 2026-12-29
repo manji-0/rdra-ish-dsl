@@ -72,6 +72,10 @@ fn fixtures() -> PathBuf {
 
 /// The ticket service before `codegen --code`; `more` is appended to the table.
 fn project(name: &str, more: &str) -> PathBuf {
+    project_of("ticket", name, more)
+}
+
+fn project_of(model: &str, name: &str, more: &str) -> PathBuf {
     let dir = std::env::temp_dir()
         .join(format!("rdra-ish-http-{}", std::process::id()))
         .join(name);
@@ -91,8 +95,8 @@ fn project(name: &str, more: &str) -> PathBuf {
     );
     write("model/rdra.toml", &format!("{TABLE}{more}"));
     std::fs::copy(
-        fixtures().join("ticket.rdra"),
-        dir.join("model/ticket.rdra"),
+        fixtures().join(format!("{model}.rdra")),
+        dir.join(format!("model/{model}.rdra")),
     )
     .unwrap();
     dir
@@ -126,6 +130,73 @@ fn replace(file: &Path, from: &str, to: &str) {
     std::fs::write(file, text.replace(from, to)).unwrap();
 }
 
+/// Puts the handlers of the fixture `app` in the project, and `send` that calls them.
+fn finish(dir: &Path, app: &str, send: &str) {
+    std::fs::copy(fixtures().join(app), dir.join("src/app.rs")).unwrap();
+    replace(
+        &dir.join("src/lib.rs"),
+        "pub mod domain;",
+        "pub mod app;\npub mod domain;",
+    );
+    replace(&dir.join("tests/support/http.rs"), UNWRITTEN, send);
+}
+
+/// Runs the check with each mistake, whose report names the API and says so.
+fn finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
+    let finds = |(fault, api, says): (&str, &str, &str)| {
+        let (ok, all) = rdra(dir, &["check", "model", "--code=run"], fault);
+        assert!(!ok, "{fault} passes: {all}");
+        assert!(all.contains("error[CodeConformance]"), "{fault}: {all}");
+        let finding = all.split("error[CodeConformance]").nth(1).unwrap();
+        let line =
+            (finding.lines()).find(|l| l.trim_start().starts_with(&format!("http: {api}: ")));
+        assert!(line.is_some_and(|l| l.contains(says)), "{fault}: {finding}");
+    };
+    // The build is there: four runs of it at a time.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(fault) = faults.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    finds(*fault);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let dir = project_of("basket", "lines", "");
+    generate(&dir);
+    let send = r#"    let body = request.body.unwrap_or_default();
+    let (status, body) = ticket::app::answer(db, &body, request.caller.as_deref());
+    HttpResponse { status, body }
+"#;
+    finish(&dir, "basket.rs", send);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("so a handler that"), "{all}");
+    let api = "PlaceOrderApi";
+    finds_each(
+        &dir,
+        &[
+            ("first_alone", api, "the store has no new OrderLine"),
+            ("equal_lines_once", api, "the store has no new OrderLine"),
+            ("first_qty", api, "and the model has"),
+            ("first_product", api, "and the model runs the call"),
+            ("first_text", api, "OrderLine.text is"),
+            ("refused_line_dropped", api, "the model refuses the call"),
+            ("missing_product_dropped", api, "404, NotFound"),
+            ("further_swapped", api, "in the new OrderLine"),
+        ],
+    );
+}
+
 #[test]
 fn a_mistake_in_a_handler_fails_the_run() {
     if !tools(&["cargo"], CODEGEN) {
@@ -135,13 +206,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
     let all = generate(&dir);
     assert!(all.contains("rdra_traces_http.txt: "), "{all}");
     assert!(all.contains("through 7 of 7 APIs"), "{all}");
-    std::fs::copy(fixtures().join("app.rs"), dir.join("src/app.rs")).unwrap();
-    replace(
-        &dir.join("src/lib.rs"),
-        "pub mod domain;",
-        "pub mod app;\npub mod domain;",
-    );
-    replace(&dir.join("tests/support/http.rs"), UNWRITTEN, SEND);
+    finish(&dir, "app.rs", SEND);
 
     let check = ["check", "model", "--code=run"];
     let (ok, all) = rdra(&dir, &check, "");
@@ -212,26 +277,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
         ("anyone", "CancelApi", "is answered 200"),
         ("two_lines", "PayApi", "is answered 500 one line another"),
     ];
-    let finds = |(fault, api, says): (&str, &str, &str)| {
-        let (ok, all) = rdra(&dir, &check, fault);
-        assert!(!ok, "{fault} passes: {all}");
-        assert!(all.contains("error[CodeConformance]"), "{fault}: {all}");
-        let finding = all.split("error[CodeConformance]").nth(1).unwrap();
-        let line =
-            (finding.lines()).find(|l| l.trim_start().starts_with(&format!("http: {api}: ")));
-        assert!(line.is_some_and(|l| l.contains(says)), "{fault}: {finding}");
-    };
-    // The service is built once, above.
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                while let Some(fault) = faults.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    finds(*fault);
-                }
-            });
-        }
-    });
+    finds_each(&dir, &faults);
 
     // Every API that answers so is named, whatever lines its answer has.
     let (_, all) = rdra(&dir, &check, "two_lines");

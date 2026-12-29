@@ -271,6 +271,7 @@ struct ConfHttpCase {
     after: Vec<String>,
     said: Vec<String>,
     maybe: Vec<String>,
+    several: bool,
 }
 
 /// Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
@@ -319,6 +320,7 @@ pub fn conform_http<Port: ConformancePort>(
             "B" => case.body = Some(rest.to_string()),
             "R" => case.before.push(rest.to_string()),
             "E" => case.after.push(rest.to_string()),
+            "N" => case.several = true,
             "M" => case.maybe.push(rest.to_string()),
             "A" => case.said.push(rest.to_string()),
             "C" | "X" => {
@@ -331,6 +333,8 @@ pub fn conform_http<Port: ConformancePort>(
                     continue;
                 }
                 let answer = if kind == "X" { Some(rest) } else { None };
+                // Told apart: a handler may refuse every list of several items.
+                let of = format!("{}{}", case.api, if case.several { " with several items" } else { "" });
                 match conf_http_case(&mut new_port(), &case, answer, &status, &send) {
                     Err(why) if why == CONF_UNIMPLEMENTED => {
                         *unwritten.entry(case.api).or_insert(0) += 1;
@@ -343,17 +347,17 @@ pub fn conform_http<Port: ConformancePort>(
                         faults.insert(case.api, fault);
                     }
                     Ok(false) => {
-                        called.insert(case.api.clone());
-                        *own.entry(case.api).or_insert(0) += 1;
+                        called.insert(case.api);
+                        *own.entry(of).or_insert(0) += 1;
                     }
                     Ok(true) => {
-                        called.insert(case.api.clone());
+                        called.insert(case.api);
                         if answer == Some("caller") {
                             callerless += 1;
                         } else if answer.is_some() {
                             refused += 1;
                         } else {
-                            ran.insert(case.api);
+                            ran.insert(of);
                             runs += 1;
                         }
                     }

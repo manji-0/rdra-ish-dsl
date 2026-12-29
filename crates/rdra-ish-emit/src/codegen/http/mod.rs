@@ -6,6 +6,7 @@
 //! harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
 mod answer;
+mod lines;
 mod machine;
 mod plan;
 pub mod rust;
@@ -19,8 +20,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use rdra_ish_core::model::{CmpOpModel, DtoOrder, Number};
 use rdra_ish_core::SemanticModel;
 
-use super::api_ir::{self, DtoField, Operand, Test};
-use super::ir::{ArgCheck, DomainModel, Field, FieldType, PortEntity, Scalar};
+use super::api_ir::{self, DtoDecl, DtoField, Operand, Test};
+use super::ir::{
+    ArgCheck, DomainModel, Field, FieldType, FnDecl, PortDecl, PortEntity, PortMethod, Scalar,
+};
 use super::service::computed;
 use answer::Of;
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
@@ -45,6 +48,9 @@ pub const HTTP_UNWRITTEN: &str = "rdra-ish http: not run: ";
 
 /// The most calls the check sends to one API.
 const MOST: usize = 200;
+
+/// The most calls of the traces that get further items.
+const JOINED: usize = 12;
 
 /// The cases, and what they cover.
 #[derive(Clone, Debug, Default)]
@@ -170,6 +176,10 @@ pub fn cases(
     let mut never_run = Vec::new();
     let mut alone = Vec::new();
     let mut swapped = Vec::new();
+    let (mut one_item, mut one_row, mut unlike_first) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut swapped_further, mut none_refused, mut none_equal) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let mut shared = Vec::new();
     let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
     let (mut at_clock, mut capped) = (0, 0);
     for api in &boundary.apis {
@@ -191,7 +201,20 @@ pub fn cases(
         let varied = vary::varied(model, &machine, &plan, &calls);
         let traced = (calls.iter().enumerate())
             .map(|(n, step)| walk::beside(model, &machine, step, n % 2 == 0));
-        for step in varied.into_iter().chain(traced) {
+        let steps: Vec<Step<'_>> = varied.into_iter().chain(traced).collect();
+        let mut shares = false;
+        let joined: Vec<Step<'_>> = (steps.iter().filter(|s| s.refused.is_none()))
+            .take(JOINED)
+            .flat_map(|step| {
+                let (steps, clash) = lines::joined(model, &machine, &plan, step);
+                shares |= clash;
+                steps
+            })
+            .collect();
+        if shares {
+            shared.push(api.id.clone());
+        }
+        for step in joined.into_iter().chain(steps) {
             match case(model, &machine, &plan, &step) {
                 Ok(case) => {
                     let mut text = String::new();
@@ -213,7 +236,12 @@ pub fn cases(
         if api.response.is_empty() {
             silent.push(api.id.clone());
         }
-        let kept = spread(found.iter().map(|(_, case, _)| signature(case)).collect());
+        let kept = spread(
+            found
+                .iter()
+                .map(|(step, case, _)| signature(step, case))
+                .collect(),
+        );
         capped += found.len() - kept.len();
         if kept.is_empty() {
             let reasons: Vec<&str> = reasons.into_iter().map(Unsent::why).collect();
@@ -247,11 +275,20 @@ pub fn cases(
             }
             _ => no_auth.push(api.id.clone()),
         }
-        let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); plan.fields.len()];
         let named = &machine.fns(plan.method)[0].rows;
         let mut beside = vec![false; named.len()];
         let before = out.runs;
         let places = places(&machine, &plan);
+        let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); places.len()];
+        // Whether a request has several items, and per field of an item whether two of one request
+        // have other values.
+        let mut several = false;
+        let items = plan.lines.as_ref();
+        let mut apart = vec![false; items.map_or(0, |l| l.first.len())];
+        // The fields that hold one value in each further item, and whether one such item is
+        // refused, or like another one.
+        let mut alike_further = items.map_or(Vec::new(), |l| alike_fields(&machine, &plan, l));
+        let (mut refused_further, mut equal_items) = (false, false);
         let mut alike: BTreeSet<(usize, usize)> = (0..places.len())
             .flat_map(|b| (0..b).map(move |a| (a, b)))
             // One value of the call may go to two places.
@@ -260,6 +297,13 @@ pub fn cases(
         for i in kept {
             let (step, case, text) = &found[i];
             at_clock += usize::from(case.clock);
+            if let (Some(lines), false) = (items, case.answer == Answer::NotRead) {
+                let first = lines::first(&machine, &plan, lines, &step.args);
+                let all: Vec<&Vec<String>> = [&first].into_iter().chain(&step.more).collect();
+                equal_items |= (1..all.len()).any(|i| all[..i].contains(&all[i]));
+                refused_further |=
+                    all.len() > 1 && !matches!(case.answer, Answer::Runs(_) | Answer::NoCaller);
+            }
             if matches!(case.answer, Answer::Runs(_)) {
                 out.runs += 1;
                 let text = |i: usize| part_text(&machine, &plan, &step.args, places[i].1);
@@ -267,8 +311,22 @@ pub fn cases(
                 for r in &step.beside {
                     beside[*r] = true;
                 }
-                for (values, part) in values.iter_mut().zip(&plan.fields) {
-                    values.extend(part.map(|p| part_text(&machine, &plan, &step.args, p)));
+                for (i, values) in values.iter_mut().enumerate() {
+                    values.insert(text(i));
+                }
+                if let Some(lines) = items {
+                    several |= !step.more.is_empty();
+                    // The fields of an item are the last places.
+                    let sent = (0..lines.first.len()).filter(|j| lines.first[*j].is_some());
+                    let own = places.len() - sent.clone().count();
+                    for (values, j) in values[own..].iter_mut().zip(sent) {
+                        values.extend(step.more.iter().map(|item| item[j].clone()));
+                    }
+                    alike_further.retain(|(a, b)| step.more.iter().all(|i| i[*a] == i[*b]));
+                    let first = lines::first(&machine, &plan, lines, &step.args);
+                    for (j, apart) in apart.iter_mut().enumerate() {
+                        *apart |= step.more.iter().any(|item| item[j] != first[j]);
+                    }
                 }
             } else {
                 out.refused += 1;
@@ -284,14 +342,34 @@ pub fn cases(
             .map(|(row, _)| format!("{} ({})", api.id, row.entity))
             .collect();
         alone.extend(only);
-        if let Some(dto) = plan.request {
-            // The key of a row that has another beside it is read, or the wrong one changes.
-            let told = |at: &Option<plan::Part>| {
-                at.is_some_and(|(i, _)| beside.get(i).copied().unwrap_or(false))
-            };
-            let same = (dto.fields.iter().zip(&values).zip(&plan.fields))
-                .filter(|((_, v), at)| v.len() == 1 && !told(at));
-            constant.extend(same.map(|((f, _), _)| format!("{}.{}", dto.id, f.field.wire)));
+        // The key of a row that has another beside it is read, or the wrong one changes.
+        let told = |(i, _): plan::Part| beside.get(i).copied().unwrap_or(false);
+        let fields = (places.iter().zip(&values)).skip(plan.params.len());
+        let same = fields.filter(|((_, at, _), values)| values.len() == 1 && !told(*at));
+        constant.extend(same.map(|((name, ..), _)| name.clone()));
+        match items {
+            Some(lines) if several => {
+                let fields = (lines.item.fields.iter().zip(&lines.first).zip(&apart))
+                    .filter(|((_, part), apart)| part.is_some() && !**apart)
+                    .map(|((f, _), _)| format!("{}.{}", lines.item.id, f.field.wire));
+                unlike_first.extend(fields.filter(|name| !constant.contains(name)));
+                let name =
+                    |j: usize| format!("{}.{}", lines.item.id, lines.item.fields[j].field.wire);
+                let pairs = alike_further.iter().map(|(a, b)| (name(*a), name(*b)));
+                let new = pairs.filter(|(a, b)| !(constant.contains(a) && constant.contains(b)));
+                swapped_further.extend(new.map(|(a, b)| format!("{a} and {b}")));
+                let step = machine.fns(lines.step);
+                let refuses = |f: &&FnDecl| f.rows.len() > 1 || !f.conditions.is_empty();
+                if !refused_further && step.iter().any(refuses) {
+                    none_refused.push(api.id.clone());
+                }
+                if !equal_items && lines.list.max != Some(1) {
+                    none_equal.push(api.id.clone());
+                }
+            }
+            Some(_) => one_item.push(api.id.clone()),
+            None if creates_more(port, plan.method) => one_row.push(api.id.clone()),
+            None => {}
         }
         let pairs = (0..places.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
         for (a, b) in pairs.filter(|pair| alike.contains(pair)) {
@@ -331,6 +409,48 @@ pub fn cases(
         lines.push(format!(
             "the same value in both in every call that runs, so a handler that swaps them passes: {}",
             swapped.join(", ")
+        ));
+    }
+    if !one_item.is_empty() {
+        lines.push(format!(
+            "one item in the list of every call that runs, so a handler that takes the first alone passes: {}",
+            one_item.join(", ")
+        ));
+    }
+    if !one_row.is_empty() {
+        lines.push(format!(
+            "one row of the several that the use case can create, since the request has no list for them: {}",
+            one_row.join(", ")
+        ));
+    }
+    if !swapped_further.is_empty() {
+        lines.push(format!(
+            "the same value in both in every item of a list after its first, so a handler that swaps them there passes: {}",
+            swapped_further.join(", ")
+        ));
+    }
+    if !none_refused.is_empty() {
+        lines.push(format!(
+            "no item of a list after its first is refused, so a handler that leaves such an item out passes: {}",
+            none_refused.join(", ")
+        ));
+    }
+    if !shared.is_empty() {
+        lines.push(format!(
+            "no two items of a list share a value that has to be unique, since the database alone refuses them, so a handler that leaves one out passes: {}",
+            shared.join(", ")
+        ));
+    }
+    if !none_equal.is_empty() {
+        lines.push(format!(
+            "no two items of a list are equal, so a handler that keeps one of them passes: {}",
+            none_equal.join(", ")
+        ));
+    }
+    if !unlike_first.is_empty() {
+        lines.push(format!(
+            "the same value in each item of a list, so a handler that takes the first one's for all passes: {}",
+            unlike_first.join(", ")
         ));
     }
     if !unsaid.is_empty() {
@@ -380,14 +500,23 @@ pub fn cases(
     out
 }
 
+/// Whether the use case of `method` has a step that adds rows to a call.
+fn creates_more(port: &PortDecl, method: &PortMethod) -> bool {
+    (port.methods.iter()).any(|m| m.usecase == method.usecase && m.adds.is_some())
+}
+
 /// What tells a case from the others of its API.
-fn signature(case: &Case) -> String {
-    match &case.answer {
+fn signature(step: &Step<'_>, case: &Case) -> String {
+    let answer = match &case.answer {
         Answer::Runs(_) => "runs".to_string(),
         Answer::Refused { code, .. } => code.clone(),
         Answer::AnyRefusal => "refused".to_string(),
         Answer::NotRead => "not read".to_string(),
         Answer::NoCaller => "no caller".to_string(),
+    };
+    match step.more.len() {
+        0 => answer,
+        n => format!("{answer}, {n} more"),
     }
 }
 
@@ -404,13 +533,11 @@ fn spread(signatures: Vec<String>) -> Vec<usize> {
     kept
 }
 
-/// The request of the call `step`, and its answer.
-fn case(
-    model: &SemanticModel,
-    machine: &Machine<'_>,
-    plan: &Plan<'_>,
-    step: &Step<'_>,
-) -> Result<Case, Unsent> {
+/// The arguments of a call as the service has them, the ones that the request has no place for by
+/// their places, and whether there is one that the service picks itself.
+type Opened = (Vec<Arg>, Vec<(String, usize)>, bool);
+
+fn opened(machine: &Machine<'_>, plan: &Plan<'_>, step: &Step<'_>) -> Result<Opened, Unsent> {
     let fns = machine.fns(plan.method);
     let first = fns[0];
     let mut args = Vec::new();
@@ -447,24 +574,47 @@ fn case(
             Goes::Own => {
                 own = true;
                 let nullable = plan.method.inputs[i - inputs].nullable;
+                let of_lines = plan.lines.as_ref().is_some_and(|l| l.keys.contains(&i));
                 arg = Arg {
                     read: None,
-                    stored: if nullable { ANY } else { SOME }.to_string(),
+                    stored: match nullable {
+                        _ if of_lines => lines::picked(text),
+                        true => ANY.to_string(),
+                        false => SOME.to_string(),
+                    },
                 };
             }
         }
         args.push(arg);
     }
-    let now = machine.run_open(plan.method, &step.rows, &args, false);
-    let clock = now != machine.run_open(plan.method, &step.rows, &args, true);
-    let (verdict, maybe) = now;
-    let answer = if !is_read(machine, plan, &step.args) {
+    Ok((args, left, own))
+}
+
+/// The request of the call `step`, and its answer.
+fn case(
+    model: &SemanticModel,
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    step: &Step<'_>,
+) -> Result<Case, Unsent> {
+    let (args, left, own) = opened(machine, plan, step)?;
+    let now = lines::follow(machine, plan, step, &args, false);
+    let later = lines::follow(machine, plan, step, &args, true);
+    let clock = (&now.verdict, &now.maybe) != (&later.verdict, &later.maybe);
+    let (verdict, maybe) = (now.verdict, now.maybe);
+    let answer = if !is_read(machine, plan, &step.args, &step.more) {
         Answer::NotRead
     } else {
         match (verdict, &step.refused) {
             // With another value of its own the service runs a call that the traces refuse for it.
             (Verdict::Runs(mut rows), refused) if refused.is_none() || !maybe.is_empty() => {
-                renewed(model, machine, step, &mut rows);
+                let of_call = machine.fns(step.method)[0].rows.iter().zip(&step.args);
+                let mut named: Vec<(String, String)> = of_call
+                    .map(|(row, key)| (row.entity.clone(), key.clone()))
+                    .collect();
+                named.extend(now.named);
+                renewed(model, machine, &named, &mut rows);
+                lines::open_keys(&mut rows);
                 Answer::Runs(rows)
             }
             (
@@ -506,18 +656,38 @@ fn case(
         .map(|(name, i)| (name, now.key(machine, plan, i, &step.args[i])))
         .collect();
     let body = plan.request.map(|dto| {
-        let members = (dto.fields.iter().zip(&plan.fields)).filter_map(|(field, at)| {
-            let at = (*at)?;
-            let ty = id_free(machine, part_type(machine, plan, at));
-            let text = now.placed(ty, &part(at));
-            let value = match field.wire {
-                _ if text == NULL => "null".to_string(),
-                Scalar::Int | Scalar::Bool => text,
-                _ => json(&text),
-            };
-            Some(format!("{}: {value}", json(&field.field.wire)))
-        });
-        format!("{{{}}}", members.collect::<Vec<_>>().join(", "))
+        let object = |fields: &[DtoField], parts: &[Option<plan::Part>], texts: &[String]| {
+            let of = fields.iter().zip(parts).zip(texts);
+            let members = of.filter_map(|((field, at), text)| {
+                let ty = id_free(machine, part_type(machine, plan, (*at)?));
+                let text = now.placed(ty, text);
+                let value = match field.wire {
+                    _ if text == NULL => "null".to_string(),
+                    Scalar::Int | Scalar::Bool => text,
+                    _ => json(&text),
+                };
+                Some(format!("{}: {value}", json(&field.field.wire)))
+            });
+            members.collect::<Vec<_>>()
+        };
+        let texts: Vec<String> = (plan.fields.iter())
+            .map(|at| at.map_or(NULL.to_string(), part))
+            .collect();
+        let mut members = object(&dto.fields, &plan.fields, &texts);
+        if let Some(lines) = &plan.lines {
+            let first = lines::first(machine, plan, lines, &step.args);
+            let items = std::iter::once(&first).chain(&step.more).map(|item| {
+                let members = object(&lines.item.fields, &lines.first, item);
+                format!("{{{}}}", members.join(", "))
+            });
+            let items: Vec<String> = items.collect();
+            members.push(format!(
+                "{}: [{}]",
+                json(&lines.list.wire),
+                items.join(", ")
+            ));
+        }
+        format!("{{{}}}", members.join(", "))
     });
     Ok(Case {
         path,
@@ -535,13 +705,18 @@ fn case(
 
 /// Opens the columns that the update of a row changes by itself, `@on_update(..)` and `@version`,
 /// in the rows the call names: the functions leave them to the service or its database.
-fn renewed(model: &SemanticModel, machine: &Machine<'_>, step: &Step<'_>, rows: &mut [Row]) {
-    for (named, key) in machine.fns(step.method)[0].rows.iter().zip(&step.args) {
-        let Some(at) = machine.find(rows, &named.entity, key) else {
+fn renewed(
+    model: &SemanticModel,
+    machine: &Machine<'_>,
+    named: &[(String, String)],
+    rows: &mut [Row],
+) {
+    for (named, key) in named {
+        let Some(at) = machine.find(rows, named, key) else {
             continue;
         };
         let columns = &machine.port.entities[rows[at].entity].columns;
-        let entity = model.entities.iter().find(|(_, e)| e.id == named.entity);
+        let entity = model.entities.iter().find(|(_, e)| e.id == *named);
         let renews = |wire: &str| {
             let of = entity.and_then(|(_, e)| e.columns.iter().find(|c| c.name == wire));
             of.is_some_and(|c| c.on_update.is_some() || c.is_version)
@@ -617,34 +792,80 @@ fn part_text(
 /// What a request carries: per field and parameter its name, the part of an argument it is, and
 /// its type as the wire has it.
 fn places<'d>(machine: &Machine<'d>, plan: &Plan<'d>) -> Vec<(String, plan::Part, FieldType)> {
-    let is = |scalar: Scalar| match scalar {
-        Scalar::Money | Scalar::Decimal => FieldType::Scalar(Scalar::Decimal),
-        other => FieldType::Scalar(other),
-    };
     let params = (plan.api.path_params.iter().zip(&plan.params)).map(|(param, at)| {
         let ty = machine.domain.scalar(part_type(machine, plan, *at));
         (
             format!("{}.{}", plan.api.id, param.name),
             *at,
-            is(ty.unwrap_or(Scalar::String)),
+            wire(ty.unwrap_or(Scalar::String)),
         )
     });
-    let fields = plan.request.into_iter().flat_map(|dto| {
-        (dto.fields.iter().zip(&plan.fields)).filter_map(|(field, at)| {
+    let of_call = plan.request.map(|dto| (dto, &plan.fields));
+    let of_item = plan.lines.as_ref().map(|lines| (lines.item, &lines.first));
+    let fields = of_call.into_iter().chain(of_item).flat_map(|(dto, parts)| {
+        (dto.fields.iter().zip(parts)).filter_map(|(field, at)| {
             let at = (*at)?;
-            // An enum refuses the value of another.
-            let ty = match part_type(machine, plan, at) {
-                FieldType::Enum(name) => FieldType::Enum(name.clone()),
-                _ => is(field.wire),
-            };
+            let ty = field_type(machine, plan, field, at);
             Some((format!("{}.{}", dto.id, field.field.wire), at, ty))
         })
     });
     params.chain(fields).collect()
 }
 
-/// Whether the DTO and the path take every value of the request.
-fn is_read(machine: &Machine<'_>, plan: &Plan<'_>, args: &[String]) -> bool {
+fn wire(scalar: Scalar) -> FieldType {
+    match scalar {
+        Scalar::Money | Scalar::Decimal => FieldType::Scalar(Scalar::Decimal),
+        other => FieldType::Scalar(other),
+    }
+}
+
+/// The type of a field, the same for two that take each other's value: an enum refuses the value
+/// of another.
+fn field_type(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    field: &DtoField,
+    at: plan::Part,
+) -> FieldType {
+    match part_type(machine, plan, at) {
+        FieldType::Enum(name) => FieldType::Enum(name.clone()),
+        _ => wire(field.wire),
+    }
+}
+
+/// The pairs of fields of an item that take each other's value.
+fn alike_fields(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    lines: &plan::Lines<'_>,
+) -> Vec<(usize, usize)> {
+    let types: Vec<Option<FieldType>> = (lines.item.fields.iter().zip(&lines.first))
+        .map(|(field, at)| at.map(|at| field_type(machine, plan, field, at)))
+        .collect();
+    (0..types.len())
+        .flat_map(|b| (0..b).map(move |a| (a, b)))
+        .filter(|(a, b)| types[*a].is_some() && types[*a] == types[*b])
+        .collect()
+}
+
+/// Whether the DTO and the path take every value of the request, whose list has the items `more`
+/// after its first.
+fn is_read(machine: &Machine<'_>, plan: &Plan<'_>, args: &[String], more: &[Vec<String>]) -> bool {
+    let sized = plan.lines.as_ref().is_none_or(|lines| {
+        let items = u32::try_from(more.len() + 1).unwrap_or(u32::MAX);
+        lines.list.min.is_none_or(|min| items >= min)
+            && lines.list.max.is_none_or(|max| items <= max)
+    });
+    sized && reads_items(machine, plan, args, more)
+}
+
+/// [`is_read`], for a list of any size.
+fn reads_items(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    args: &[String],
+    more: &[Vec<String>],
+) -> bool {
     let part = |p| part_text(machine, plan, args, p);
     let path = (plan.api.path_params.iter().zip(&plan.params)).all(|(param, at)| {
         (param.typed.as_ref()).is_none_or(|f| takes(machine.domain, f, &part(*at)))
@@ -653,13 +874,19 @@ fn is_read(machine: &Machine<'_>, plan: &Plan<'_>, args: &[String]) -> bool {
         let texts: Vec<String> = (plan.fields.iter())
             .map(|at| at.map_or(NULL.to_string(), part))
             .collect();
-        let fields = dto.fields.iter().zip(&texts);
-        fields
-            .clone()
-            .all(|(f, text)| takes(machine.domain, f, text))
-            && dto.checks.iter().all(|c| holds(&c.holds, &texts))
+        reads(machine.domain, dto, &texts)
     });
-    path && body
+    let items = plan.lines.as_ref().is_none_or(|lines| {
+        let first = lines::first(machine, plan, lines, args);
+        ([first].iter().chain(more)).all(|item| reads(machine.domain, lines.item, item))
+    });
+    path && body && items
+}
+
+/// Whether `dto` takes a value with these texts, one per field.
+fn reads(domain: &DomainModel, dto: &DtoDecl, texts: &[String]) -> bool {
+    (dto.fields.iter().zip(texts)).all(|(f, text)| takes(domain, f, text))
+        && dto.checks.iter().all(|c| holds(&c.holds, texts))
 }
 
 /// Whether the field holds `text`, as its reader decides it.
@@ -819,7 +1046,7 @@ fn json(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }
 
-/// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `R` the rows
+/// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `N` how many items its list has where it has several, `R` the rows
 /// before it, `M` a refusal it may get instead, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
 /// refusal.
 fn write_case(
@@ -843,6 +1070,9 @@ fn write_case(
     }
     if let Some(body) = &case.body {
         out.push_str(&format!("B {body}\n"));
+    }
+    if !step.more.is_empty() {
+        out.push_str(&format!("N {}\n", step.more.len() + 1));
     }
     for row in &step.rows {
         out.push_str(&format!("R {}\n", now.row(machine, row)));
