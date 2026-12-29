@@ -4,7 +4,7 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: steps 1 to 4 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+Status: implemented for Rust, TypeScript and Go ([The HTTP check](../cli-reference.md#the-http-check)). The owner
 settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
@@ -177,7 +177,7 @@ each place, and the list backwards.
 - **Workers.** A use case with no API is still tested by its function alone.
 - **Rules that the model does not have,** such as whose order it is.
 - **What a socket adds:** limits of a body, timeouts, and calls at the same time. The test database has one
-  connection, so a handler that needs a second one while it holds the first fails when the pool's wait ends, in TypeScript
+  connection, so a handler that needs a second one while it holds the first fails when the pool's wait ends, in TypeScript and Go
   after 10 seconds.
 
 ## Relation to the stream of cases
@@ -195,7 +195,7 @@ Each step is a pull request that is useful by itself.
 2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
 3. Values that differ, for the tenth. Done.
 4. Requests with several rows. Done.
-5. TypeScript and Go. Done in TypeScript: over the same cases, the generated check finds the same mistakes in the same service.
+5. TypeScript and Go. Done: over the same cases, the generated check finds the same mistakes in the same service.
 
 Each step plants its mistakes in a generated service in a test, and the ticket service has to pass.
 

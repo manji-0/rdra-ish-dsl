@@ -154,7 +154,7 @@ pub struct CodeTarget {
     /// The file of the DTOs of the model's APIs (docs/design/api-dto-codecs.md): what reads and
     /// writes them as JSON. In Go it is in a package of its own.
     pub dto: Option<PathBuf>,
-    /// Rust and TypeScript: the file with the function that gives a request to the service's router,
+    /// The file with the function that gives a request to the service's router,
     /// which `codegen --code` writes once: with it, `check --code=run` sends the calls of the traces
     /// through the handlers too (docs/design/http-check.md). Needs `dto`, `traces`, `probe` and
     /// `skeletons`.

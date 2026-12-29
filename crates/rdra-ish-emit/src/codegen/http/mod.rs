@@ -6,6 +6,7 @@
 //! into the harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
 mod answer;
+pub mod go;
 mod lines;
 mod machine;
 mod plan;
@@ -92,7 +93,14 @@ fn refuse_taken(
                 .any(|rest| rest.starts_with([' ', '<', '(', ';', ':']))
         })
     };
-    match names.iter().find(taken) {
+    // Go declares the values of an enum in a block.
+    let in_block = |name: &&&str| {
+        (code
+            .lines()
+            .filter_map(|l| l.strip_prefix('\t')?.strip_prefix(**name)))
+        .any(|rest| rest.starts_with(' ') && rest.contains(" = "))
+    };
+    match names.iter().find(|name| taken(name) || in_block(name)) {
         None => Ok(()),
         Some(name) => Err(CodegenError::Http(format!(
             "a declaration of the model generates the name `{name}`, which the HTTP check takes"
@@ -510,7 +518,8 @@ pub fn cases(
             "sent only where {} is true: {at_clock} at the very time a condition compares with",
             match lang {
                 Lang::TypeScript => "setsClock",
-                _ => "SETS_CLOCK",
+                Lang::Rust => "SETS_CLOCK",
+                Lang::Go => "httpSetsClock",
             }
         ));
     }

@@ -212,7 +212,7 @@ It stops at the first of these that fails:
 | The generated files | One is older than the model, or was edited |
 | The build | A use case the service lacks, a type that changed |
 | The model's calls | A store or a query of yours that moves rows another way than the model does, or runs a call the model refuses |
-| The same calls through your handlers, with [`http_test`](./cli-reference.md#the-http-check) in Rust and TypeScript | A handler that swaps or drops a value, calls another use case, answers another status or body, or lets anyone call |
+| The same calls through your handlers, with [`http_test`](./cli-reference.md#the-http-check) | A handler that swaps or drops a value, calls another use case, answers another status or body, or lets anyone call |
 | [The tests of your functions](./cli-reference.md#tests-of-the-values-functions) | A wrong total, time or copied value |
 
 Work on one function at a time:

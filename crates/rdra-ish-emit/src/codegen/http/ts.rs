@@ -165,8 +165,9 @@ fn entity(domain: &DomainModel, e: &PortEntity) -> String {
 }
 
 fn column(domain: &DomainModel, e: &PortEntity, c: &Field) -> String {
-    let same = match c.ty {
+    let same = match &c.ty {
         FieldType::Scalar(Scalar::DateTime) => "$confHttpSecond",
+        FieldType::Id(id) if domain.id_repr(id) == Scalar::DateTime => "$confHttpSecond",
         _ if domain.is_decimal(&c.ty) => "$confHttpDecimal",
         _ => "globalThis.Object.is",
     };
@@ -335,8 +336,8 @@ export async function conformHttp<D>(
           count(unwritten, it.api);
         } else if (got.kind === "fault" || got.kind === "late") {
           late = got.kind === "late";
-          const body = it.body === null ? "" : ` with ${it.body}`;
-          const fault = `{fault}${it.api}: ${it.method} ${it.path}${body} ${got.why} (case at line ${n + 1})`;
+          const said = $confHttpTimes(it.body === null ? it.path : `${it.path} with ${it.body}`, globalThis.Math.floor(globalThis.Date.now() / 1000));
+          const fault = `{fault}${it.api}: ${it.method} ${said} ${got.why} (case at line ${n + 1})`;
           // One line, whatever the service says.
           faults.set(it.api, fault.replace(/\p{Cc}|[\u2028\u2029]/gu, " "));
         } else {
@@ -392,7 +393,7 @@ type $ConfHttpGot = Readonly<{ kind: "right" | "own" | "unwritten" }> | Readonly
 const $confHttpSeconds = 10;
 
 /** What `answer` resolves to, or `late`: Node ends a program that waits for nothing else, as if it had passed. */
-function $confHttpWithin(answer: Promise<HttpResponse>): Promise<HttpResponse | "late"> {
+function $confHttpWithin<T>(answer: Promise<T>): Promise<T | "late"> {
   const timers = globalThis as unknown as Readonly<{ setTimeout: (run: () => void, ms: number) => unknown; clearTimeout: (timer: unknown) => void }>;
   return new Promise((resolve, reject) => {
     const timer = timers.setTimeout(() => resolve("late"), $confHttpSeconds * 1000);
@@ -448,8 +449,11 @@ async function $confHttpCase<D>(
   if (response === "late") {
     return { kind: "late", why: `is not answered within ${$confHttpSeconds} seconds: a handler may wait for a second transaction inside its first` };
   }
-  const after = await port.snapshot();
   const is = response.status;
+  const after = await $confHttpWithin(port.snapshot());
+  if (after === "late") {
+    return { kind: "late", why: `is answered ${is}, but then the database does not answer within ${$confHttpSeconds} seconds: a handler may leave a transaction open` };
+  }
   const text = [...response.body].slice(0, 300).join("");
   const said = text === "" ? "" : ` ${text}`;
   const unchanged = (kind: "right" | "own"): $ConfHttpGot => {
