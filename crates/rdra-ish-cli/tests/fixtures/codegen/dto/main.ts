@@ -100,6 +100,17 @@ const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`,
 if (dto.ReadonlyMap.parse(many).error?.length !== 10) {
   throw new Error("a request does not decide how long its refusal is");
 }
+const closest = (text: string): string => (response.parseJson(text).error ?? []).map((i) => [...i.path, i.message].join(": ")).join("; ");
+for (const [text, says] of [
+  ['{"order_id":1,"customer_id":2,"status":"late"}', "not one of AcceptedResponse, OrderResponse; closest to OrderResponse; status: not one of its values"],
+  ['{"order_id":"1"}', "not one of AcceptedResponse, OrderResponse; closest to AcceptedResponse; order_id: not"],
+  ['{"order_id":1,"customer_id":2,"status":"paid","note":1,"x":[2]}', "not one of AcceptedResponse, OrderResponse; closest to OrderResponse; note: not a field; x: not a field"],
+  ["[1]", "not an object"],
+] as const) {
+  if (!closest(text).startsWith(says)) {
+    throw new Error(`${text} is refused by the closest DTO: ${closest(text)}`);
+  }
+}
 const long = "😀".repeat(1_000_000);
 const cut = `${"😀".repeat(100)}…`;
 if (refused(`{"${long}":1}`) !== `[{"message":"not a field","path":["${cut}"]}]`) {

@@ -40,6 +40,14 @@ impl DtoDecl {
         self.fields.is_empty() && self.lists.is_empty()
     }
 
+    /// Its fields as the wire names them, and whether a value can not leave one out.
+    pub fn wire_fields(&self) -> Vec<(&str, bool)> {
+        (self.fields.iter())
+            .map(|f| (f.field.wire.as_str(), !f.field.nullable))
+            .chain((self.lists.iter()).map(|l| (l.wire.as_str(), !l.nullable)))
+            .collect()
+    }
+
     /// Whether a value of it holds a marked one, in itself or in a DTO it holds.
     pub fn redacts(&self) -> bool {
         self.fields.iter().any(DtoField::marked) || self.lists.iter().any(|l| l.redacts)

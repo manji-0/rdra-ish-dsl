@@ -63,6 +63,14 @@ characters: a request can hold a megabyte of one, and its refusal goes to the cl
 `serde`'s own, so the reader cuts what comes before the names `serde` expected at 150 characters, which bounds a value of
 another JSON type too. The path of a field given twice stops at 20 steps in TypeScript.
 
+Each language names the first ten fields that are not of the DTO. `serde` stops at one, so the Rust reader goes on through the
+names of the object once it is refused: `` unknown fields `a`, `b`, expected .. ``. TypeScript and Go name the other wrong fields beside them.
+
+Where a body is one of several DTOs, the error is that of the closest one: the body lacks the fewest of its fields and has the
+fewest others. Of two as close, TypeScript and Go take the one with fewer faults, and Rust, which knows the first
+fault alone, the first in the contract. `serde`'s own `untagged` drops every error, so the Rust reader keeps the JSON itself and
+reads each DTO from it.
+
 ## Decisions
 
 ### No library in TypeScript
