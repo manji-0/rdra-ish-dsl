@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use rdra_ish_core::model::NodeRef;
 use rdra_ish_core::SemanticModel;
 
 use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl};
@@ -208,6 +209,12 @@ fn plan_api<'a>(
                 "its request has the list {}, and no maps_field ties a field of its items to a column of the rows that {usecase} creates",
                 list.wire
             ),
+            None if model.many_creates.iter().any(|(by, _)| {
+                matches!(by, NodeRef::UseCase(u) if model.use_cases[*u].id == *usecase)
+            }) =>
+            {
+                format!("codegen left out the function that adds a row to {usecase}, and says why, so nothing fills the list {}", list.wire)
+            }
             None => format!(
                 "{usecase} does not create several rows in one call, and its request has the list {}",
                 list.wire

@@ -22,7 +22,7 @@ use rdra_ish_core::SemanticModel;
 
 use super::api_ir::{self, DtoDecl, DtoField, Operand, Test};
 use super::ir::{
-    ArgCheck, DomainModel, Field, FieldType, PortDecl, PortEntity, PortMethod, Scalar,
+    ArgCheck, DomainModel, Field, FieldType, FnDecl, PortDecl, PortEntity, PortMethod, Scalar,
 };
 use super::service::computed;
 use answer::Of;
@@ -177,6 +177,9 @@ pub fn cases(
     let mut alone = Vec::new();
     let mut swapped = Vec::new();
     let (mut one_item, mut one_row, mut unlike_first) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut swapped_further, mut none_refused, mut none_equal) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let mut shared = Vec::new();
     let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
     let (mut at_clock, mut capped) = (0, 0);
     for api in &boundary.apis {
@@ -199,10 +202,18 @@ pub fn cases(
         let traced = (calls.iter().enumerate())
             .map(|(n, step)| walk::beside(model, &machine, step, n % 2 == 0));
         let steps: Vec<Step<'_>> = varied.into_iter().chain(traced).collect();
+        let mut shares = false;
         let joined: Vec<Step<'_>> = (steps.iter().filter(|s| s.refused.is_none()))
             .take(JOINED)
-            .flat_map(|step| lines::joined(model, &machine, &plan, step))
+            .flat_map(|step| {
+                let (steps, clash) = lines::joined(model, &machine, &plan, step);
+                shares |= clash;
+                steps
+            })
             .collect();
+        if shares {
+            shared.push(api.id.clone());
+        }
         for step in joined.into_iter().chain(steps) {
             match case(model, &machine, &plan, &step) {
                 Ok(case) => {
@@ -274,6 +285,10 @@ pub fn cases(
         let mut several = false;
         let items = plan.lines.as_ref();
         let mut apart = vec![false; items.map_or(0, |l| l.first.len())];
+        // The fields that hold one value in each further item, and whether one such item is
+        // refused, or like another one.
+        let mut alike_further = items.map_or(Vec::new(), |l| alike_fields(&machine, &plan, l));
+        let (mut refused_further, mut equal_items) = (false, false);
         let mut alike: BTreeSet<(usize, usize)> = (0..places.len())
             .flat_map(|b| (0..b).map(move |a| (a, b)))
             // One value of the call may go to two places.
@@ -282,6 +297,13 @@ pub fn cases(
         for i in kept {
             let (step, case, text) = &found[i];
             at_clock += usize::from(case.clock);
+            if let (Some(lines), false) = (items, case.answer == Answer::NotRead) {
+                let first = lines::first(&machine, &plan, lines, &step.args);
+                let all: Vec<&Vec<String>> = [&first].into_iter().chain(&step.more).collect();
+                equal_items |= (1..all.len()).any(|i| all[..i].contains(&all[i]));
+                refused_further |=
+                    all.len() > 1 && !matches!(case.answer, Answer::Runs(_) | Answer::NoCaller);
+            }
             if matches!(case.answer, Answer::Runs(_)) {
                 out.runs += 1;
                 let text = |i: usize| part_text(&machine, &plan, &step.args, places[i].1);
@@ -294,6 +316,13 @@ pub fn cases(
                 }
                 if let Some(lines) = items {
                     several |= !step.more.is_empty();
+                    // The fields of an item are the last places.
+                    let sent = (0..lines.first.len()).filter(|j| lines.first[*j].is_some());
+                    let own = places.len() - sent.clone().count();
+                    for (values, j) in values[own..].iter_mut().zip(sent) {
+                        values.extend(step.more.iter().map(|item| item[j].clone()));
+                    }
+                    alike_further.retain(|(a, b)| step.more.iter().all(|i| i[*a] == i[*b]));
                     let first = lines::first(&machine, &plan, lines, &step.args);
                     for (j, apart) in apart.iter_mut().enumerate() {
                         *apart |= step.more.iter().any(|item| item[j] != first[j]);
@@ -324,6 +353,19 @@ pub fn cases(
                     .filter(|((_, part), apart)| part.is_some() && !**apart)
                     .map(|((f, _), _)| format!("{}.{}", lines.item.id, f.field.wire));
                 unlike_first.extend(fields.filter(|name| !constant.contains(name)));
+                let name =
+                    |j: usize| format!("{}.{}", lines.item.id, lines.item.fields[j].field.wire);
+                let pairs = alike_further.iter().map(|(a, b)| (name(*a), name(*b)));
+                let new = pairs.filter(|(a, b)| !(constant.contains(a) && constant.contains(b)));
+                swapped_further.extend(new.map(|(a, b)| format!("{a} and {b}")));
+                let step = machine.fns(lines.step);
+                let refuses = |f: &&FnDecl| f.rows.len() > 1 || !f.conditions.is_empty();
+                if !refused_further && step.iter().any(refuses) {
+                    none_refused.push(api.id.clone());
+                }
+                if !equal_items && lines.list.max != Some(1) {
+                    none_equal.push(api.id.clone());
+                }
             }
             Some(_) => one_item.push(api.id.clone()),
             None if creates_more(port, plan.method) => one_row.push(api.id.clone()),
@@ -379,6 +421,30 @@ pub fn cases(
         lines.push(format!(
             "one row of the several that the use case can create, since the request has no list for them: {}",
             one_row.join(", ")
+        ));
+    }
+    if !swapped_further.is_empty() {
+        lines.push(format!(
+            "the same value in both in every item of a list after its first, so a handler that swaps them there passes: {}",
+            swapped_further.join(", ")
+        ));
+    }
+    if !none_refused.is_empty() {
+        lines.push(format!(
+            "no item of a list after its first is refused, so a handler that leaves such an item out passes: {}",
+            none_refused.join(", ")
+        ));
+    }
+    if !shared.is_empty() {
+        lines.push(format!(
+            "no two items of a list share a value that has to be unique, since the database alone refuses them, so a handler that leaves one out passes: {}",
+            shared.join(", ")
+        ));
+    }
+    if !none_equal.is_empty() {
+        lines.push(format!(
+            "no two items of a list are equal, so a handler that keeps one of them passes: {}",
+            none_equal.join(", ")
         ));
     }
     if !unlike_first.is_empty() {
@@ -726,16 +792,12 @@ fn part_text(
 /// What a request carries: per field and parameter its name, the part of an argument it is, and
 /// its type as the wire has it.
 fn places<'d>(machine: &Machine<'d>, plan: &Plan<'d>) -> Vec<(String, plan::Part, FieldType)> {
-    let is = |scalar: Scalar| match scalar {
-        Scalar::Money | Scalar::Decimal => FieldType::Scalar(Scalar::Decimal),
-        other => FieldType::Scalar(other),
-    };
     let params = (plan.api.path_params.iter().zip(&plan.params)).map(|(param, at)| {
         let ty = machine.domain.scalar(part_type(machine, plan, *at));
         (
             format!("{}.{}", plan.api.id, param.name),
             *at,
-            is(ty.unwrap_or(Scalar::String)),
+            wire(ty.unwrap_or(Scalar::String)),
         )
     });
     let of_call = plan.request.map(|dto| (dto, &plan.fields));
@@ -743,15 +805,47 @@ fn places<'d>(machine: &Machine<'d>, plan: &Plan<'d>) -> Vec<(String, plan::Part
     let fields = of_call.into_iter().chain(of_item).flat_map(|(dto, parts)| {
         (dto.fields.iter().zip(parts)).filter_map(|(field, at)| {
             let at = (*at)?;
-            // An enum refuses the value of another.
-            let ty = match part_type(machine, plan, at) {
-                FieldType::Enum(name) => FieldType::Enum(name.clone()),
-                _ => is(field.wire),
-            };
+            let ty = field_type(machine, plan, field, at);
             Some((format!("{}.{}", dto.id, field.field.wire), at, ty))
         })
     });
     params.chain(fields).collect()
+}
+
+fn wire(scalar: Scalar) -> FieldType {
+    match scalar {
+        Scalar::Money | Scalar::Decimal => FieldType::Scalar(Scalar::Decimal),
+        other => FieldType::Scalar(other),
+    }
+}
+
+/// The type of a field, the same for two that take each other's value: an enum refuses the value
+/// of another.
+fn field_type(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    field: &DtoField,
+    at: plan::Part,
+) -> FieldType {
+    match part_type(machine, plan, at) {
+        FieldType::Enum(name) => FieldType::Enum(name.clone()),
+        _ => wire(field.wire),
+    }
+}
+
+/// The pairs of fields of an item that take each other's value.
+fn alike_fields(
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    lines: &plan::Lines<'_>,
+) -> Vec<(usize, usize)> {
+    let types: Vec<Option<FieldType>> = (lines.item.fields.iter().zip(&lines.first))
+        .map(|(field, at)| at.map(|at| field_type(machine, plan, field, at)))
+        .collect();
+    (0..types.len())
+        .flat_map(|b| (0..b).map(move |a| (a, b)))
+        .filter(|(a, b)| types[*a].is_some() && types[*a] == types[*b])
+        .collect()
 }
 
 /// Whether the DTO and the path take every value of the request, whose list has the items `more`
@@ -952,7 +1046,7 @@ fn json(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }
 
-/// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `R` the rows
+/// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `N` how many items its list has where it has several, `R` the rows
 /// before it, `M` a refusal it may get instead, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
 /// refusal.
 fn write_case(
@@ -976,6 +1070,9 @@ fn write_case(
     }
     if let Some(body) = &case.body {
         out.push_str(&format!("B {body}\n"));
+    }
+    if !step.more.is_empty() {
+        out.push_str(&format!("N {}\n", step.more.len() + 1));
     }
     for row in &step.rows {
         out.push_str(&format!("R {}\n", now.row(machine, row)));

@@ -186,11 +186,13 @@ fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
         &dir,
         &[
             ("first_alone", api, "the store has no new OrderLine"),
-            ("equal_lines_once", api, "the model refuses the call"),
+            ("equal_lines_once", api, "the store has no new OrderLine"),
             ("first_qty", api, "and the model has"),
             ("first_product", api, "and the model runs the call"),
             ("first_text", api, "OrderLine.text is"),
             ("refused_line_dropped", api, "the model refuses the call"),
+            ("missing_product_dropped", api, "404, NotFound"),
+            ("further_swapped", api, "in the new OrderLine"),
         ],
     );
 }

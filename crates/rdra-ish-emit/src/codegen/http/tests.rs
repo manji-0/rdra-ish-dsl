@@ -576,6 +576,38 @@ fn a_request_holds_several_rows() {
     assert!(covers.contains("OrderOut.amount"), "{covers}");
     assert!(!covers.contains("OrderOut.total"), "{covers}");
 
+    // An item that repeats a key and passes the credit is refused for the one that its place in the
+    // order reaches first, and a service may sort the items: none is sent.
+    for (case, lines) in bodies("X ") {
+        let credit = case.lines().find(|l| l.starts_with("R Customer 1 "));
+        let credit: i64 = credit.unwrap().split(' ').nth(3).unwrap().parse().unwrap();
+        let mut answers = BTreeSet::new();
+        for turn in 0..lines.len() {
+            for back in [false, true] {
+                let mut order = lines.clone();
+                order.rotate_left(turn);
+                if back {
+                    order.reverse();
+                }
+                let (mut total, mut held) = (0, BTreeSet::new());
+                answers.insert(order.iter().find_map(|l| {
+                    total += l["amount"].as_i64().unwrap();
+                    let is_over = (total > credit).then_some("422");
+                    is_over.or((!held.insert(l["no"].as_i64())).then_some("409"))
+                }));
+            }
+        }
+        assert_eq!(answers.len(), 1, "{case}");
+    }
+
+    // A longer list is as long as it has to be, with the refused item too.
+    let long = cases_from(&ORDERS.replace("List(LineIn, 1..3)", "List(LineIn, 5..9)"));
+    let five = |answer: &str| {
+        let mut cases = long.text.split("\nH ").skip(1);
+        cases.any(|c| c.contains("\nN 5\n") && c.contains(&format!("\n{answer}")))
+    };
+    assert!(five("C") && five("X NotEnabled"), "{}", long.text);
+
     let one = cases_from(&ORDERS.replace("List(LineIn, 1..3)", "List(LineIn, 1..1)"));
     let covers = one.coverage.join("\n");
     assert!(

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use rdra_ish_core::SemanticModel;
 
-use super::super::ir::ArgCheck;
+use super::super::ir::{ArgCheck, FnDecl, RowIds};
 use super::machine::{Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use super::plan::{From, Goes, Lines, Plan, Take};
 use super::walk::{clashes, Step};
@@ -16,7 +16,10 @@ use super::{opened, part_text, vary};
 const PICKED: char = '\u{1}';
 
 /// The most combinations of values to try for one more item.
-const TRIES: usize = 40;
+const TRIES: usize = 24;
+
+/// The same, with some of the values left as they are.
+const FEWER: usize = 6;
 
 /// The key `text` that the service picks for the row that the items go under.
 pub(super) fn picked(text: &str) -> String {
@@ -123,9 +126,15 @@ fn args_of(
             })
         })
         .collect();
-    // Each row names its parent, which may name another one.
+    parents(machine, first, rows, &mut args);
+    args.into_iter().collect()
+}
+
+/// Fills in the rows of `f` that are the parent of another one: each row names its parent, which
+/// may name another.
+fn parents(machine: &Machine<'_>, f: &FnDecl, rows: &[Row], args: &mut [Option<Arg>]) {
     for _ in 0..args.len() {
-        for check in &first.checks {
+        for check in &f.checks {
             let ArgCheck::Link {
                 child,
                 child_field,
@@ -137,14 +146,12 @@ fn args_of(
             };
             let key = args[*child].as_ref().and_then(|a| a.read.clone());
             if let (Some(key), None) = (key, &args[*parent]) {
-                let at = machine.find(rows, &first.rows[*child].entity, &key)?;
-                args[*parent] = machine
-                    .column(&rows[at], &child_field.wire)
-                    .map(|key| Arg::known(key));
+                let at = machine.find(rows, &f.rows[*child].entity, &key);
+                let of = at.and_then(|at| machine.column(&rows[at], &child_field.wire));
+                args[*parent] = of.map(|key| Arg::known(key));
             }
         }
     }
-    args.into_iter().collect()
 }
 
 /// What the first item of the request holds.
@@ -159,48 +166,69 @@ pub(super) fn first(
     lines.first.iter().map(text).collect()
 }
 
-/// `step`, a call that runs, with further items: one like the first, up to two unlike it and each
-/// other, and for each reason that a further item is refused for, one last such item.
+/// `step`, a call that runs, with further items: unlike each other, two equal ones, and for each
+/// reason that an item is refused for, one last such item.
+///
+/// A service may write the items in an order of its own, so none is made whose answer hangs on the
+/// order. Whether two items can also share the value of a unique rule that no function checks:
+/// the database refuses them, and a store in memory does not, so no such request is made.
 pub(super) fn joined<'a>(
     model: &SemanticModel,
     machine: &Machine<'a>,
     plan: &Plan<'_>,
     step: &Step<'a>,
-) -> Vec<Step<'a>> {
+) -> (Vec<Step<'a>>, bool) {
     let Some(lines) = &plan.lines else {
-        return Vec::new();
-    };
-    let Ok((args, ..)) = opened(machine, plan, step) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let of = Search {
         model,
         machine,
         plan,
         lines,
-        args,
         first: first(machine, plan, lines, &step.args),
+        alike: super::alike_fields(machine, plan, lines),
     };
     let most = lines.list.max.map_or(usize::MAX, |n| n as usize);
     let least = lines.list.min.map_or(0, |n| n as usize);
     let sized = |s: &Step<'_>| (least..=most).contains(&(s.more.len() + 1));
+    let aim = least.max(3).min(most);
     let mut out = Vec::new();
-    let mut like = step.clone();
-    like.more.push(of.first.clone());
-    if of.runs(&like) {
-        out.push(like);
-    }
+    let mut clash = false;
     let mut unlike = step.clone();
-    while unlike.more.len() + 1 < most.min(least.max(3)) {
+    while unlike.more.len() + 1 < aim {
         let Some(item) = of.next(&unlike) else { break };
         unlike.more.push(item);
         out.push(unlike.clone());
     }
-    let mut base = step.clone();
-    base.more.extend(unlike.more.first().cloned());
-    out.extend(of.refused(&base));
+    if most >= 2 {
+        let mut like = step.clone();
+        let items = least.max(2) - 2;
+        like.more.extend(unlike.more.iter().take(items).cloned());
+        like.more
+            .push(like.more.last().unwrap_or(&of.first).clone());
+        if of.runs(&like) {
+            out.push(like);
+        }
+        let mut base = step.clone();
+        base.more = unlike.more;
+        base.more.truncate(aim.max(2) - 2);
+        let (refused, clashes) = of.refused(&base);
+        out.extend(refused);
+        clash = clashes;
+    }
     out.retain(sized);
-    out
+    (out, clash)
+}
+
+/// What the functions do with the items in one order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Outcome {
+    /// The rows, sorted.
+    Runs(Vec<Row>),
+    Refused(Refusal),
+    /// Two rows with the value of a unique rule, which the database refuses.
+    Clash,
 }
 
 struct Search<'s, 'a> {
@@ -208,35 +236,107 @@ struct Search<'s, 'a> {
     machine: &'s Machine<'a>,
     plan: &'s Plan<'s>,
     lines: &'s Lines<'s>,
-    args: Vec<Arg>,
     first: Vec<String>,
+    /// The fields of an item that could hold each other's value.
+    alike: Vec<(usize, usize)>,
 }
 
 /// Fields of an item, and the texts of one argument for them.
 type Texts = Vec<(usize, String)>;
 
 impl Search<'_, '_> {
-    fn verdict(&self, step: &Step<'_>) -> Did {
-        follow(self.machine, self.plan, step, &self.args, false)
-    }
-
     fn reads(&self, step: &Step<'_>) -> bool {
         super::reads_items(self.machine, self.plan, &step.args, &step.more)
     }
 
-    fn runs(&self, step: &Step<'_>) -> bool {
-        self.reads(step)
-            && match self.verdict(step).verdict {
-                Verdict::Runs(after) => {
-                    clashes(self.model, self.machine, &after).is_none()
-                        && vary::in_order(self.model, self.machine, &after)
+    /// `None` where the model does not say.
+    fn outcome(&self, step: &Step<'_>) -> Option<Outcome> {
+        let (args, ..) = opened(self.machine, self.plan, step).ok()?;
+        match follow(self.machine, self.plan, step, &args, false).verdict {
+            Verdict::Runs(mut after) => {
+                match clashes(self.model, self.machine, &after) {
+                    // Ranges that may overlap, or not.
+                    Some((_, columns)) if columns.is_empty() => return None,
+                    Some(_) => return Some(Outcome::Clash),
+                    None => {}
                 }
-                _ => false,
+                after.sort();
+                vary::in_order(self.model, self.machine, &after).then_some(Outcome::Runs(after))
             }
+            Verdict::Refused(refusal) => Some(Outcome::Refused(refusal)),
+            Verdict::Unknown => None,
+        }
     }
 
-    /// Per argument that an item fills, the texts to try for it.
-    fn choices(&self, step: &Step<'_>) -> Vec<Vec<Texts>> {
+    /// The outcome that is the same in every order of the items; of a longer list, with the last
+    /// one at each place, and backwards.
+    fn steady(&self, step: &Step<'_>) -> Option<Outcome> {
+        let is = self.outcome(step)?;
+        let n = step.more.len() + 1;
+        let orders: Vec<Vec<usize>> = match n {
+            1 => Vec::new(),
+            2 => vec![vec![1, 0]],
+            3 => vec![
+                vec![0, 2, 1],
+                vec![1, 0, 2],
+                vec![1, 2, 0],
+                vec![2, 0, 1],
+                vec![2, 1, 0],
+            ],
+            _ => {
+                let mut orders = vec![(0..n).rev().collect()];
+                orders.extend((0..n - 1).map(|at| {
+                    let mut order: Vec<usize> = (0..n - 1).collect();
+                    order.insert(at, n - 1);
+                    order
+                }));
+                orders
+            }
+        };
+        let same =
+            |order: &Vec<usize>| self.outcome(&self.ordered(step, order)).as_ref() == Some(&is);
+        orders.iter().all(same).then_some(is)
+    }
+
+    /// `step` with its items in another order: the first of them goes into the call itself.
+    fn ordered<'b>(&self, step: &Step<'b>, order: &[usize]) -> Step<'b> {
+        let items: Vec<&Vec<String>> = [&self.first].into_iter().chain(&step.more).collect();
+        let mut out = step.clone();
+        out.more = order[1..].iter().map(|i| items[*i].clone()).collect();
+        for (text, part) in items[order[0]].iter().zip(&self.lines.first) {
+            let Some((i, part)) = *part else { continue };
+            let several = out.args[i].contains(',') && i < step.method.rows.len();
+            out.args[i] = match several {
+                true => {
+                    let mut parts: Vec<&str> = out.args[i].split(',').collect();
+                    if let Some(at) = parts.get_mut(part) {
+                        *at = text;
+                    }
+                    parts.join(",")
+                }
+                false => text.clone(),
+            };
+        }
+        let f = self.machine.fns(step.method)[0];
+        let mut args: Vec<Option<Arg>> = (out.args.iter().zip(&self.plan.args))
+            .map(|(text, (_, goes))| (*goes != Goes::Follows).then(|| Arg::known(text)))
+            .collect();
+        parents(self.machine, f, &step.rows, &mut args);
+        for (text, arg) in out.args.iter_mut().zip(args) {
+            if let Some(arg) = arg {
+                *text = arg.stored;
+            }
+        }
+        out
+    }
+
+    fn runs(&self, step: &Step<'_>) -> bool {
+        self.reads(step) && matches!(self.steady(step), Some(Outcome::Runs(_)))
+    }
+
+    /// Per argument that an item fills, the texts to try for it; with `absent`, the key of a row
+    /// that the store does not hold too.
+    fn choices(&self, step: &Step<'_>, absent: bool) -> Vec<Vec<Texts>> {
         let method = self.lines.step;
         let named = &self.machine.fns(method)[0].rows;
         let mut out = Vec::new();
@@ -261,8 +361,13 @@ impl Search<'_, '_> {
             let tries: Vec<Texts> = match named.get(i) {
                 Some(row) => {
                     let of = self.machine.entity(&row.entity);
-                    let rows = step.rows.iter().filter(|r| Some(r.entity) == of);
-                    rows.filter_map(|r| texts(&self.machine.key(r))).collect()
+                    let rows: Vec<&Row> =
+                        (step.rows.iter().filter(|r| Some(r.entity) == of)).collect();
+                    let mut keys: Vec<String> = rows.iter().map(|r| self.machine.key(r)).collect();
+                    if absent {
+                        keys.extend(self.absent(&rows));
+                    }
+                    keys.iter().filter_map(|key| texts(key)).collect()
                 }
                 None => {
                     let k = i - named.len();
@@ -285,57 +390,99 @@ impl Search<'_, '_> {
         out
     }
 
-    /// One more item that `step` still runs with, as unlike its others as there is one.
+    /// The key of a row that is none of `rows`, all of one entity: one of them with another number
+    /// in a part.
+    fn absent(&self, rows: &[&Row]) -> Option<String> {
+        let row = rows.first()?;
+        let entity = &self.machine.port.entities[row.entity];
+        let key = self.machine.key(row);
+        let parts: Vec<&str> = key.split(',').collect();
+        let held: BTreeSet<String> = rows.iter().map(|r| self.machine.key(r)).collect();
+        (0..entity.key.parts.len()).find_map(|part| {
+            let ids = match entity.key.parts.len() {
+                1 => &entity.ids,
+                _ => entity.part_ids.get(part)?,
+            };
+            if !matches!(ids, RowIds::From(..)) {
+                return None;
+            }
+            let other = (5..10).map(|slot| {
+                let id = ids.at(slot);
+                let mut parts = parts.clone();
+                *parts.get_mut(part)? = &id;
+                Some(parts.join(","))
+            });
+            { other }.flatten().find(|key| !held.contains(key))
+        })
+    }
+
+    /// One more item that `step` still runs with, as unlike its others as there is one, and with
+    /// values unlike each other.
     fn next(&self, step: &Step<'_>) -> Option<Vec<String>> {
         let mut items = vec![self.first.clone()];
         items.extend(step.more.iter().cloned());
-        let choices = self.choices(step);
-        let unlike = |texts: &&Texts| {
-            (texts.iter()).any(|(j, text)| items.iter().all(|item| item[*j] != *text))
-        };
-        let unlike: Vec<Vec<&Texts>> = (choices.iter())
-            .map(|tries| tries.iter().filter(unlike).collect())
+        let is_new = |j: usize, text: &String| items.iter().all(|item| item[j] != *text);
+        let choices = self.choices(step, false);
+        let tries: Vec<Vec<&Texts>> = (choices.iter())
+            .map(|tries| {
+                let unlike = |texts: &&Texts| texts.iter().any(|(j, text)| is_new(*j, text));
+                let new: Vec<&Texts> = tries.iter().filter(unlike).collect();
+                match new.is_empty() {
+                    true => tries.iter().collect(),
+                    false => new,
+                }
+            })
             .collect();
-        let runs = |item: &Vec<String>| {
-            let mut with = step.clone();
-            with.more.push(item.clone());
-            self.runs(&with)
+        let score = |item: &[String]| {
+            let new = (item.iter().enumerate()).filter(|(j, text)| is_new(*j, text));
+            let apart = (self.alike.iter()).filter(|(a, b)| item[*a] != item[*b]);
+            new.count() + apart.count()
         };
-        let every = (0..TRIES).map(|t| {
-            let mut item = self.first.clone();
-            for texts in unlike
-                .iter()
-                .filter_map(|tries| tries.get(t % tries.len().max(1)))
-            {
-                set(&mut item, texts);
-            }
-            item
-        });
-        let mut item = { every }.chain([self.first.clone()]).find(runs)?;
-        // Where not all of it could be unlike, what can be is.
-        for tries in &unlike {
-            let is = |texts: &&&Texts| texts.iter().all(|(j, text)| item[*j] == *text);
-            if tries.iter().any(|texts| is(&texts)) {
-                continue;
-            }
-            let with = |texts: &&Texts| {
-                let mut item = item.clone();
-                set(&mut item, texts);
-                item
-            };
-            if let Some(better) = tries.iter().map(with).find(runs) {
-                item = better;
+        // Every argument changed; then all but one, and one alone, where a rule leaves no other.
+        let every = (0..tries.len()).collect::<Vec<_>>();
+        let mut sets = vec![(every.clone(), TRIES)];
+        if tries.len() > 1 {
+            let but = |i: &usize| every.iter().copied().filter(|a| a != i).collect::<Vec<_>>();
+            sets.extend(every.iter().map(|i| (but(i), FEWER)));
+            sets.extend(every.iter().map(|i| (vec![*i], FEWER)));
+        }
+        let mut best: Option<(usize, Vec<String>)> = None;
+        for (changed, times) in sets {
+            for t in 0..times {
+                let mut item = self.first.clone();
+                for a in &changed {
+                    let of = &tries[*a];
+                    // Two arguments of a type take values unlike each other.
+                    set(&mut item, of[(t * (a + 1) + a) % of.len()]);
+                }
+                let score = score(&item);
+                if item == self.first || best.as_ref().is_some_and(|(most, _)| score <= *most) {
+                    continue;
+                }
+                let mut with = step.clone();
+                with.more.push(item.clone());
+                if self.runs(&with) {
+                    best = Some((score, item));
+                }
             }
         }
-        (item != self.first).then_some(item)
+        best.map(|(_, item)| item)
     }
 
     /// `base` with one more item that is refused, for each reason there is one.
-    fn refused<'a>(&self, base: &Step<'a>) -> Vec<Step<'a>> {
+    /// Whether there is one that repeats the value of a unique rule too.
+    fn refused<'b>(&self, base: &Step<'b>) -> (Vec<Step<'b>>, bool) {
         let mut out = Vec::new();
+        let mut clash = false;
         let mut codes = BTreeSet::new();
-        let like = base.more.first().unwrap_or(&self.first);
-        for texts in self.choices(base).iter().flatten() {
+        let like = base.more.last().unwrap_or(&self.first);
+        let mut tries: Vec<Vec<(usize, String)>> =
+            self.choices(base, true).into_iter().flatten().collect();
+        // A value of another item, which a rule may let one row have.
+        for item in [&self.first].into_iter().chain(&base.more) {
+            tries.extend((0..item.len()).map(|j| vec![(j, item[j].clone())]));
+        }
+        for texts in &tries {
             let mut item = like.clone();
             set(&mut item, texts);
             let mut step = base.clone();
@@ -343,14 +490,21 @@ impl Search<'_, '_> {
             if !self.reads(&step) {
                 continue;
             }
-            if let Verdict::Refused(refusal) = self.verdict(&step).verdict {
-                if codes.insert(refusal.code) {
-                    step.refused = Some(refusal.kind.to_string());
-                    out.push(step);
+            let (kind, code) = match self.outcome(&step) {
+                Some(Outcome::Refused(refusal)) => (refusal.kind, refusal.code),
+                outcome => {
+                    clash |= outcome == Some(Outcome::Clash);
+                    continue;
                 }
+            };
+            if codes.contains(&code) || self.steady(&step).is_none() {
+                continue;
             }
+            codes.insert(code);
+            step.refused = Some(kind.to_string());
+            out.push(step);
         }
-        out
+        (out, clash)
     }
 }
 

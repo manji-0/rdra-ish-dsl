@@ -20,6 +20,7 @@ entity OrderLine "Order line" {
   id: Int @pk @generated(identity)
   qty: Int @range(1..1000)
   text: String(1..20)
+  mark: String(1..20)
 }
 relate(OrderLine, Order, N:1)
 relate(OrderLine, Product, N:1)
@@ -48,6 +49,7 @@ dto LineRequest "Line" {
   product: Int
   qty: Int @range(1..1000)
   text: String(1..20)
+  mark: String(1..20)
 }
 dto OrderRequest "Order" {
   note: String(1..50) @null
@@ -60,6 +62,7 @@ dto OrderResponse "Order" {
 maps_field(LineRequest.product, OrderLine.product_id)
 maps_field(LineRequest.qty, OrderLine.qty)
 maps_field(LineRequest.text, OrderLine.text)
+maps_field(LineRequest.mark, OrderLine.mark)
 maps_field(OrderRequest.note, Order.note)
 maps_field(OrderResponse.id, Order.id)
 maps_field(OrderResponse.note, Order.note)

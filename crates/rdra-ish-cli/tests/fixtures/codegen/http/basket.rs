@@ -47,6 +47,10 @@ fn place(
         if fault("first_product") {
             lines[i].product = first.product.clone();
         }
+        if fault("further_swapped") {
+            let line = &mut lines[i];
+            std::mem::swap(&mut line.text, &mut line.mark);
+        }
         if fault("first_text") {
             lines[i].text = first.text;
         }
@@ -64,6 +68,7 @@ fn place(
             order_line_id: None,
             order_line_qty: first.qty,
             order_line_text: first.text,
+            order_line_mark: first.mark,
             more_order_line_rows: lines
                 .map(|line| PlaceOrderMoreOrderLineRow {
                     product: line.product,
@@ -71,6 +76,7 @@ fn place(
                         order_line_id: None,
                         order_line_qty: line.qty,
                         order_line_text: line.text,
+                        order_line_mark: line.mark,
                     },
                 })
                 .collect(),
@@ -82,7 +88,11 @@ fn place(
             Ok(serde_json::to_string(&order).unwrap())
         }
         // Sells what it can, and says nothing.
-        Err(_) if fault("refused_line_dropped") && whole.len() > 1 => {
+        Err(e)
+            if whole.len() > 1
+                && (fault("refused_line_dropped")
+                    || fault("missing_product_dropped") && matches!(e, PlaceOrderError::NotFound(_))) =>
+        {
             place(db, note, whole[..whole.len() - 1].to_vec())
         }
         Err(e) => Err(e),

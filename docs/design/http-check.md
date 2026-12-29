@@ -166,8 +166,10 @@ then the step for each further item on the rows that the call before it left, an
 the request, and no row of it stays. The items are chosen as the varied values are, by trying which ones the functions run with: unlike
 each other, equal, and for each reason of a refusal one that is refused last.
 
-A service may write the items in another order, and is asked to where two calls could deadlock. The rows are compared as a set, and a refused
-request has one item to refuse, so the order does not show.
+A service may write the items in another order, and is asked to where two calls could deadlock. The rows are compared as a set. An item
+can break two rules, a repeated key and a limit on the total, and then the order decides which refusal comes first. So the generator runs
+the items in every order, and sends only a request whose answer is the same in each. Of a list of four or more it runs the last item at
+each place, and the list backwards.
 
 ## What it does not show
 
