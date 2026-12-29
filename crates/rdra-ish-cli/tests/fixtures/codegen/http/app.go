@@ -235,6 +235,18 @@ func (h handlers) PayApi(w http.ResponseWriter, r *http.Request) {
 		return
 	case fault("pay_panics"):
 		panic("no rows")
+	case fault("pay_leaves_a_transaction"):
+		begun := make(chan bool)
+		go func() {
+			err := h.db.Transaction(context.Background(), func(context.Context, domain.Stores) error {
+				begun <- true
+				select {}
+			})
+			panic(err)
+		}()
+		<-begun
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
 	}
 	params, err := dto.ReadPayApiPathParams(r.PathValue)
 	if !known(w, err) {

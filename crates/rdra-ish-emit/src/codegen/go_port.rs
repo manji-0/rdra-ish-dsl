@@ -311,7 +311,7 @@ pub(super) fn probe(
     }
     let dom_spec = (!same).then(|| (binding.module.as_str(), format!("{dom} ")));
     let http = conformance.and(binding.http.as_ref());
-    let dto = http.map(|http| (http.dto.as_str(), "dto ".to_string()));
+    let dto = http.map(|http| (http.dto.as_str(), "rdraDto ".to_string()));
     imports.push_str(&super::go::import_group(
         (dom_spec.into_iter().chain(dto)).chain([(svc_import, String::new())]),
     ));
@@ -390,15 +390,29 @@ pub(super) fn probe(
     Some(probe)
 }
 
-/// The function that sends the calls of the model to the service's handlers.
+/// The function that sends the calls of the model to the service's handlers. A package of the
+/// project may have any name, so its own names start with `rdra`.
 fn http_check(domain: &DomainModel, dom: &str, http: &super::HttpBinding) -> String {
-    format!(
-        "// rdraCheckHttp sends the calls of the model through the handlers.\nfunc rdraCheckHttp(t *testing.T) {{\n\tcases, err := os.ReadFile({})\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\tstatus := func(status int, code, detail string) int {{\n\t\treturn httpStatus(dto.ApiRefusal{{Status: status, Code: code, Detail: detail}})\n\t}}\n\tsent, faults := {dom}.ConformHttp(func() {dom}.{port} {{ return {}.{port} }}, string(cases), httpSetsClock, status, httpSend)\n\tif len(faults) > 0 {{\n\t\tt.Fatal(\"{}\\n\" + strings.Join(faults, \"\\n\"))\n\t}}\n\tt.Log(sent)\n}}",
-        string_literal(&http.cases),
-        http.database,
-        super::http::HTTP_REPORT,
-        port = super::service::port_name(domain),
-    )
+    r#"// rdraCheckHttp sends the calls of the model through the handlers.
+func rdraCheckHttp(t *testing.T) {
+	rdraCases, rdraErr := os.ReadFile({cases})
+	if rdraErr != nil {
+		t.Fatal(rdraErr)
+	}
+	rdraStatus := func(status int, code, detail string) int {
+		return httpStatus(rdraDto.ApiRefusal{Status: status, Code: code, Detail: detail})
+	}
+	rdraSent, rdraFaults := {dom}.ConformHttp(func() {dom}.{port} { return {db}.{port} }, string(rdraCases), httpSetsClock, rdraStatus, httpSend)
+	if len(rdraFaults) > 0 {
+		t.Fatal("{report}\n" + strings.Join(rdraFaults, "\n"))
+	}
+	t.Log(rdraSent)
+}"#
+    .replace("{cases}", &string_literal(&http.cases))
+    .replace("{dom}", dom)
+    .replace("{db}", &http.database)
+    .replace("{port}", &super::service::port_name(domain))
+    .replace("{report}", super::http::HTTP_REPORT)
 }
 
 /// `skeletons`: with the service layer, whose check of the stores reads decimals too.

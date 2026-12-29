@@ -1440,7 +1440,7 @@ It calls an API that exactly one use case `invokes`. These calls are not sent, a
   `request.now` the current time of the service.
 - More than 200 of one API, spread over what they answer.
 
-In TypeScript and Go a request with no answer within 10 seconds is a fault and ends the check: a handler that begins a transaction inside another
+In TypeScript and Go a request with no answer within 10 seconds is a fault and ends the check, and so is one that leaves the database busy: a handler that begins a transaction inside another
 waits for good on the one connection of the test database.
 
 Where no API can be called, the run says so in the warning `CodeHttpUncalled`, and with `--deny-incomplete` it fails.

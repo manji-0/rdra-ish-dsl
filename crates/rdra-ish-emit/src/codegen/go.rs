@@ -146,7 +146,7 @@ pub(super) fn print(
 /// (`"dom "`, or empty) and path, sorted by path as `gofmt` sorts a group.
 pub(super) fn import_group<'a>(specs: impl IntoIterator<Item = (&'a str, String)>) -> String {
     let mut specs: Vec<(&str, String)> = specs.into_iter().collect();
-    specs.sort_by(|a, b| a.0.cmp(b.0));
+    specs.sort();
     let mut out = String::new();
     for (path, name) in specs {
         out.push_str(&format!("\t{name}{}\n", string_literal(path)));

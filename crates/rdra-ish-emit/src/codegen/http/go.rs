@@ -94,7 +94,7 @@ pub(in crate::codegen) fn add(
         .replace("{port}", &name(domain, "ServicePort"))
         .replace("{db}", &name(domain, "TestDb"))
         .replace("{table}\n", &section);
-    code.push_str(&runner);
+    code.push_str(runner.trim_end());
     Ok(())
 }
 
@@ -161,7 +161,10 @@ fn cell(domain: &DomainModel, c: &Field) -> String {
 }
 
 fn column(domain: &DomainModel, e: &PortEntity, c: &Field) -> String {
-    let time = matches!(c.ty, FieldType::Scalar(Scalar::DateTime));
+    let time = match &c.ty {
+        FieldType::Id(id) => domain.id_repr(id) == Scalar::DateTime,
+        ty => *ty == FieldType::Scalar(Scalar::DateTime),
+    };
     let number = match &c.ty {
         FieldType::Scalar(s) => matches!(s, Scalar::Int | Scalar::Bool),
         FieldType::Id(id) => matches!(domain.id_repr(id), Scalar::Int | Scalar::Bool),
@@ -336,11 +339,12 @@ func ConformHttp(
 				unwritten[it.api]++
 			case confHttpWrong, confHttpLate:
 				late = got == confHttpLate
-				body := ""
+				said := it.path
 				if it.hasBody {
-					body = " with " + it.body
+					said += " with " + it.body
 				}
-				fault := fmt.Sprintf("{fault}%s: %s %s%s %s (case at line %d)", it.api, it.method, it.path, body, why, n+1)
+				said = confHttpTimes(said, time.Now().Unix())
+				fault := fmt.Sprintf("{fault}%s: %s %s %s (case at line %d)", it.api, it.method, said, why, n+1)
 				// One line, whatever the service says.
 				faults[it.api] = strings.Map(func(r rune) rune {
 					if r < ' ' || r >= 0x7f && r < 0xa0 || r == 0x2028 || r == 0x2029 {
@@ -425,6 +429,20 @@ const (
 	confHttpLate
 )
 
+// confHttpWithin is what run returns, or false when it takes longer than a request may.
+func confHttpWithin[T any](run func() T) (got T, ok bool) {
+	done := make(chan T, 1)
+	go func() { done <- run() }()
+	timer := time.NewTimer(confHttpSeconds * time.Second)
+	defer timer.Stop()
+	select {
+	case got = <-done:
+		return got, true
+	case <-timer.C:
+		return got, false
+	}
+}
+
 // confHttpAnswer calls send, and gives what it panics with as an error.
 func confHttpAnswer(send func() (HttpResponse, error)) (response HttpResponse, err error) {
 	defer func() {
@@ -478,17 +496,11 @@ func confHttpSend(
 		response HttpResponse
 		err      error
 	}
-	done := make(chan sent, 1)
-	go func() {
+	got, ok := confHttpWithin(func() sent {
 		response, err := confHttpAnswer(func() (HttpResponse, error) { return send(ctx, port.Db, request) })
-		done <- sent{response, err}
-	}()
-	timer := time.NewTimer(confHttpSeconds * time.Second)
-	defer timer.Stop()
-	var got sent
-	select {
-	case got = <-done:
-	case <-timer.C:
+		return sent{response, err}
+	})
+	if !ok {
 		return confHttpLate, fmt.Sprintf("is not answered within %d seconds: a handler may wait for a second transaction inside its first", confHttpSeconds)
 	}
 	if confHttpUnwritten.Load() > made || errors.Is(got.err, ErrUnimplemented) {
@@ -497,11 +509,22 @@ func confHttpSend(
 	if got.err != nil {
 		return confHttpWrong, got.err.Error()
 	}
-	after, err := port.Snapshot(ctx)
-	if err != nil {
-		return confHttpWrong, "is answered, but then Snapshot fails: " + err.Error()
-	}
 	is := got.response.Status
+	type held struct {
+		rows StoreSnapshot
+		err  error
+	}
+	stored, ok := confHttpWithin(func() held {
+		rows, err := port.Snapshot(ctx)
+		return held{rows, err}
+	})
+	if !ok {
+		return confHttpLate, fmt.Sprintf("is answered %d, but then the database does not answer within %d seconds: a handler may leave a transaction or its rows open", is, confHttpSeconds)
+	}
+	if stored.err != nil {
+		return confHttpWrong, fmt.Sprintf("is answered %d, but then Snapshot fails: %s", is, stored.err)
+	}
+	after := stored.rows
 	said := got.response.Body
 	if utf8.RuneCountInString(said) > 300 {
 		said = string([]rune(said)[:300])

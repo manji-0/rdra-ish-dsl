@@ -93,7 +93,14 @@ fn refuse_taken(
                 .any(|rest| rest.starts_with([' ', '<', '(', ';', ':']))
         })
     };
-    match names.iter().find(taken) {
+    // Go declares the values of an enum in a block.
+    let in_block = |name: &&&str| {
+        (code
+            .lines()
+            .filter_map(|l| l.strip_prefix('\t')?.strip_prefix(**name)))
+        .any(|rest| rest.starts_with(' ') && rest.contains(" = "))
+    };
+    match names.iter().find(|name| taken(name) || in_block(name)) {
         None => Ok(()),
         Some(name) => Err(CodegenError::Http(format!(
             "a declaration of the model generates the name `{name}`, which the HTTP check takes"

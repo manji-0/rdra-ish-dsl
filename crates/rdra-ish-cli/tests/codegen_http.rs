@@ -625,6 +625,11 @@ fn a_mistake_in_a_go_handler_fails_the_run() {
                 "PayApi",
                 "is not answered within 10 seconds",
             ),
+            (
+                "pay_leaves_a_transaction",
+                "PayApi",
+                "but then the database does not answer",
+            ),
         ],
     );
 
@@ -637,6 +642,43 @@ fn a_mistake_in_a_go_handler_fails_the_run() {
         all.contains("; stopped at a function that is not written: PayApi "),
         "{all}"
     );
+}
+
+/// The packages of a project have names that the probe could use for its own variables.
+#[test]
+fn the_go_check_compiles_beside_any_package() {
+    if !tools(&["go"], CODEGEN) {
+        return;
+    }
+    let dir = go_project_of("ticket", "go-names");
+    let table = GO_TABLE
+        .replace("harness = \"../domain/harness.go\"\n", "")
+        .replace("../domain/", "../x/dto/")
+        .replace("../dto/dto.go", "../status/dto.go")
+        .replace("../service", "../status");
+    std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
+    generate(&dir);
+    let out = Command::new("gofmt").arg("-l").arg(&dir).output().unwrap();
+    assert_eq!(text_slashed(&out).trim(), "", "gofmt changes them");
+    let out = Command::new("go")
+        .current_dir(&dir)
+        .args(["vet", "./..."])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text_slashed(&out));
+
+    let model = dir.join("model/ticket.rdra");
+    let text = std::fs::read_to_string(&model).unwrap();
+    let kind = "variation Http \"Http\" { request \"Request\" response \"Response\" }\n";
+    let text = text.replacen(
+        "entity Show \"Show\" {\n",
+        &format!("{kind}entity Show \"Show\" {{\n  via: Http @default(request)\n"),
+        1,
+    );
+    std::fs::write(&model, text).unwrap();
+    let (ok, all) = rdra(&dir, &["codegen", "model", "--code"], "");
+    assert!(!ok, "{all}");
+    assert!(all.contains("the name `HttpRequest`, which"), "{all}");
 }
 
 #[test]
@@ -701,7 +743,11 @@ fn a_table_that_cannot_hold_the_check_is_refused() {
         TABLE.replace("dto = \"../src/dto.rs\"\n", ""),
         "names `http_test` without `dto`, `traces`, `probe` and `skeletons`",
     );
-    for beside in ["../service/http.go", "../tests/http_test.go"] {
+    for beside in [
+        "../service/http.go",
+        "../service/_http_test.go",
+        "../tests/http_test.go",
+    ] {
         says(
             GO_TABLE.replace("../service/http_test.go", beside),
             "[code.go] in model/rdra.toml: `http_test` names no `_test.go` file in the directory of `probe`",
