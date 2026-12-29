@@ -4,7 +4,8 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: proposal (2026-12-29). A prototype ran against one service; nothing is implemented.
+Status: step 1 is implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
 
@@ -71,23 +72,23 @@ it has to empty the tables of a database that somebody named, and it needs a sec
 
 ### What the service writes
 
-`http_test = "../src/http_test.rs"` in the table, beside `dto` and `skeletons`, names a file that
+`http_test = "../tests/support/http.rs"` in the table, beside `dto` and `skeletons`, names a file that
 `codegen --code` writes once. It has one function to fill in:
 
 ```rust
 /// Gives a request of the model to the service's router.
 pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
-    todo!("build the router over db, add the headers of request.caller, and call it")
+    unimplemented!("rdra-ish unimplemented port")
 }
 ```
 
 | `HttpRequest` has | For |
 |---|---|
-| `method`, `path`, `body` | the request, the body as text |
+| `api`, `method`, `path`, `body` | the request, the body as text |
 | `caller` | the actor of the use case; none for a call that has to be refused |
-| `left` | the inputs of the use case that the request has no place for, by name: `account_id` of `PlaceOrder`, which the ticket service takes from the session |
+| `left` | the inputs of the use case that the request has no place for, by the name of the function's argument: `parent_account` of `PlaceOrder`, which the ticket service takes from the session |
 | `rows` | what the store holds: the ticket service lets only the member who placed an order pay for it, which the model does not say |
-| `now` | the time the model has, for a service with a clock that a test can set |
+| `now` | the time the model has, for a service with a clock that a test can set; the file then says `SETS_CLOCK` |
 
 `HttpResponse` is a status and the text of a body, so the generated code names no framework.
 
@@ -111,9 +112,14 @@ guess would report a correct service as wrong. A field that can be null is left 
 The columns that the use case sets from a value of the service's own are compared by null or not null alone, and so are
 the columns computed from them. A new row is found by not having been there before.
 
-Two kinds of call are not sent:
+Beside each row the call names, the store holds another of its entity where the rules allow one. The traces hold one row of an
+entity in most states, and a handler that takes any row, or changes all, would pass them.
 
-- One whose refusal depends on a value of the service's own.
+Three kinds of call are not sent:
+
+- One whose answer depends on a value of the service's own, which a condition compares with another value: a correct service may run
+  the call or refuse it.
+- One that the model refuses for what no row shows, such as a new row with the id of a deleted one.
 - One that has a time equal to `now` under `>=`, `<`, `==` or `!=`, unless the service sets its clock to `now`. Some milliseconds pass before the
   service reads its clock, and these comparisons change their answer then; `>` and `<=` keep it.
 
@@ -138,7 +144,8 @@ The `auth` of an API decides whether it needs a caller, not the actor of its use
 An API with no `auth` is not tried without a caller, and the run names it.
 
 A service that answers with another status on purpose, such as 404 for an order that is somebody else's, says so in
-the same file: a function from the `ApiRefusal` to the status, which returns the generated one unless it is edited.
+the same file: a function from the `ApiRefusal` to the status, which returns the generated one unless it is edited. A value the
+DTO refuses has the code `request`, so a framework that answers it with 422 is one line there.
 
 ### Values that differ
 
@@ -169,6 +176,7 @@ so a stream could feed the HTTP check too.
 Each step is a pull request that is useful by itself.
 
 1. Rust: requests from the traces, the status and the rows. The prototype found 7 of the 10 mistakes with these.
+   Done: the generated check finds 8 in the ticket service of its test, whose traces order two tickets in some calls.
 2. The body and the call with no caller, which found two more.
 3. Values that differ, for the tenth.
 4. Requests with several rows.
@@ -182,7 +190,9 @@ Each step plants its mistakes in a generated service in a test, and the ticket s
 - Query parameters in the DSL, and with them the lists.
 - Workers, called through a function as `send` is.
 
-## Decisions for the owner
+## Decisions
+
+The owner took each as recommended (2026-12-29).
 
 1. **In the process of the test, or a server at a URL?** Recommended: in the process. It empties temporary tables alone,
    needs no server to be started, and worked in the second experiment.

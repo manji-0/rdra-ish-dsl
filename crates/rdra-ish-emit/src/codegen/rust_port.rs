@@ -390,7 +390,7 @@ where
 }
 
 /// A call of `method` on the port `place`, run to its end.
-fn called(asynchronous: bool, place: &str, method: &str) -> String {
+pub(super) fn called(asynchronous: bool, place: &str, method: &str) -> String {
     if asynchronous {
         format!("{place}.block_on({place}.{method})")
     } else {
@@ -808,7 +808,16 @@ pub(super) fn probe(
             }
             w.line("    }");
         }
+        if let Some(http) = &binding.http {
+            http_check(&mut w, module, new, http, port.asynchronous);
+        }
         w.line("}");
+        if let Some(http) = &binding.http {
+            w.line("");
+            w.line("/// What sends the requests of the HTTP check to the router of the service.");
+            w.line(&format!("#[path = {}]", string_literal(&http.file)));
+            w.line("mod http_test;");
+        }
         if let Some(check) = &reads {
             w.line("");
             for line in check.text.lines() {
@@ -817,6 +826,54 @@ pub(super) fn probe(
         }
     }
     Some(w.finish())
+}
+
+/// The lines of the conformance test that send the calls of the model to the service's handlers.
+fn http_check(
+    w: &mut super::probe::ProbeWriter,
+    module: &str,
+    new: &str,
+    http: &super::HttpBinding,
+    asynchronous: bool,
+) {
+    use super::http::HTTP_REPORT;
+    let send = match asynchronous {
+        true => format!(
+            "{module}::ConformancePort::block_on(port, http_test::send({}, request))",
+            http.database
+        ),
+        false => format!("http_test::send({}, request)", http.database),
+    };
+    w.line("    // The calls of the model through the handlers, but not a substitute's.");
+    w.line(&format!(
+        "    if std::env::var({}).map_or(true, |path| path.is_empty()) {{",
+        string_literal(TRACES_ENV)
+    ));
+    w.line(&format!(
+        "        let cases = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {}));",
+        string_literal(&format!("/{}", http.cases))
+    ));
+    w.line("        let status = |status: u16, code: &str, detail: &str| {");
+    w.line("            let code: &'static str = code.to_string().leak();");
+    w.line(&format!(
+        "            http_test::status(&{}::ApiRefusal {{ status, code, detail: detail.to_string() }})",
+        http.dto
+    ));
+    w.line("        };");
+    w.line(&format!(
+        "        let send = |port: &mut Service, request: {module}::HttpRequest| {{"
+    ));
+    w.line(&format!("            {send}"));
+    w.line("        };");
+    w.line(&format!(
+        "        match {module}::conform_http(|| -> Service {{ {new} }}, cases, http_test::SETS_CLOCK, status, send) {{"
+    ));
+    w.line("            Ok(line) => println!(\"{line}\"),");
+    w.line(&format!(
+        "            Err(faults) => panic!(\"{HTTP_REPORT}\\n{{}}\", faults.join(\"\\n\")),"
+    ));
+    w.line("        }");
+    w.line("    }");
 }
 
 /// The capability of each actor and the caller type of each use case (#337): a prepare or an

@@ -154,6 +154,11 @@ pub struct CodeTarget {
     /// The file of the DTOs of the model's APIs (docs/design/api-dto-codecs.md): what reads and
     /// writes them as JSON. In Go it is in a package of its own.
     pub dto: Option<PathBuf>,
+    /// Rust: the file with the function that gives a request to the service's router, which
+    /// `codegen --code` writes once: with it, `check --code=run` sends the calls of the traces
+    /// through the handlers too (docs/design/http-check.md). Needs `dto`, `traces`, `probe` and
+    /// `skeletons`.
+    pub http_test: Option<PathBuf>,
     /// The DTOs whose generated reader calls a validator of the service's own, a file beside
     /// `dto` that `codegen --code` writes once. Needs `dto`.
     #[serde(default)]
@@ -204,6 +209,13 @@ impl CodeTarget {
             .as_deref()
             .or(self.domain.as_deref())
             .unwrap_or(Path::new(""))
+    }
+
+    /// The file of the requests that `http_test` sends: beside the traces, and named after them.
+    pub fn http_cases(&self) -> Option<PathBuf> {
+        let traces = self.http_test.as_ref().and(self.traces.as_ref())?;
+        let stem = traces.file_stem()?.to_string_lossy();
+        Some(traces.with_file_name(format!("{stem}_http.txt")))
     }
 
     /// The file a test imports the harness from: `harness`, else [`CodeTarget::code_file`].
@@ -262,6 +274,17 @@ impl CodeTarget {
             }
             _ if self.test_database.is_some() && self.database() != Some(StoreDialect::Postgres) => {
                 Some("names `test_database` without stores over PostgreSQL: the tests of the others need no server")
+            }
+            _ if (self.http_test.as_ref()).is_some_and(|file| file.extension().is_none_or(|e| e != "rs")) => {
+                Some("names as `http_test` no Rust file, such as `../tests/support/http.rs`: `codegen --code` writes it once")
+            }
+            _ if self.http_test.is_some()
+                && (self.dto.is_none()
+                    || self.traces.is_none()
+                    || self.probe.is_none()
+                    || self.skeletons.is_none()) =>
+            {
+                Some("names `http_test` without `dto`, `traces`, `probe` and `skeletons`: the probe sends the calls of the traces through the handlers, which answer with the DTOs over the test database there")
             }
             _ if !self.validate.is_empty() && self.dto.is_none() => {
                 Some("names `validate` without `dto`: the reader of a DTO calls its validator")

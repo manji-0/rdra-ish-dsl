@@ -75,6 +75,12 @@
 
 ### Added
 
+- `http_test = "../tests/support/http.rs"` in `[code.rust]`: `check --code=run` sends the calls of the model's traces
+  through the HTTP handlers of the service, in the process of the test, and compares the status and the rows with the
+  model. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or
+  answered 200 for a refused call passed. `codegen --code` writes the file once, with the function that gives a request to
+  the router, and names the `maps_field` lines an API lacks to be called
+  ([The HTTP check](docs/cli-reference.md#the-http-check)).
 - `check --code=run` runs the tests of your values functions (`value_tests`) after the model's traces, so one
   command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
   traces, which hold the values themselves, passed it. The coverage statement names the functions with no test,

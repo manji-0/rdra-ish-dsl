@@ -97,7 +97,7 @@ pub(super) fn compared<'a>(entity: &'a EntityStore<'_>) -> Vec<&'a Field> {
 }
 
 /// The columns that say what `column` holds: itself, or what its expression reads.
-pub(super) fn sources(columns: &[Field], column: usize) -> Vec<usize> {
+pub(in crate::codegen) fn sources(columns: &[Field], column: usize) -> Vec<usize> {
     let Some(expr) = (columns[column].derived.as_ref()).filter(|e| reads_no_clock(e)) else {
         return vec![column];
     };
@@ -168,7 +168,7 @@ enum Value {
 /// `units` of the `scale`-th decimal place. The lowest and the highest units stand for a number past
 /// them, which no column holds.
 #[derive(Clone, Copy, Debug)]
-struct Number {
+pub(in crate::codegen) struct Number {
     units: i128,
     scale: u32,
 }
@@ -181,7 +181,7 @@ impl Number {
         }
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(in crate::codegen) fn parse(text: &str) -> Option<Self> {
         let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
         Some(Self {
             units: format!("{whole}{fraction}").parse().ok()?,
@@ -196,7 +196,7 @@ impl Number {
         (at(self), at(other), scale)
     }
 
-    fn calculate(self, op: ArithOp, other: Self) -> Self {
+    pub(in crate::codegen) fn calculate(self, op: ArithOp, other: Self) -> Self {
         let (a, b, scale) = self.aligned(other);
         let units = match op {
             ArithOp::Add => a.saturating_add(b),
@@ -234,7 +234,11 @@ impl Number {
     }
 
     /// The text of a column of this precision and scale, or `None` where it does not hold it.
-    fn stored(self, precision: Option<u32>, scale: Option<u32>) -> Option<String> {
+    pub(in crate::codegen) fn stored(
+        self,
+        precision: Option<u32>,
+        scale: Option<u32>,
+    ) -> Option<String> {
         if [i128::MIN, i128::MAX].contains(&self.units) {
             return None;
         }

@@ -282,6 +282,7 @@ fn rust_probes_name_every_contract() {
             package: None,
             stores: None,
             reads: None,
+            http: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::Rust,
@@ -386,6 +387,7 @@ fn typescript_probes_name_every_contract() {
             package: None,
             stores: None,
             reads: None,
+            http: None,
         };
         let Some(probe) = rdra_ish_emit::codegen::probe_for(
             rdra_ish_emit::codegen::Lang::TypeScript,
