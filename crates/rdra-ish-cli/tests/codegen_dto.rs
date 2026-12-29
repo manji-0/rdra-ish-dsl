@@ -1013,11 +1013,38 @@ fn dto_says_what_it_cannot_write() {
     });
     assert!(member.contains("Names.unmarshalJSON"), "{member}");
 
-    let taken = refused(&|dir| {
-        let path = dir.join("model/shop.rdra");
-        let model = std::fs::read_to_string(&path).unwrap();
-        let more = "dto DtoIssue \"Issue\" {\n  id: Int\n}\n";
-        std::fs::write(&path, model + more).unwrap();
-    });
-    assert!(taken.contains("DtoIssue"), "{taken}");
+    for name in ["DtoIssue", "ApiFailure", "ApiRefusal"] {
+        let taken = refused(&|dir| {
+            let path = dir.join("model/shop.rdra");
+            let model = std::fs::read_to_string(&path).unwrap();
+            let more = format!("dto {name} \"Taken\" {{\n  id: Int\n}}\n");
+            std::fs::write(&path, model + &more).unwrap();
+        });
+        assert!(taken.contains(name), "{taken}");
+    }
+}
+
+/// Only an API that a router can serve answers with an error, and only a use case has one.
+#[test]
+fn errors_are_answered_where_an_api_has_a_route() {
+    let dir = project("answers", TS);
+    let answers = |api: &str, usecase: &str| {
+        let model = format!(
+            "entity Memo \"Memo\" {{\n  id: Int @pk\n}}\napi AddApi \"Add\" {api}\n\
+             dto AddRequest \"Add\" {{\n  id: Int\n}}\nrequest(AddApi, AddRequest)\n{usecase}"
+        );
+        std::fs::write(dir.join("model/shop.rdra"), model).unwrap();
+        run(
+            &dir,
+            env!("CARGO_BIN_EXE_rdra-ish"),
+            &["codegen", "model", "--code"],
+        );
+        let dto = std::fs::read_to_string(dir.join("src/api/dto.ts")).unwrap();
+        dto.contains("function apiRefusal(")
+    };
+    let route = "method POST path \"/memos\"";
+    let add = "usecase Add \"Add\"\ncreates(Add, Memo)\ninvokes(Add, AddApi)\n";
+    assert!(answers(route, add));
+    assert!(!answers("", add));
+    assert!(!answers(route, ""));
 }

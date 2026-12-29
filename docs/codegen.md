@@ -298,8 +298,15 @@ impl<E: Into<ApiFailure>> From<E> for Refused {
 }
 ```
 
-`Refused`, `is_email_taken` and `log` are the service's. A model with no use case that changes a row has no such
-errors, and its file none of this.
+`Refused`, `is_email_taken` and `log` are the service's. Keep this conversion in the crate of the `dto` file if
+`Refused` converts from other errors too, such as `DtoError`: in another crate, a binary beside the library included, Rust refuses
+the two together (`E0119`). There write one `From` for each use case error.
+
+These answers are for the errors of use cases alone. Answer a request that could not be read, a `DtoError` or an error of
+the JSON, with a 400 of your own. Rust and TypeScript do not compile otherwise, but Go's `ApiRefusalOf` takes any `error`,
+and answers one it does not know with 500.
+
+The file has none of this when no API of the model has both a `method` and a `path`, or no use case changes a row.
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it

@@ -201,11 +201,13 @@ dto Bag "Only a list" {
 }
 request(Dto, OrderLinesRequest)
 response(Dto, Bag)
-// The errors an API answers with: one use case that a condition can reject, and one of which none can.
+// The errors an API answers with: a use case that a condition can reject, and one that takes two rows of which
+// one has to name the other.
 usecase PayOrder "Pay an order"
 usecase ReopenOrder "Reopen an order"
 transitions(PayOrder, Order.status, pending -> paid)
 transitions(ReopenOrder, Order.status, paid -> pending)
+updates(ReopenOrder, Customer)
 condition HasTotal "An order of no debt"
 holds(HasTotal, Order.total >= 0)
 applies_to(HasTotal, PayOrder)

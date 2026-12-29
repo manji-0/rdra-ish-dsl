@@ -173,7 +173,8 @@ checked range is an error. On a column with a `@range` a key can only lower the 
 - An HTTP service maps the cases to statuses. With `dto`, take them from `apiRefusal` (Rust
   `ApiFailure::refusal`, Go `ApiRefusalOf`) instead of a table of your own: it returns the status, a
   code and a text with no value of a row. Look at the error first for an answer of the service's own, and log a
-  `StoreFailed`, of which the answer says nothing:
+  `StoreFailed`, of which the answer says nothing. Answer a request that could not be read with a 400 before that: Go's
+  `ApiRefusalOf` makes a 500 of any error it does not know. The file has it once an API has a `method` and a `path`:
 
   | Case | Status |
   |---|---|

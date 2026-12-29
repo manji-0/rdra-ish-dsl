@@ -202,7 +202,7 @@ fn refusals() {
         (pay(lost().into()), 500, "StoreFailed", ""),
         (reopen(missing.into()), 404, "NotFound", "no Order has this id"),
         (Err(Answer::from(lost())), 500, "StoreFailed", ""),
-        (Err(Answer::from(domain::InvalidArgument { usecase: "PayOrder", reason: "LEAK" })), 400, "InvalidArgument", "the arguments do not fit together"),
+        (reopen(domain::InvalidArgument { usecase: "ReopenOrder", reason: "LEAK" }.into()), 400, "InvalidArgument", "the arguments do not fit together"),
     ] {
         assert_eq!(answer, Err(Answer(status, code, detail.into())));
     }

@@ -164,9 +164,10 @@ type ApiRefusal struct {
 }
 
 // ApiRefusalOf returns the answer to the error of any use case, for the body your API sends. An
-// error that is of none, such as that of a read, is answered as a store that failed. Where you want
-// another answer, look at err before you call this. Log a failed store yourself: the answer says
-// nothing of its cause.
+// error that is of none, such as that of a read, is answered as a store that failed. So answer the
+// error of a request that could not be read, a DtoError or one of the JSON, before you call this.
+// Where you want another answer, look at err first too. Log a failed store yourself: the answer
+// says nothing of its cause.
 func ApiRefusalOf(err error) ApiRefusal {
 	// First, since it unwraps to what the store said.
 	if _, ok := errors.AsType[*domain.StoreFailed](err); ok {
