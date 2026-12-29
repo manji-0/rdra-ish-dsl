@@ -8,7 +8,7 @@ use rdra_ish_core::model::{
 };
 use rdra_ish_core::SemanticModel;
 
-use super::ir::{DomainModel, Field, FieldType, ListDecl, RecordKind, Scalar};
+use super::ir::{DomainModel, Field, FieldType, ListDecl, RecordKind, Scalar, UseCaseErrorDecl};
 use super::type_ident;
 use crate::openapi::{related_dtos, required_permissions};
 
@@ -17,6 +17,8 @@ use crate::openapi::{related_dtos, required_permissions};
 pub struct ApiBoundaryModel {
     pub dtos: Vec<DtoDecl>,
     pub apis: Vec<ApiDecl>,
+    /// The error of every use case the domain code prints one for.
+    pub errors: Vec<UseCaseErrorDecl>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +57,11 @@ impl DtoDecl {
 }
 
 impl ApiBoundaryModel {
+    /// Whether an API can answer with the error of a use case.
+    pub fn refuses(&self) -> bool {
+        !self.apis.is_empty() && !self.errors.is_empty()
+    }
+
     /// Marks the DTOs of these ids as validated by the service too, or says which cannot be.
     pub fn validate(&mut self, ids: &[String]) -> Result<(), String> {
         for id in ids {
@@ -314,7 +321,11 @@ pub fn build(model: &SemanticModel, domain: &DomainModel) -> ApiBoundaryModel {
             })
         })
         .collect();
-    ApiBoundaryModel { dtos, apis }
+    ApiBoundaryModel {
+        dtos,
+        apis,
+        errors: domain.errors.clone(),
+    }
 }
 
 /// The `@check`s a reader can hold a value of `dto` to.

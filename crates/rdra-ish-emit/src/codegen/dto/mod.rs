@@ -8,6 +8,7 @@
 use rdra_ish_core::model::{TextFormat, ValueRange};
 
 mod go;
+mod refusals;
 mod routes;
 mod rust;
 mod ts;

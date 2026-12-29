@@ -84,6 +84,7 @@ its ids have their types, and its marked fields are wrapped.
 | Write | `CreateOrderRequest.encode(value)` | `serde_json::to_string(&value)` | `json.Marshal(value.Wire())` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)` |
 | The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
+| The answer to an error | `apiRefusal(result.error)` | `ApiFailure::from(error).refusal()` | `ApiRefusalOf(err)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 
 - TypeScript: prefer `parseJson`, which refuses a field given twice. The DTO itself is a Standard
@@ -169,7 +170,10 @@ checked range is an error. On a column with a `@range` a key can only lower the 
   `StoreFailed`; only the service returns them, since the generated functions take rows
   already loaded. The generated code never panics or throws, except TypeScript's
   `assertNever`.
-- An HTTP service maps the cases to statuses:
+- An HTTP service maps the cases to statuses. With `dto`, take them from `apiRefusal` (Rust
+  `ApiFailure::refusal`, Go `ApiRefusalOf`) instead of a table of your own: it returns the status, a
+  code and a text with no value of a row. Look at the error first for an answer of the service's own, and log a
+  `StoreFailed`, of which the answer says nothing:
 
   | Case | Status |
   |---|---|

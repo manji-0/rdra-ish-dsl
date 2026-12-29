@@ -201,3 +201,12 @@ dto Bag "Only a list" {
 }
 request(Dto, OrderLinesRequest)
 response(Dto, Bag)
+// The errors an API answers with: one use case that a condition can reject, and one of which none can.
+usecase PayOrder "Pay an order"
+usecase ReopenOrder "Reopen an order"
+transitions(PayOrder, Order.status, pending -> paid)
+transitions(ReopenOrder, Order.status, paid -> pending)
+condition HasTotal "An order of no debt"
+holds(HasTotal, Order.total >= 0)
+applies_to(HasTotal, PayOrder)
+invokes(PayOrder, CreateOrder)

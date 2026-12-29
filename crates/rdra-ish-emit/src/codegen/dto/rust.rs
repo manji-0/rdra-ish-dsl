@@ -11,7 +11,9 @@ use super::super::ir::{FieldType, ListDecl, Scalar};
 use super::super::rust::{doc, fn_ident, ident, list_doc, list_type, COMPARE_DECIMALS};
 use super::super::string_literal as quoted;
 use super::super::{snake, text_format, CodegenError, Lang, Names};
-use super::{called, claim, not_spelled, out_of_range, refusal, routes, validators, DtoBinding};
+use super::{
+    called, claim, not_spelled, out_of_range, refusal, refusals, routes, validators, DtoBinding,
+};
 
 const STRING: &str = "::std::string::String";
 const OPTION: &str = "::core::option::Option";
@@ -44,6 +46,15 @@ pub(super) fn print(
         let taken = routes::names(Lang::Rust).map(String::from);
         claim(&mut names, "the routes of the APIs", taken)?;
         body.push_str(&routes::print(Lang::Rust, &api.apis));
+    }
+    if api.refuses() {
+        let taken = refusals::names(Lang::Rust).iter().map(|n| n.to_string());
+        claim(
+            &mut names,
+            "the answers to the errors of the use cases",
+            taken,
+        )?;
+        body.push_str(&refusals::print(Lang::Rust, &api.errors, domain));
     }
     let mut out = header.to_string();
     out.push_str("\n//! The DTOs of the model's APIs as `serde` reads and writes them, and the APIs' operations.\n\n");

@@ -2,7 +2,7 @@
 //! what printing the value and its wire form shows.
 
 use shop::api::dto::{
-    api_routes, create_order, typed, ApiHandlers, Bag, CreateOrderRequestWire, Keys, Names,
+    api_routes, create_order, typed, ApiFailure, ApiHandlers, Bag, CreateOrderRequestWire, Keys, Names,
     OrderLinesRequest, OrderLinesRequestWire, Ranges, Rules,
 };
 
@@ -168,5 +168,42 @@ fn main() {
             ("GET", "/{code}/{status}/{day}/{tier}/{amount}/{size}/{type}", 5),
         ]
     );
+    refusals();
     println!("contract holds");
+}
+
+/// What a service of its own makes of a refusal, by `?` from the error of any use case.
+#[derive(Debug, PartialEq)]
+struct Answer(u16, &'static str, String);
+
+impl<E: Into<ApiFailure>> From<E> for Answer {
+    fn from(e: E) -> Self {
+        let refusal = e.into().refusal();
+        Answer(refusal.status, refusal.code, refusal.detail)
+    }
+}
+
+fn refusals() {
+    fn pay(e: domain::PayOrderError) -> Result<(), Answer> {
+        Err(e)?
+    }
+    fn reopen(e: domain::ReopenOrderError) -> Result<(), Answer> {
+        Err(e)?
+    }
+    let rejected = domain::Rejected { condition: "HasTotal", label: "An order of no debt", site: None };
+    let broken = domain::NotEnabled { usecase: "PayOrder", conditions: vec![rejected.clone(), rejected.clone()] };
+    let missing = domain::NotFound { usecase: "PayOrder", entity: "Order", id: "LEAK".into() };
+    let lost = || domain::StoreFailed::new("PayOrder", std::io::Error::other("LEAK"));
+    for (answer, status, code, detail) in [
+        (pay(domain::NotEnabled { usecase: "PayOrder", conditions: vec![] }.into()), 409, "NotEnabled", "not possible in the current state"),
+        (pay(broken.into()), 409, "NotEnabled", "An order of no debt; An order of no debt"),
+        (pay(missing.clone().into()), 404, "NotFound", "no Order has this id"),
+        (pay(rejected.into()), 422, "HasTotal", "An order of no debt"),
+        (pay(lost().into()), 500, "StoreFailed", ""),
+        (reopen(missing.into()), 404, "NotFound", "no Order has this id"),
+        (Err(Answer::from(lost())), 500, "StoreFailed", ""),
+        (Err(Answer::from(domain::InvalidArgument { usecase: "PayOrder", reason: "LEAK" })), 400, "InvalidArgument", "the arguments do not fit together"),
+    ] {
+        assert_eq!(answer, Err(Answer(status, code, detail.into())));
+    }
 }

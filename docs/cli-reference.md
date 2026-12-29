@@ -3375,7 +3375,8 @@ writes (`into_writes`, `Writes()`, `<Type>.writes`), and `commit_writes` / `Comm
   row the call names does not exist) and `StoreFailed` (`usecase` and the store's error as
   `cause`), which only the service's load and commit return: the functions take rows already
   loaded. An HTTP service maps `NotFound` to 404, `NotEnabled` to 409, `Rejected` to 422,
-  `InvalidArgument` to 400, and `StoreFailed` to 500. Rust returns
+  `InvalidArgument` to 400, and `StoreFailed` to 500, as the
+  [`dto` file](./codegen.md#the-dtos-of-an-api) does for it. Rust returns
   `Result<_, <UseCase>Error>` (`NotEnabled`, `NotFound`, `Rejected`, `InvalidArgument`,
   `StoreFailed`, each `std::error::Error`; `StoreFailed::new(usecase, cause)` takes any error
   that converts into `Box<dyn Error + Send + Sync>`, and `source()` returns it, unless the model has a

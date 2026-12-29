@@ -231,6 +231,7 @@ refused.
 | An operation | `CreateOrderContract` | `create_order::{METHOD, PATH, Request, ..}` | `CreateOrderContract` |
 | Path parameters | `CreateOrderPathParams.parse(params)` | `create_order::PathParams` | `ReadCreateOrderPathParams(r.PathValue)`, with an error |
 | The routes | `apiRoutes(handlers)` | `api_routes(ApiHandlers { .. })` | `ApiRoutes(handlers)` |
+| The answer to an error | `apiRefusal(result.error)` | `ApiFailure::from(error).refusal()` | `ApiRefusalOf(err)` |
 | One of several bodies | `CreateOrderContract.response.parse(json)` | the enum `create_order::Response` | `ParseCreateOrderResponseBody(data)` |
 | Needs | `allowImportingTsExtensions` in the tsconfig | `serde` with `derive` | Go 1.27, for `encoding/json/v2` |
 
@@ -265,6 +266,40 @@ for _, route := range api.ApiRoutes(server) {
 ```
 
 `check --code` warns `CodeRoutesUnchecked` when no file of the service calls it.
+
+The file also has the answer to the error of any use case: an `ApiRefusal` of a `status`, a `code` and a
+`detail`, which you put in the body your API sends.
+
+| Case | `status` | `code` | `detail` |
+|---|---|---|---|
+| `NotFound` | 404 | `NotFound` | `no Order has this id` |
+| `NotEnabled` | 409 | `NotEnabled` | the labels of its `conditions`, or `not possible in the current state` |
+| `Rejected` | 422 | the id of the condition | the label of the condition |
+| `InvalidArgument` | 400 | `InvalidArgument` | `the arguments do not fit together` |
+| `StoreFailed` | 500 | `StoreFailed` | empty |
+
+The `detail` is of the model or fixed: it never holds the id of a row, or what the store said, which can be a marked value.
+So log a `StoreFailed` yourself. For another answer, look at the error first. In Rust `ApiFailure` holds the error of any
+use case, so one conversion lets every handler use `?`:
+
+```rust
+impl<E: Into<ApiFailure>> From<E> for Refused {
+    fn from(e: E) -> Self {
+        let failure = e.into();
+        if let ApiFailure::StoreFailed(e) = &failure {
+            if is_email_taken(e) {
+                return Refused::new(409, "EmailTaken", "this email has an account".into());
+            }
+            log(e);
+        }
+        let ApiRefusal { status, code, detail } = failure.refusal();
+        Refused::new(status, code, detail)
+    }
+}
+```
+
+`Refused`, `is_email_taken` and `log` are the service's. A model with no use case that changes a row has no such
+errors, and its file none of this.
 
 In TypeScript each DTO is a [Standard Schema](https://standardschema.dev), so a framework that takes one
 (Hono, tRPC) takes the DTO itself. `encode` and its Rust and Go counterparts check nothing. Prefer `parseJson`: it

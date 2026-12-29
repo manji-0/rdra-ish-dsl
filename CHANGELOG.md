@@ -79,6 +79,11 @@
   command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
   traces, which hold the values themselves, passed it. The coverage statement names the functions with no test,
   also where the tests of a file are skipped or never name the function.
+- The `dto` file has the answer to the error of any use case, a status, a code and a text: `apiRefusal` in TypeScript,
+  `ApiFailure::refusal` in Rust and `ApiRefusalOf` in Go. A service wrote that table by hand, in Rust once for each use
+  case, whose errors are types of their own; `ApiFailure` takes them all by `?`. The text never holds the id of a row or
+  what the store said ([The DTOs of an API](docs/codegen.md#the-dtos-of-an-api)). A DTO named `ApiFailure` or `ApiRefusal` takes a name
+  of the file now, which `codegen` says.
 - `test_database = "postgres:17"` in a `[code.<lang>]` table: `check --code=run` starts that server in Docker for
   the tests and removes it, also after Ctrl-C. Without it and without `TEST_DATABASE_URL`, the check ends with `CodeTestDatabase` in
   seconds; it was a panic after the traces and the build.

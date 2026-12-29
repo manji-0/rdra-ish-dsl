@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"example.com/shop/api"
+	domain "example.com/shop/data"
 )
 
 func main() {
@@ -180,6 +182,24 @@ func main() {
 		mux.ServeHTTP(answer, httptest.NewRequest("DELETE", path, nil))
 		if answer.Body.String() != name {
 			panic(path + " is served by " + answer.Body.String())
+		}
+	}
+	rejected := domain.Rejected{Condition: "HasTotal", Label: "An order of no debt"}
+	missing := &domain.NotFound{UseCase: "PayOrder", Entity: "Order", Id: "LEAK"}
+	for _, c := range []struct {
+		err  error
+		says api.ApiRefusal
+	}{
+		{&domain.PayOrderError{Kind: domain.PayOrderErrorNotEnabled, Err: &domain.NotEnabled{UseCase: "PayOrder"}}, api.ApiRefusal{Status: 409, Code: "NotEnabled", Detail: "not possible in the current state"}},
+		{&domain.NotEnabled{UseCase: "PayOrder", Conditions: []domain.Rejected{rejected, rejected}}, api.ApiRefusal{Status: 409, Code: "NotEnabled", Detail: "An order of no debt; An order of no debt"}},
+		{fmt.Errorf("pay: %w", &domain.PayOrderError{Kind: domain.PayOrderErrorNotFound, Err: missing}), api.ApiRefusal{Status: 404, Code: "NotFound", Detail: "no Order has this id"}},
+		{&domain.PayOrderError{Kind: domain.PayOrderErrorRejected, Err: &rejected}, api.ApiRefusal{Status: 422, Code: "HasTotal", Detail: "An order of no debt"}},
+		{&domain.InvalidArgument{Reason: "LEAK"}, api.ApiRefusal{Status: 400, Code: "InvalidArgument", Detail: "the arguments do not fit together"}},
+		{&domain.ReopenOrderError{Kind: domain.ReopenOrderErrorStoreFailed, Err: &domain.StoreFailed{UseCase: "ReopenOrder", Cause: missing}}, api.ApiRefusal{Status: 500, Code: "StoreFailed"}},
+		{errors.New("LEAK"), api.ApiRefusal{Status: 500, Code: "StoreFailed"}},
+	} {
+		if answer := api.ApiRefusalOf(c.err); answer != c.says {
+			panic(fmt.Sprint(c.err, " is answered ", answer))
 		}
 	}
 	fmt.Println("contract holds")
