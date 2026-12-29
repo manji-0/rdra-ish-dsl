@@ -102,7 +102,7 @@ type $Read<T> = (value: unknown) => domain.Result<T, domain.InvalidValue>;
     (
         "$Object",
         r#"/** The fields of an object from the wire, and what is wrong with them so far. */
-type $Object = Readonly<{ fields: globalThis.ReadonlyMap<string, unknown>; issues: DtoIssue[] }>;
+type $Object = Readonly<{ fields: Readonly<globalThis.Record<string, unknown>>; issues: DtoIssue[] }>;
 
 "#,
     ),
@@ -148,37 +148,62 @@ function $json(text: string): domain.Result<unknown, readonly DtoIssue[]> {
   // The text is JSON, so a string after a brace or a comma of its object is a name. No regular
   // expression: one overflows the stack on a string of some megabytes.
   for (let i = 0; i < text.length; i++) {
-    const char = text[i];
+    const char = text.charCodeAt(i);
     const inside = open[open.length - 1];
-    if (char === '"') {
+    if (char === 34 /* " */) {
       const start = i;
-      for (i++; text[i] !== '"'; i++) {
-        if (text[i] === "\\") {
+      let escaped = false;
+      for (i++; text.charCodeAt(i) !== 34; i++) {
+        if (text.charCodeAt(i) === 92 /* \ */) {
+          escaped = true;
           i++;
         }
       }
       if (name && inside?.names) {
-        const field = globalThis.String(globalThis.JSON.parse(text.slice(start, i + 1)));
+        const field = escaped ? globalThis.String(globalThis.JSON.parse(text.slice(start, i + 1))) : text.slice(start + 1, i);
         inside.at = field;
         if (inside.names.has(field)) {
-          return { ok: false, error: [{ message: "given twice", path: open.map((outer) => outer.at) }] };
+          const path = open.slice(0, 20).map(({ at }) => (typeof at === "number" ? at : $short(at)));
+          return { ok: false, error: [{ message: "given twice", path }] };
         }
         inside.names.add(field);
       }
-    } else if (char === "{") {
+    } else if (char === 123 /* { */) {
       open.push({ names: new globalThis.Set(), at: "" });
-    } else if (char === "[") {
+    } else if (char === 91 /* [ */) {
       open.push({ names: null, at: 0 });
-    } else if (char === "}" || char === "]") {
+    } else if (char === 125 /* } */ || char === 93 /* ] */) {
       open.pop();
-    } else if (char === "," && typeof inside?.at === "number") {
+    } else if (char === 44 /* , */ && typeof inside?.at === "number") {
       inside.at++;
     }
-    if (char === "{" || char === "," || char === ":") {
-      name = char !== ":";
+    if (char === 123 || char === 44 || char === 58 /* : */) {
+      name = char !== 58;
     }
   }
   return { ok: true, value };
+}
+
+"#,
+    ),
+    (
+        "$short(",
+        r#"/** `name`, cut after 100 characters: a request can hold a megabyte of one. */
+function $short(name: string): string {
+  if (name.length <= 100) {
+    return name;
+  }
+  const characters = globalThis.Array.from(name.slice(0, 202));
+  return characters.length > 100 ? `${characters.slice(0, 100).join("")}…` : name;
+}
+
+"#,
+    ),
+    (
+        "$has(",
+        r#"/** Whether the value from the wire has the field itself: a prototype can have one of its name. */
+function $has(object: $Object, name: string): boolean {
+  return globalThis.Object.prototype.hasOwnProperty.call(object.fields, name);
 }
 
 "#,
@@ -209,16 +234,13 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
   if (typeof value !== "object" || value === null || globalThis.Object.prototype.toString.call(value) !== "[object Object]") {
     return { ok: false, error: [{ message: "not an object", path: [] }] };
   }
-  const fields = new globalThis.Map<string, unknown>();
   const issues: DtoIssue[] = [];
-  for (const [name, field] of globalThis.Object.entries(value)) {
-    if (names.includes(name)) {
-      fields.set(name, field);
-    } else if (issues.length < 10) {
-      issues.push({ message: "not a field", path: [name] });
+  for (const name of globalThis.Object.keys(value)) {
+    if (issues.length < 10 && !names.includes(name)) {
+      issues.push({ message: "not a field", path: [$short(name)] });
     }
   }
-  return { ok: true, value: { fields, issues } };
+  return { ok: true, value: { fields: value as $Object["fields"], issues } };
 }
 
 "#,
@@ -226,10 +248,10 @@ function $object(value: unknown, names: readonly string[]): domain.Result<$Objec
     (
         "$field(",
         r#"function $field<T>(object: $Object, name: string, read: $Read<T>): domain.Result<T, domain.InvalidValue> {
-  const value = object.fields.get(name);
+  const value = $has(object, name) ? object.fields[name] : undefined;
   const parsed = $refusedText(value) ?? read(value === 0 ? 0 : value); // -0 becomes 0
   if (!parsed.ok) {
-    object.issues.push({ message: object.fields.has(name) ? parsed.error.reason : "missing", path: [name] });
+    object.issues.push({ message: $has(object, name) ? parsed.error.reason : "missing", path: [name] });
   }
   return parsed;
 }
@@ -250,10 +272,10 @@ function $list<T, Wire>(
   max: number,
   reason: string,
 ): domain.Result<readonly T[], domain.InvalidValue> {
-  const value = object.fields.get(name);
+  const value = $has(object, name) ? object.fields[name] : undefined;
   const wires: readonly unknown[] | null = globalThis.Array.isArray(value) ? value : null;
   if (wires === null || wires.length < min || wires.length > max) {
-    const message = !object.fields.has(name) ? "missing" : wires === null ? "not a list" : reason;
+    const message = !$has(object, name) ? "missing" : wires === null ? "not a list" : reason;
     object.issues.push({ message, path: [name] });
     return $refused("List", message);
   }
@@ -286,7 +308,7 @@ function $optionalList<T, Wire>(
   max: number,
   reason: string,
 ): domain.Result<readonly T[] | null, domain.InvalidValue> {
-  return (object.fields.get(name) ?? null) === null
+  return !$has(object, name) || (object.fields[name] ?? null) === null
     ? { ok: true, value: null }
     : $list(object, name, item, min, max, reason);
 }
@@ -644,6 +666,17 @@ fn read_field(name: &str, read: &str) -> String {
     format!("$field(object.value, {}, {read})", quoted(name))
 }
 
+/// What to call the reader `read` of the field `i` of `of` by. One that calls make is a constant in
+/// `out`, made once and not for each value.
+fn made(of: &str, i: usize, read: String, out: &mut String) -> String {
+    if !read.contains('(') {
+        return read;
+    }
+    let name = format!("${of}_{i}");
+    out.push_str(&format!("const {name} = {read};\n"));
+    name
+}
+
 /// `(value) => { .. }`, which parses an object of `fields`: each its name and what reads it.
 /// The value has to meet `checks` as well: the field of each, why it refuses, and the condition it
 /// refuses on.
@@ -756,14 +789,22 @@ fn print_dto(dto: &DtoDecl, out: &mut String) {
     }
     out.push_str("}>;\n\n");
 
+    let mut readers = String::new();
+    let reads: Vec<String> = (dto.fields.iter().enumerate())
+        .map(|(i, f)| made(n, i, read(f), &mut readers))
+        .collect();
+    if !readers.is_empty() {
+        out.push_str(&readers);
+        out.push('\n');
+    }
     out.push_str(&doc(
         &[format!(
             "Reads {n} from its JSON value with `parse`, or as a Standard Schema. `encode` makes the JSON value, with every field; it checks nothing."
         )],
         "",
     ));
-    let fields: Vec<(&str, String)> = (dto.fields.iter())
-        .map(|f| (f.field.wire.as_str(), read_field(&f.field.wire, &read(f))))
+    let fields: Vec<(&str, String)> = (dto.fields.iter().zip(&reads))
+        .map(|(f, read)| (f.field.wire.as_str(), read_field(&f.field.wire, read)))
         .chain((dto.lists.iter()).map(|l| (l.wire.as_str(), read_list(l))))
         .collect();
     out.push_str(&format!(
@@ -831,20 +872,27 @@ fn print_api(op: &ApiDecl, out: &mut String) {
         } else {
             name.clone()
         };
-        out.push_str(&format!(
-            "}}>;\n\n{}export const {name}: DtoSchema<{name}, {wire}> = $schema<{name}, {wire}>(",
-            doc(&lines, "")
-        ));
-        let fields: Vec<(&str, String)> = (op.path_params.iter())
-            .map(|p| {
+        out.push_str("}>;\n\n");
+        let mut readers = String::new();
+        let fields: Vec<(&str, String)> = (op.path_params.iter().enumerate())
+            .map(|(i, p)| {
                 let read = match &p.typed {
                     None => "$string".to_string(),
                     Some(f) if f.wire == Scalar::Int => format!("$ofDigits({})", read(f)),
                     Some(f) => read(f),
                 };
+                let read = made(&name, i, read, &mut readers);
                 (p.name.as_str(), read_field(&p.name, &read))
             })
             .collect();
+        if !readers.is_empty() {
+            out.push_str(&readers);
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "{}export const {name}: DtoSchema<{name}, {wire}> = $schema<{name}, {wire}>(",
+            doc(&lines, "")
+        ));
         parser(&fields, &[], None, out);
         out.push_str(");\n\n");
         name

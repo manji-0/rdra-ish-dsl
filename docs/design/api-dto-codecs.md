@@ -58,7 +58,10 @@ one is written out.
 
 An error holds no value of a marked field, in any language. `serde`'s own errors quote a value of
 another JSON type, so a marked field in Rust is read by a function that drops it, and Go's
-`DtoError` replaces the errors of `encoding/json/v2`. A name that is not a field is shown.
+`DtoError` replaces the errors of `encoding/json/v2`. A name that is not a field is shown, up to 100
+characters: a request can hold a megabyte of one, and its refusal goes to the client and to logs. In Rust the text is
+`serde`'s own, so the reader cuts what comes before the names `serde` expected at 150 characters, which bounds a value of
+another JSON type too. The path of a field given twice stops at 20 steps in TypeScript.
 
 ## Decisions
 

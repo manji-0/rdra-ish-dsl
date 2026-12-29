@@ -221,13 +221,29 @@ func rdraDecode(data []byte, wire any) error {
 	var syntactic *jsontext.SyntacticError
 	switch {
 	case errors.Is(err, json.ErrUnknownName) && errors.As(err, &semantic):
-		return &DtoError{Field: semantic.JSONPointer.LastToken(), Reason: "not a field"}
+		return &DtoError{Field: rdraShort(semantic.JSONPointer.LastToken()), Reason: "not a field"}
 	case errors.Is(err, jsontext.ErrDuplicateName) && errors.As(err, &syntactic):
-		return &DtoError{Field: rdraPath(syntactic.JSONPointer), Reason: "given twice"}
+		return &DtoError{Field: rdraShort(rdraPath(syntactic.JSONPointer)), Reason: "given twice"}
 	case errors.As(err, &semantic):
 		return &DtoError{Field: semantic.JSONPointer.LastToken(), Reason: "a value of another JSON type"}
 	}
 	return &DtoError{Reason: "not JSON"}
+}
+
+"#,
+    ),
+    (
+        "rdraShort(",
+        r#"// rdraShort is name, cut after 100 characters: a request can hold a megabyte of one.
+func rdraShort(name string) string {
+	size := 0
+	for at := range name {
+		if size == 100 {
+			return name[:at] + "…"
+		}
+		size++
+	}
+	return name
 }
 
 "#,
