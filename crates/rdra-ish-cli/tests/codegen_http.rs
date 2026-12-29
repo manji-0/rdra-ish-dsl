@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::Ordering;
 
 #[path = "common/output.rs"]
 mod output;
@@ -150,19 +151,16 @@ fn a_mistake_in_a_handler_fails_the_run() {
         all.contains(" refused and 6 without a caller, through 7 APIs"),
         "{all}"
     );
-    assert!(
-        all.contains("one value in every call that runs, so a handler that ignores it passes: "),
-        "{all}"
-    );
+    assert!(!all.contains("so a handler that"), "{all}");
 
     // Each mistake, the API it is reported for, and what the report says.
-    for (fault, api, says) in [
+    let faults = [
         (
             "price_and_stock_swapped",
             "AddShowApi",
             "but in the new Show, Show.price is",
         ),
-        ("close_opens", "CloseSalesApi", "is answered 200"),
+        ("close_opens", "CloseSalesApi", "is answered 409"),
         (
             "note_dropped",
             "PlaceOrderApi",
@@ -173,14 +171,21 @@ fn a_mistake_in_a_handler_fails_the_run() {
         (
             "pay_cancels",
             "PayApi",
-            "the model refuses the call: 422, InTime",
+            "Order.status is Cancelled, and the model has paid",
         ),
         ("pay_error_200", "PayApi", "is answered 200"),
         (
             "quantity_1",
             "PlaceOrderApi",
-            "Order.quantity is 1, and the model has 2",
+            "Order.quantity is 1, and the model has 3",
         ),
+        ("title_fixed", "AddShowApi", "Show.title is \"s\""),
+        (
+            "email_fixed",
+            "RegisterApi",
+            "Account.email is another value",
+        ),
+        ("cents_dropped", "AddShowApi", "and the model has 3.25"),
         ("any_order", "PayApi", "/orders/101/pay"),
         ("any_account", "PlaceOrderApi", "Order.account_id is"),
         (
@@ -190,7 +195,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
         ),
         (
             "note_marked",
-            "PlaceOrderApi",
+            "PayApi",
             "Order.note is null, and `note` of the body is ?",
         ),
         ("another_id", "CancelApi", "and `id` of the body is 999"),
@@ -206,7 +211,8 @@ fn a_mistake_in_a_handler_fails_the_run() {
         ),
         ("anyone", "CancelApi", "is answered 200"),
         ("two_lines", "PayApi", "is answered 500 one line another"),
-    ] {
+    ];
+    let finds = |(fault, api, says): (&str, &str, &str)| {
         let (ok, all) = rdra(&dir, &check, fault);
         assert!(!ok, "{fault} passes: {all}");
         assert!(all.contains("error[CodeConformance]"), "{fault}: {all}");
@@ -214,7 +220,18 @@ fn a_mistake_in_a_handler_fails_the_run() {
         let line =
             (finding.lines()).find(|l| l.trim_start().starts_with(&format!("http: {api}: ")));
         assert!(line.is_some_and(|l| l.contains(says)), "{fault}: {finding}");
-    }
+    };
+    // The service is built once, above.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(fault) = faults.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    finds(*fault);
+                }
+            });
+        }
+    });
 
     // Every API that answers so is named, whatever lines its answer has.
     let (_, all) = rdra(&dir, &check, "two_lines");

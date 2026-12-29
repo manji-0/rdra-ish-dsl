@@ -11,6 +11,7 @@ mod plan;
 pub mod rust;
 #[cfg(test)]
 mod tests;
+mod vary;
 mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -166,6 +167,7 @@ pub fn cases(
     let mut constant = Vec::new();
     let mut never_run = Vec::new();
     let mut alone = Vec::new();
+    let mut swapped = Vec::new();
     let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
     let (mut at_clock, mut capped) = (0, 0);
     for api in &boundary.apis {
@@ -182,8 +184,12 @@ pub fn cases(
         let mut found: Vec<(Step<'_>, Case, String)> = Vec::new();
         let mut why_not = BTreeSet::new();
         let of_api = |s: &&Step<'_>| s.method.action == plan.method.action;
-        for (n, step) in steps.iter().filter(of_api).enumerate() {
-            let step = walk::beside(model, &machine, step, n % 2 == 0);
+        let calls: Vec<&Step<'_>> = steps.iter().filter(of_api).collect();
+        // First, so that it is one of those kept.
+        let varied = vary::varied(model, &machine, &plan, &calls);
+        let traced = (calls.iter().enumerate())
+            .map(|(n, step)| walk::beside(model, &machine, step, n % 2 == 0));
+        for step in varied.into_iter().chain(traced) {
             match case(model, &machine, &plan, &step) {
                 Ok(case) => {
                     let mut text = String::new();
@@ -242,11 +248,18 @@ pub fn cases(
         let named = &machine.fns(plan.method)[0].rows;
         let mut beside = vec![false; named.len()];
         let before = out.runs;
+        let places = places(&machine, &plan);
+        let mut alike: BTreeSet<(usize, usize)> = (0..places.len())
+            .flat_map(|b| (0..b).map(move |a| (a, b)))
+            .filter(|(a, b)| places[*a].2 == places[*b].2)
+            .collect();
         for i in kept {
             let (step, case, text) = &found[i];
             at_clock += usize::from(case.clock);
             if matches!(case.answer, Answer::Runs(_)) {
                 out.runs += 1;
+                let text = |i: usize| part_text(&machine, &plan, &step.args, places[i].1);
+                alike.retain(|(a, b)| text(*a) == text(*b));
                 for r in &step.beside {
                     beside[*r] = true;
                 }
@@ -276,6 +289,10 @@ pub fn cases(
                 .filter(|((_, v), at)| v.len() == 1 && !told(at));
             constant.extend(same.map(|((f, _), _)| format!("{}.{}", dto.id, f.field.wire)));
         }
+        let pairs = (0..places.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
+        for (a, b) in pairs.filter(|pair| alike.contains(pair)) {
+            swapped.push(format!("{} and {}", places[a].0, places[b].0));
+        }
     }
     let uncalled = (out.uncalled.iter()).map(|(api, why)| format!("no call of {api}: {why}"));
     let mut lines: Vec<String> = uncalled.collect();
@@ -301,6 +318,12 @@ pub fn cases(
         lines.push(format!(
             "one value in every call that runs, so a handler that ignores it passes: {}",
             constant.join(", ")
+        ));
+    }
+    if !swapped.is_empty() {
+        lines.push(format!(
+            "the same value in both in every call that runs, so a handler that swaps them passes: {}",
+            swapped.join(", ")
         ));
     }
     if !unsaid.is_empty() {
@@ -577,6 +600,31 @@ fn part_text(
         true => args[i].split(',').nth(part).unwrap_or_default().to_string(),
         false => args[i].clone(),
     }
+}
+
+/// What a request carries: per field and parameter its name, the part of an argument it is, and
+/// its type as the wire has it.
+fn places(machine: &Machine<'_>, plan: &Plan<'_>) -> Vec<(String, plan::Part, Scalar)> {
+    let params = (plan.api.path_params.iter().zip(&plan.params)).map(|(param, at)| {
+        let ty = machine.domain.scalar(part_type(machine, plan, *at));
+        (
+            format!("{}.{}", plan.api.id, param.name),
+            *at,
+            ty.unwrap_or(Scalar::String),
+        )
+    });
+    let fields = plan.request.into_iter().flat_map(|dto| {
+        (dto.fields.iter().zip(&plan.fields)).filter_map(|(field, at)| {
+            // An enum refuses the value of another, and two Bools take turns in the traces.
+            let of_enum = matches!(field.field.ty, FieldType::Enum(_));
+            (!of_enum).then_some((
+                format!("{}.{}", dto.id, field.field.wire),
+                (*at)?,
+                field.wire,
+            ))
+        })
+    });
+    params.chain(fields).collect()
 }
 
 /// Whether the DTO and the path take every value of the request.

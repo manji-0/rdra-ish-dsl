@@ -1367,8 +1367,12 @@ and `codegen --code` prints the same lines:
   http: 498 calls that run, 213 refused and 6 without a caller, through 7 APIs
     no call of KeepApi: add maps_field(KeepApi.id, Booking.id)
     only refused calls, so a handler that refuses each passes: LeaveApi
-    one value in every call that runs, so a handler that ignores it passes: AddShowRequest.title
+    one value in every call that runs, so a handler that ignores it passes: RoomRequest.floor
 ```
+
+For each API one more call holds values unlike each other and unlike the ones of the traces, such as `3.25` for a price, and two
+different rows where the use case takes two of one entity. So a field that the handler ignores, rounds or swaps shows. Where no
+such call runs, the lines name the fields that hold one value, or the same one.
 
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 

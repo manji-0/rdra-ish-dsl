@@ -4,7 +4,7 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: steps 1 and 2 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+Status: steps 1 to 3 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
 settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
@@ -152,8 +152,9 @@ DTO refuses has the code `request`, so a framework that answers it with 422 is o
 The traces use the smallest values that reach each pattern, so two fields often hold the same one, and a field that is
 ignored goes unseen. The HTTP check needs, for each API, one call that runs in which every field of the request holds a value unlike
 the default and unlike the other fields of its type. The model has to say what such a call does.
-`codegen --replay` already follows a call with values of the caller's own through the model, and is the first
-thing to try. Until this works, the statement of a run has to say that an ignored field can pass.
+The generated functions, run on whole rows, say it: `http/vary.rs` starts from a call of the traces that runs, and changes one
+value after the other to one that the call still runs with. Where it finds none, the statement of the run says that an ignored
+field can pass.
 
 ## What it does not show
 
@@ -178,7 +179,7 @@ Each step is a pull request that is useful by itself.
 1. Rust: requests from the traces, the status and the rows. The prototype found 7 of the 10 mistakes with these.
    Done: the generated check finds 8 in the ticket service of its test, whose traces order two tickets in some calls.
 2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
-3. Values that differ, for the tenth.
+3. Values that differ, for the tenth. Done.
 4. Requests with several rows.
 5. TypeScript and Go.
 

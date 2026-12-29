@@ -176,7 +176,7 @@ fn a_call_becomes_a_request() {
     let cases = cases_from(BOOKING);
     let text = &cases.text;
     // The value of the service's own, `ref`, may be null; the time a booking ends is not.
-    let booked = case_with(text, "BookApi POST /bookings Guest", "C");
+    let booked = case_with(text, r#""kind": "day""#, "C");
     assert!(
         booked.contains(r#""kind": "day", "memo": null}"#),
         "{booked}"
@@ -448,5 +448,48 @@ invokes(Take, TakeApi)
     assert!(
         line.is_some_and(|l| l.contains(", 3, &[1, 0], ")),
         "{line:?}"
+    );
+}
+
+/// Two fields of a type hold values of their own in one call at least, and so do the two rows of
+/// one entity that a call names.
+#[test]
+fn a_call_has_values_unlike_each_other() {
+    let cases = cases_from(BOOKING);
+    let covers = cases.coverage.join("\n");
+    assert!(!covers.contains("so a handler that"), "{covers}");
+    let moves = format!(
+        "{BOOKING}{}",
+        r#"
+entity Move "Move" { id: Int @pk @generated(identity) low: Int @range(1..1) high: Int @range(1..1) }
+relate(Move, Room, N:1).role(from)
+relate(Move, Room, N:1).role(to)
+usecase MoveOver "Move over"
+performs(Guest, MoveOver)
+creates(MoveOver, Move)
+chooses(MoveOver, Move.low)
+chooses(MoveOver, Move.high)
+dto MoveRequest "Move" { from: String to: String low: Int high: Int }
+api MoveApi "Move" method POST path "/moves"
+request(MoveApi, MoveRequest)
+maps_field(MoveRequest.from, Move.from_code)
+maps_field(MoveRequest.to, Move.to_code)
+maps_field(MoveRequest.low, Move.low)
+maps_field(MoveRequest.high, Move.high)
+invokes(MoveOver, MoveApi)
+"#
+    );
+    let cases = cases_from(&moves);
+    let apart = (cases.text.split("\nH MoveApi").skip(1)).any(|case| {
+        let body = case.lines().find_map(|l| l.strip_prefix("B ")).unwrap();
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        case.contains("\nC") && body["from"] != body["to"]
+    });
+    assert!(apart, "{}", cases.text);
+    // These two have one value each.
+    let covers = cases.coverage.join("\n");
+    assert!(
+        covers.contains("swaps them passes: MoveRequest.low and MoveRequest.high"),
+        "{covers}"
     );
 }
