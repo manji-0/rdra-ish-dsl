@@ -1325,8 +1325,8 @@ pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
 | Field | What it holds |
 |---|---|
 | `api`, `method`, `path`, `body` | The request, with the body as JSON text |
-| `caller` | The actor that performs the use case. Add what says who that is |
-| `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account` |
+| `caller` | The actor that performs the use case. Add what says who that is. None in the request that tries the API without a caller |
+| `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account`. Empty without a caller |
 | `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
 | `now` | The time the times of the rows are told from |
 
@@ -1336,12 +1336,19 @@ The answer has to be:
 
 | The call | Status | The rows |
 |---|---|---|
+| It has no caller, and the API has an `auth` other than `none` | 401 or 403 | Unchanged |
 | The DTO, or a parameter of the path, refuses a value | 400 | Unchanged |
 | The model refuses it | The one of [the refusal](./codegen.md#the-dtos-of-an-api): 404, 409 or 422 | Unchanged |
 | The model runs it | 200 to 299 | The model's. A column that the service fills itself, such as an id or a total, is compared by null or not null alone, and one with `@on_update` or `@version` not at all |
 
+The body of a call that runs has to be the DTO of the `response`. Each field that `maps_field` ties to a column has to equal the
+stored value of the row the call creates, changes or deletes, the values the service fills itself too: the new id, the total.
+A field the DTO does not mark `@null` has to be there, and a `Money` or `Decimal` has to be a text, as in
+[the DTO](./codegen.md#the-dtos-of-an-api). Two times are equal when they are of the same second. A field with no
+`maps_field`, of another type than its column, or of a row that the call does not take, is named in the coverage and not compared.
+
 Where the service answers a refusal with another status on purpose, say so in `status` of the same file. The code of a
-value the DTO refuses is `request`:
+value the DTO refuses is `request`, and that of a request without a caller `caller`:
 
 ```rust
 pub fn status(refusal: &ApiRefusal) -> u16 {
@@ -1357,7 +1364,7 @@ column the use case takes. The check does not match equal names. An API it canno
 and `codegen --code` prints the same lines:
 
 ```text
-  http: 498 calls that run and 213 refused, through 7 APIs
+  http: 498 calls that run, 213 refused and 6 without a caller, through 7 APIs
     no call of KeepApi: add maps_field(KeepApi.id, Booking.id)
     only refused calls, so a handler that refuses each passes: LeaveApi
     one value in every call that runs, so a handler that ignores it passes: AddShowRequest.title
@@ -1374,8 +1381,10 @@ It calls an API that exactly one use case `invokes`. These calls are not sent, a
 
 Where no API can be called, the run says so in the warning `CodeHttpUncalled`, and with `--deny-incomplete` it fails.
 
-A pass says nothing yet of the bodies of the responses, of a call without a caller, or of a request with several lines
-([the design](./design/http-check.md)). The calls are in `<traces>_http.txt` beside the traces, a generated file
+Each API with an `auth` other than `none` gets one call again without a caller. An API with no `auth` in the model does not, and
+the coverage names it.
+
+A pass says nothing yet of a request with several lines, or of the body of a refusal ([the design](./design/http-check.md)). The calls are in `<traces>_http.txt` beside the traces, a generated file
 that `fresh` compares.
 
 #### Generated stores

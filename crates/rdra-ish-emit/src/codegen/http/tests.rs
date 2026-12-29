@@ -4,11 +4,17 @@ use std::sync::atomic::Ordering;
 use rdra_ish_core::build_model;
 use rdra_ish_syntax::parse;
 
-use super::super::{generate_all, Ceilings, CheckRun, CheckStatus, Lang, Options};
+use super::super::{generate_all, Ceilings, CheckRun, CheckStatus, Generated, Lang, Options};
 use super::*;
 
 /// The cases of `model`, from traces whose BFS stops at `states`.
 fn cases_of(model: &SemanticModel, states: usize) -> Option<Cases> {
+    let generated = generated(model, states, false)?;
+    let traces = generated.traces?.text;
+    Some(cases(model, &generated.domain, &traces, &[]))
+}
+
+fn generated(model: &SemanticModel, states: usize, http: bool) -> Option<Generated> {
     let options = Options {
         lang: Lang::Rust,
         package: "domain".to_string(),
@@ -25,12 +31,10 @@ fn cases_of(model: &SemanticModel, states: usize) -> Option<Cases> {
         serde: false,
         asynchronous: false,
         skeletons: false,
-        http: false,
+        http,
         ceilings: Ceilings::default(),
     };
-    let generated = generate_all(model, &options, &|_| None).ok()?;
-    let traces = generated.traces?.text;
-    Some(cases(model, &generated.domain, &traces, &[]))
+    generate_all(model, &options, &|_| None).ok()
 }
 
 fn cases_from(src: &str) -> Cases {
@@ -352,4 +356,97 @@ fn a_row_is_told_from_the_day_of_its_call() {
     assert_eq!(day("2028-03-01"), Some(365 + 365 + 31 + 29));
     assert_eq!(day("s"), None);
     assert_eq!(encoded("a/b c%é"), "a%2Fb%20c%25%C3%A9");
+}
+
+#[test]
+fn a_response_is_compared_with_the_row_it_is_about() {
+    let answered = BOOKING.replace(
+        "invokes(AddRoom, AddRoomApi)",
+        r#"dto BookResponse "Booked" { id: Int kind: Kind memo: String(1..40) @null hint: String }
+dto KeepResponse "Kept" { id: Int size: Int room: String }
+response(BookApi, BookResponse)
+response(KeepApi, KeepResponse)
+maps_field(BookResponse.id, Booking.id)
+maps_field(BookResponse.kind, Booking.kind)
+maps_field(BookResponse.memo, Booking.memo)
+maps_field(KeepResponse.id, Booking.id)
+maps_field(KeepResponse.size, Booking.size)
+maps_field(KeepResponse.room, Room.code)
+invokes(AddRoom, AddRoomApi)"#,
+    );
+    let answered = answered.replace(
+        "path \"/bookings/{id}/keep\"",
+        "path \"/bookings/{id}/keep\" auth bearer",
+    );
+    let cases = cases_from(&answered);
+    let booked = case_with(&cases.text, "BookApi", "C");
+    assert!(
+        booked.contains("\nA Booking + id=0n kind=3s memo=4s?\nC"),
+        "{booked}"
+    );
+    let kept = case_with(&cases.text, "KeepApi POST", "C");
+    let id = kept.split(['/', ' ']).nth(4).unwrap();
+    assert!(
+        kept.contains(&format!("\nA Booking {id} id=0n size=2n\nC")),
+        "{kept}"
+    );
+    // The room is not a row of the call, and nothing says what the hint is.
+    let covers = cases.coverage.join("\n");
+    assert!(
+        covers.contains(": BookResponse.hint, KeepResponse.room"),
+        "{covers}"
+    );
+    let nobody = case_with(&cases.text, "KeepApi", "X caller");
+    assert!(nobody.contains("/keep ~\n"), "{nobody}");
+    assert_eq!(cases.callerless, 1);
+    assert!(
+        covers.contains("no actor for it, or each call needs the clock: AddRoomApi, BookApi"),
+        "{covers}"
+    );
+}
+
+/// A key over several columns names its row by them in the order of the key, whatever the order
+/// of the columns is.
+#[test]
+fn a_row_with_a_key_over_two_columns_is_found_by_it() {
+    let seats = format!(
+        "{BOOKING}{}",
+        r#"
+entity Seat "Seat" { no: Int @pk(code, no) code: Int taken: Bool @default(false) }
+usecase AddSeat "Add a seat"
+usecase Take "Take"
+performs(Clerk, AddSeat)
+performs(Guest, Take)
+creates(AddSeat, Seat)
+chooses(AddSeat, Seat.no)
+chooses(AddSeat, Seat.code)
+updates(Take, Seat)
+sets(Take, Seat.taken == true)
+dto SeatResponse "Seat" { code: Int no: Int taken: Bool }
+api TakeApi "Take" method POST path "/seats/{code}/{no}/take"
+maps_field(TakeApi.code, Seat.code)
+maps_field(TakeApi.no, Seat.no)
+maps_field(SeatResponse.code, Seat.code)
+maps_field(SeatResponse.no, Seat.no)
+maps_field(SeatResponse.taken, Seat.taken)
+response(TakeApi, SeatResponse)
+invokes(Take, TakeApi)
+"#
+    );
+    let taken = cases_from(&seats).text;
+    let taken = case_with(&taken, "TakeApi", "C");
+    // The seat the call names, and the one beside it, whose code differs.
+    assert!(taken.contains("/seats/201/201/take"), "{taken}");
+    assert!(taken.contains("\nR Seat 201 206 false\n"), "{taken}");
+    assert!(
+        taken.contains("\nA Seat 201,201 code=1n no=0n taken=2n\n"),
+        "{taken}"
+    );
+    let (ast, _) = parse(&seats);
+    let harness = generated(&build_model(&ast).0, 64, true).unwrap();
+    let line = (harness.code.lines()).find(|l| l.contains("(&before.seat, &after.seat"));
+    assert!(
+        line.is_some_and(|l| l.contains(", 3, &[1, 0], ")),
+        "{line:?}"
+    );
 }

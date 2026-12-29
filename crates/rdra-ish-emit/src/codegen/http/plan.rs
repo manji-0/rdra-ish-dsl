@@ -8,6 +8,7 @@ use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoDecl};
 use super::super::ir::{
     ArgCheck, Assigned, DomainModel, FnDecl, OutKind, PortDecl, PortMethod, RowParam,
 };
+use super::answer::{self, Said};
 use super::is_row_type;
 
 /// What the check does with an argument.
@@ -51,6 +52,10 @@ pub(super) struct Plan<'a> {
     pub params: Vec<Part>,
     /// The first actor that performs the use case.
     pub caller: Option<String>,
+    /// What the body of the response says of the rows.
+    pub said: Vec<Said>,
+    /// The fields of the response that the check does not compare.
+    pub unsaid: Vec<String>,
 }
 
 /// The first of what keeps an API from being called, and the fields of its request that the check
@@ -283,6 +288,7 @@ fn plan_api<'a>(
         .and_then(|c| c.caller.as_ref())
         .and_then(|c| c.actors.first())
         .map(|i| domain.capabilities[*i].actor.clone());
+    let (said, unsaid) = answer::said(model, domain, port, boundary, api, &fns);
     Ok(Plan {
         api,
         method,
@@ -291,6 +297,8 @@ fn plan_api<'a>(
         fields,
         params,
         caller,
+        said,
+        unsaid,
     })
 }
 
