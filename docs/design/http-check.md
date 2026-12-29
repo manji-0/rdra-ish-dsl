@@ -9,7 +9,7 @@ Status: proposal (2026-12-29). A prototype ran against one service; nothing is i
 ## Summary
 
 `check --code=run` calls the functions of the use cases. It does not call the HTTP handlers in front of
-them, and in a generated service these are most of the code written by hand. A handler that passes two
+them, which are about half of the code written by hand in the service this was tried on. A handler that passes two
 arguments the wrong way round, or answers 200 for a refused call, passes today.
 
 The proposal is to send the calls of the traces through the handlers:
@@ -24,31 +24,38 @@ expected answers are generated.
 ## What the prototype showed
 
 The prototype is a script that read the traces of a ticket service (Rust, axum, sqlx, PostgreSQL; 8 of its 11
-use cases that change rows have an API) and sent them to the running service.
+use cases that change rows have an API) and sent them over a socket to the running service. It seeded the tables with SQL.
 
 | | |
 |---|---|
 | Different calls that have an API | 372: 243 that the model runs, 129 that it refuses |
 | Time for all of them, one at a time | 2 s |
-| Correct service reported as wrong | 0, once a value the DTO refuses is expected as 400 (10 calls) |
+| Correct service reported as wrong | 0 |
 
 Ten mistakes were then planted in the handlers, one at a time:
 
-| Mistake | Found by |
+| Mistake | First found by |
 |---|---|
 | The price and the stock change places | the rows |
-| Closing the sales opens them | status and rows |
+| Closing the sales opens them | the status |
 | The note of the request is dropped | the rows |
 | A row that is not there is answered 500 | the status |
 | Every error is answered 400 | the status |
-| Paying cancels the order | the rows |
+| Paying cancels the order | the status of a refused call, the rows of one that runs |
 | An error of paying is answered 200 | the status |
 | The response has a total of 0 | the body, by `maps_field` |
-| An organizer's API takes a call of anyone | a call with no caller |
+| The organizer's APIs take a call of anyone | a call with no caller |
 | The quantity of the request is read as 1 | **not found**: the traces order one ticket in every call |
 
-The last two rows of checks, of the body and of the caller, were added after a first run missed those mistakes. The quantity needs
+The checks of the body and of the caller were added after a first run missed their mistakes. The quantity needs
 [values that differ](#values-that-differ), which the prototype did not try.
+
+A person wrote the requests of the prototype, one line for each use case. The rules [below](#from-a-call-to-a-request) make the same requests from
+the model once it says more: the ticket model lacked four `maps_field` lines (such as `PlaceOrderRequest.note` to `Order.note`)
+and the `auth` of its APIs. With them it passes `check`. The generator itself is not written.
+
+A second experiment called the service's router in the process of a Rust test, over the test database that the traces use:
+1,000 times `seed`, a payment through the router and `snapshot` took 2 s in a debug build, each with the right answer.
 
 ## Design
 
@@ -68,16 +75,21 @@ it has to empty the tables of a database that somebody named, and it needs a sec
 `codegen --code` writes once. It has one function to fill in:
 
 ```rust
-/// Gives a request of the model to the service's router. `caller` is the actor of the use case, or `None`
-/// for a call that has to be refused; `rows` is what the store holds.
-pub async fn send(db: &Database, request: HttpRequest, caller: Option<Actor>, rows: &StoreSnapshot) -> HttpResponse {
-    todo!("build the router over db, add the headers of the caller, and call it")
+/// Gives a request of the model to the service's router.
+pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
+    todo!("build the router over db, add the headers of request.caller, and call it")
 }
 ```
 
-`HttpRequest` is a method, a path and the text of a body, and `HttpResponse` a status and the text of a body, so the
-generated code names no framework. `rows` is there for a caller who has to be somebody: the ticket service lets the
-member who placed an order pay for it, and the model does not say so.
+| `HttpRequest` has | For |
+|---|---|
+| `method`, `path`, `body` | the request, the body as text |
+| `caller` | the actor of the use case; none for a call that has to be refused |
+| `left` | the inputs of the use case that the request has no place for, by name: `account_id` of `PlaceOrder`, which the ticket service takes from the session |
+| `rows` | what the store holds: the ticket service lets only the member who placed an order pay for it, which the model does not say |
+| `now` | the time the model has, for a service with a clock that a test can set |
+
+`HttpResponse` is a status and the text of a body, so the generated code names no framework.
 
 ### From a call to a request
 
@@ -88,22 +100,42 @@ from one of these:
 |---|---|
 | A column that `maps_field` ties to a field of the request DTO | that field |
 | A column or key tied to a parameter of the path | the path |
-| `now` | nowhere: the service reads its clock, so the times of the seeded rows move by the time between the two |
+| `now` | `now`, and the times of the seeded rows move by the time between the model's clock and the real one |
+| A key of a row that exists, with no place in the request | `left` |
 | Any other: a new id, an amount the service computes | nowhere: it is the service's own |
 
+A field of a request DTO that no `maps_field` ties to a column has no value to send. Where it cannot be null, the API gets no
+call, and the run prints the line to add, such as `maps_field(AddShowRequest.title, Show.title)`. It does not guess from equal names: a wrong
+guess would report a correct service as wrong. A field that can be null is left out, and the run names it as not compared.
+
 The columns that the use case sets from a value of the service's own are compared by null or not null alone, and so are
-the columns computed from them. A new row is found by not having been there before. A refused call whose refusal
-depends on such a value is not sent. The coverage statement counts the calls that were not sent, by reason, and names each API
-that has no call.
+the columns computed from them. A new row is found by not having been there before.
+
+Two kinds of call are not sent:
+
+- One whose refusal depends on a value of the service's own.
+- One that has a time equal to `now` under `>=`, `<`, `==` or `!=`, unless the service sets its clock to `now`. Some milliseconds pass before the
+  service reads its clock, and these comparisons change their answer then; `>` and `<=` keep it.
+
+The coverage statement counts them by reason, and names each API that has no call.
 
 ### What the answer has to be
 
-| The model says | Status | And |
+The first row that fits decides:
+
+| The call | Status | And |
 |---|---|---|
-| It runs | 2xx | the rows are the model's; each field of the response that `maps_field` ties to a column equals the stored one |
-| It refuses | the one of [the refusal](../codegen.md#the-dtos-of-an-api) | the rows are unchanged |
 | The DTO refuses a value of the request | 400 | the rows are unchanged |
-| It runs, sent with no caller, where an actor performs it | 401 or 403 | the rows are unchanged |
+| It has no caller, and the API has an `auth` other than `none` | 401 or 403 | the rows are unchanged |
+| The model refuses it with one kind | the one of [the refusal](../codegen.md#the-dtos-of-an-api) | the rows are unchanged |
+| The model refuses it with any kind | 400 to 499 | the rows are unchanged |
+| The model runs it | 200 to 299 | the rows are the model's; each field of the response that `maps_field` ties to a column equals the stored one |
+
+What the DTO refuses is known from its type, its `@range`, length and `@format` and those of the column it maps to, which the
+generator has for the readers. All ten such calls of the ticket service were predicted this way.
+
+The `auth` of an API decides whether it needs a caller, not the actor of its use case: a member registers without being signed in.
+An API with no `auth` is not tried without a caller, and the run names it.
 
 A service that answers with another status on purpose, such as 404 for an order that is somebody else's, says so in
 the same file: a function from the `ApiRefusal` to the status, which returns the generated one unless it is edited.
@@ -124,21 +156,21 @@ thing to try. Until this works, the statement of a run has to say that an ignore
 - **Workers.** A use case with no API is still tested by its function alone.
 - **Rules that the model does not have,** such as whose order it is.
 - **What a socket adds:** limits of a body, timeouts, and calls at the same time. The test database has one
-  connection, so a handler that holds two at once waits for ever; the test stops it after a time and says so.
+  connection, so a handler that needs a second one while it holds the first fails when the pool's wait ends.
 
 ## Relation to the stream of cases
 
 [Conformance stream](./conformance-stream.md) ([#590](https://github.com/manji-0/rdra-ish-dsl/issues/590)) changes how cases reach the
 harness, to lift the cap of the traces. This proposal changes what the harness calls. Neither needs the other. Both read the same records,
-so a stream would feed the HTTP check as it is.
+so a stream could feed the HTTP check too.
 
 ## Steps
 
 Each step is a pull request that is useful by itself.
 
-1. Rust: requests from the traces, the status and the rows. It finds 7 of the 10 mistakes.
-2. The body and the call with no caller. It finds 9.
-3. Values that differ. It should find the tenth.
+1. Rust: requests from the traces, the status and the rows. The prototype found 7 of the 10 mistakes with these.
+2. The body and the call with no caller, which found two more.
+3. Values that differ, for the tenth.
 4. Requests with several rows.
 5. TypeScript and Go.
 
@@ -153,7 +185,9 @@ Each step plants its mistakes in a generated service in a test, and the ticket s
 ## Decisions for the owner
 
 1. **In the process of the test, or a server at a URL?** Recommended: in the process. It empties temporary tables alone,
-   and needs no server to be started.
+   needs no server to be started, and worked in the second experiment.
 2. **Off unless `http_test` is set?** Recommended: yes. The file holds a function that the service has to fill in, and a project without it keeps
    passing.
-3. **Rust alone first?** Recommended: yes, to step 4, since the ticket service is there to try it on.
+3. **Ask for a `maps_field` line where a request field has none, or match equal names?** Recommended: ask. A project may have some lines to
+   add before every API is tried, and the run prints each.
+4. **Rust alone first?** Recommended: yes, to step 4, since the ticket service is there to try it on.
