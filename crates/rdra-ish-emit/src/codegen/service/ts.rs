@@ -180,8 +180,9 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
     for f in &e.finders {
         out.push(Member::new(
             &format!(
-                "Every row whose `{}` is the value. Hold them until the transaction ends.",
-                f.wire
+                "Every row whose `{}` is the value. Hold them until the transaction ends.{}",
+                f.wire,
+                e.left_out_doc(f)
             ),
             &finder(&f.wire),
             &[("value", super::super::ts::field_type(&f.ty))],
@@ -1251,22 +1252,54 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
                 } else {
                     format!("(s, r) => {at}.{}({v})", finder(&f.wire))
                 };
+                let left_out = e.left_out(f);
+                let compare = |state: &str, row: &str, op: &str| {
+                    let tag = e.sum.map_or(String::new(), |sum| property(&sum.tag.wire));
+                    format!("{row}.{tag} {op} {}", string_literal(state))
+                };
+                let is = |state: &str, row: &str| compare(state, row, "===");
+                // A store may leave these rows out, or not.
+                let counts = |row: &str| {
+                    let each = (left_out.iter()).map(|s| compare(s, row, "!=="));
+                    each.collect::<Vec<_>>().join(" && ")
+                };
                 let many = match e.lookups.iter().any(|l| l.wire == f.wire) {
                     true => {
-                        let values = match f.nullable {
-                            true => format!("rs.flatMap((r) => ({v} === null ? [] : [{v}]))"),
-                            false => format!("rs.map((r) => {v})"),
+                        let null = f.nullable.then(|| format!("{v} === null"));
+                        let out = (left_out.iter()).map(|s| is(s, "r"));
+                        let none: Vec<String> = null.into_iter().chain(out).collect();
+                        let values = match none.as_slice() {
+                            [] => format!("rs.map((r) => {v})"),
+                            none => format!("rs.flatMap((r) => ({} ? [] : [{v}]))", none.join(" || ")),
                         };
-                        format!(
-                            ", findMany: async (s, rs) => {at}.{}Many?.({values})",
-                            finder(&f.wire)
-                        )
+                        let call = format!("{at}.{}Many?.({values})", finder(&f.wire));
+                        match left_out.is_empty() {
+                            true => format!(", findMany: async (s, rs) => {call}"),
+                            false => format!(
+                                ", findMany: async (s, rs) => {{ const found = await {call}; return found?.ok ? {{ ok: true, value: found.value.filter((f) => {}) }} : found; }}",
+                                counts("f")
+                            ),
+                        }
                     }
                     false => String::new(),
                 };
+                if left_out.is_empty() {
+                    return format!(
+                        "{{ name: {}, value: (r) => {v}, find: {find}{many} }}",
+                        string_literal(&finder(&f.wire))
+                    );
+                }
                 format!(
-                    "{{ name: {}, value: (r) => {v}, find: {find}{many} }}",
-                    string_literal(&finder(&f.wire))
+                    "{{ name: {}, value: (r) => ({} ? {v} : null), find: async (s, r) => {{ {}const found = await {at}.{}({v}); return found.ok ? {{ ok: true, value: found.value.filter((f) => {}) }} : found; }}{many} }}",
+                    string_literal(&finder(&f.wire)),
+                    counts("r"),
+                    if f.nullable {
+                        format!("if ({v} === null) return {{ ok: true, value: [] }}; ")
+                    } else {
+                        String::new()
+                    },
+                    finder(&f.wire),
+                    counts("f")
                 )
             })
             .collect();

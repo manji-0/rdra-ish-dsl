@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use rdra_ish_core::model::UUID_LENGTH;
 
-use super::super::super::ir::{DomainModel, Issue, Scalar};
+use super::super::super::ir::{DomainModel, Field, Issue, Scalar};
 use super::super::batch::Batch;
 use super::super::{EntityStore, Service};
 use crate::codegen::snake;
@@ -665,6 +665,20 @@ impl EntityQueries<'_> {
         format!(" ORDER BY {}", keys.join(", "))
     }
 
+    /// ` AND "status" = 'active'`: the states of the rows that a lookup by `f` finds, where it leaves
+    /// others out. Literals, so that a partial index over these rows serves it.
+    fn counting(&self, f: &Field) -> String {
+        let (Some(sum), Some(states)) = (self.e.sum, self.e.counting.get(&f.wire)) else {
+            return String::new();
+        };
+        let states: Vec<String> = states.iter().map(|s| literal(s)).collect();
+        let tag = &self.all[self.place(&sum.tag.wire)].name;
+        match states.as_slice() {
+            [one] => format!(" AND {tag} = {one}"),
+            some => format!(" AND {tag} IN ({})", some.join(", ")),
+        }
+    }
+
     fn row(&self) -> Vec<ResultColumn> {
         (self.e.port.columns.iter())
             .map(|f| ResultColumn {
@@ -812,10 +826,11 @@ impl EntityQueries<'_> {
                     &|from, cells| {
                         // An array, as for the ids.
                         format!(
-                            "{} WHERE {table}.{} = ANY (ARRAY(SELECT {} FROM {from})){live}{}{}",
+                            "{} WHERE {table}.{} = ANY (ARRAY(SELECT {} FROM {from})){}{live}{}{}",
                             parts.select,
                             c.name,
                             given(c, &cells.text(Source::Value)),
+                            self.counting(f),
                             self.ordered(table),
                             for_read(self.dialect)
                         )
@@ -1011,8 +1026,9 @@ pub(super) fn statements(
                 ty: q.value_type(&f.wire),
                 nullable: false,
             });
+            let counting = q.counting(f);
             let sql = format!(
-                "{select} WHERE {} = {}{live}{ordered}{}",
+                "{select} WHERE {} = {}{counting}{live}{ordered}{}",
                 c.name,
                 c.given(q.wire, &at),
                 for_read(dialect)

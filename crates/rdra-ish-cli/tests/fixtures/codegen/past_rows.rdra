@@ -1,0 +1,56 @@
+// Fixture of tests/codegen_stores.rs: a condition over a row's children reads those it can depend
+// on. A `released` hold is never active again, so the store leaves it out. A `paused` trip can be
+// active again, and a `lost` pass is brought back by a `sets`, so both stay.
+entity Room "Room" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Hold "Hold" {
+  id: Int @pk
+  status: Enum(active, released, expired) @default(active)
+}
+entity Trip "Trip" {
+  id: Int @pk
+  status: Enum(active, paused, ended) @default(active)
+}
+entity Pass "Pass" {
+  id: Int @pk
+  status: Enum(active, lost) @default(active)
+}
+relate(Hold, Room, N:1)
+relate(Trip, Room, N:1).optional()
+relate(Pass, Room, N:1)
+usecase AddRoom "add a room"
+usecase HoldRoom "hold a room"
+usecase Release "release a hold"
+usecase Expire "let a hold expire"
+usecase StartTrip "start a trip"
+usecase Pause "pause a trip"
+usecase Resume "resume a trip"
+usecase End "end a trip"
+usecase GivePass "give a pass"
+usecase Lose "lose a pass"
+usecase Find "find a pass"
+creates(AddRoom, Room)
+creates(HoldRoom, Hold)
+transitions(Release, Hold.status, active -> released)
+transitions(Expire, Hold.status, active -> expired)
+condition RoomFree "the room has no active hold"
+holds(RoomFree, Room.status == open).none(Hold.status == active)
+applies_to(RoomFree, HoldRoom)
+creates(StartTrip, Trip)
+links(StartTrip, Trip, Room)
+transitions(Pause, Trip.status, active -> paused)
+transitions(Resume, Trip.status, paused -> active)
+transitions(End, Trip.status, active -> ended)
+condition NoTrip "no trip of the room is active"
+holds(NoTrip, Room.status == open).none(Trip.status == active)
+applies_to(NoTrip, StartTrip)
+creates(GivePass, Pass)
+updates(Lose, Pass)
+sets(Lose, Pass.status == lost)
+updates(Find, Pass)
+sets(Find, Pass.status == active)
+condition OnePass "the room has no active pass"
+holds(OnePass, Room.status == open).none(Pass.status == active)
+applies_to(OnePass, GivePass)

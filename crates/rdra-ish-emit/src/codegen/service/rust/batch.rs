@@ -4,7 +4,7 @@ use super::super::super::rust::{clone_of, doc, field_type, ident, key_of, OPTION
 use super::super::super::string_literal;
 use super::super::batch::by_text;
 use super::super::{tag_enum, ActionPlan, EntityStore, Member};
-use super::{finder, next_id, noun, read, Cx, VEC};
+use super::{either, finder, next_id, noun, read, Cx, VEC};
 
 /// The type of the state a written row must still be in.
 fn from_type(e: &EntityStore<'_>) -> String {
@@ -680,8 +680,13 @@ impl Cx<'_> {
             .filter(|(_, f)| e.lookups.iter().any(|l| l.wire == f.wire))
             .map(|(i, f)| {
                 let each = if f.nullable { "filter_map" } else { "map" };
+                // A store may leave these rows out, or not.
+                let counts = match e.left_out(f).as_slice() {
+                    [] => String::new(),
+                    states => format!(".map(|found| found.into_iter().filter(|row| !matches!(Self::state(row), {})).collect())", either(states)),
+                };
                 format!(
-                    "            {i} => {{\n                let values: {VEC}<_> = rows.iter().{each}(|row| row.{}{}).collect();\n                tx.{}_many(&values)AWAIT.map({OPTION}::Some)\n            }}\n",
+                    "            {i} => {{\n                let values: {VEC}<_> = rows.iter().{each}(|row| row.{}{}).collect();\n                tx.{}_many(&values)AWAIT{counts}.map({OPTION}::Some)\n            }}\n",
                     ident(&f.wire),
                     clone_of(self.domain, &f.ty),
                     finder(e, f)

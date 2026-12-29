@@ -131,6 +131,18 @@ handler, before `execute<UseCase>`, reads another transaction's rows.
 - An error of your own reaches the handler, which has to map it to an answer. In TypeScript and Rust it is part of
   the call's error type. In Go the call returns an `error`, and no compiler shows a case that you forgot.
 
+### What a lookup leaves out
+
+The rows of a list, such as `holdRows` under `.none(Hold.status == active)`, are the ones a condition of the
+model can depend on. The generated stores over a database leave out a row in a state that no condition reads
+and from which no use case leads to one that it does, so a parent with many past rows costs no more than one
+with none. The doc of the lookup in the domain module names those states.
+
+- Count or read past rows with a statement of your own in the values function.
+- Move no row back from such a state by SQL of your own. A call that runs beside it has not locked the row,
+  and could commit on a condition that no longer holds.
+- A store you wrote may return every row of the parent: the core reads the same answer from it.
+
 ## Act outside the transaction
 
 `execute<UseCase>` returns after the commit. What follows depends on what a lost message costs:

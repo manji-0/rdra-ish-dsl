@@ -311,8 +311,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "Every row whose `{}` is the value. Hold them until the transaction ends.",
-                    f.wire
+                    "Every row whose `{}` is the value. Hold them until the transaction ends.{}",
+                    f.wire,
+                    e.left_out_doc(f)
                 ),
                 &finder(e, f),
                 &[("value", format!("&{}", field_type(&f.ty)))],
@@ -1624,7 +1625,11 @@ impl Cx<'_> {
                 } else {
                     String::new()
                 };
-                format!("            {i} => {some}row.{at} == other.{at},\n")
+                let counts = match e.left_out(f).as_slice() {
+                    [] => String::new(),
+                    states => format!(" && !matches!(Self::state(other), {})", either(states)),
+                };
+                format!("            {i} => {some}row.{at} == other.{at}{counts},\n")
             })
             .collect();
         let unused = if e.finders.is_empty() { "_" } else { "" };
@@ -1702,6 +1707,19 @@ impl Cx<'_> {
             .map(|(i, f)| {
                 let at = format!("row.{}", ident(&f.wire));
                 let call = finder(e, f);
+                let left_out = e.left_out(f);
+                if !left_out.is_empty() {
+                    // A store may leave these rows out, or not.
+                    let found = if f.nullable {
+                        format!("match &{at} {{\n                    {OPTION}::Some(v) => tx.{call}(v)AWAIT?,\n                    {OPTION}::None => {VEC}::new(),\n                }}")
+                    } else {
+                        format!("tx.{call}(&{at})AWAIT?")
+                    };
+                    return format!(
+                        "            {i} => {{\n                let mut found = {found};\n                found.retain(|row| !matches!(Self::state(row), {}));\n                {RESULT}::Ok(found)\n            }}\n",
+                        either(&left_out)
+                    );
+                }
                 if f.nullable {
                     format!("            {i} => match &{at} {{\n                {OPTION}::Some(v) => tx.{call}(v)AWAIT,\n                {OPTION}::None => {RESULT}::Ok({VEC}::new()),\n            }},\n")
                 } else {
@@ -1719,6 +1737,12 @@ impl Cx<'_> {
             }
         ));
     }
+}
+
+/// `"a" | "b"`.
+fn either(states: &[&str]) -> String {
+    let each: Vec<String> = states.iter().map(|s| string_literal(s)).collect();
+    each.join(" | ")
 }
 
 /// `next_<entity>_id`: the method that numbers a new row of `entity`.

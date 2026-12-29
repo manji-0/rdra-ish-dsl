@@ -40,6 +40,17 @@ fn rows(e: &EntityStore<'_>) -> String {
     format!("rows{}", type_ident(&e.port.entity))
 }
 
+/// Whether the row `other` is in a state whose rows the lookup of `e` by `f` finds, in Go; `None`
+/// where every state is one.
+pub(super) fn counts(e: &EntityStore<'_>, f: &Field) -> Option<String> {
+    let left_out = e.left_out(f);
+    let sum = e.sum.filter(|_| !left_out.is_empty())?;
+    let each = left_out
+        .iter()
+        .map(|s| format!("other.{} != {}", sum.tag.pascal, string_literal(s)));
+    Some(each.collect::<Vec<_>>().join(" && "))
+}
+
 impl Cx<'_> {
     fn batched(&self) -> impl Iterator<Item = &EntityStore<'_>> {
         self.service.entities.iter().filter(|e| e.batch.is_some())
@@ -483,12 +494,22 @@ impl Cx<'_> {
             true => format!("\t\t\t\t\tif {value} != nil {{\n\t\t\t\t\t\tvalues = append(values, *{value})\n\t\t\t\t\t}}\n"),
             false => format!("\t\t\t\t\tvalues = append(values, {value})\n"),
         };
-        format!(
-            ", func(ctx context.Context, s {}, rows []{}) ([]{1}, error) {{\n\t\t\t\tvar values []{}\n\t\t\t\tfor _, row := range rows {{\n{add}\t\t\t\t}}\n\t\t\t\treturn {}(ctx, {at}, values)\n\t\t\t}}",
-            self.stores,
-            e.port.ty,
-            field_type(&f.ty),
+        let row = &e.port.ty;
+        let call = format!(
+            "{}(ctx, {at}, values)",
             several(&format!("{}Many", finder(&f.wire)), e)
+        );
+        let found = match counts(e, f) {
+            None => format!("\t\t\t\treturn {call}\n"),
+            // A store may leave the others out, or not; nil is a store without the member.
+            Some(counts) => format!(
+                "\t\t\t\tfound, err := {call}\n\t\t\t\tif found == nil {{\n\t\t\t\t\treturn nil, err\n\t\t\t\t}}\n\t\t\t\tcounts := []{row}{{}}\n\t\t\t\tfor _, other := range found {{\n\t\t\t\t\tif {counts} {{\n\t\t\t\t\t\tcounts = append(counts, other)\n\t\t\t\t\t}}\n\t\t\t\t}}\n\t\t\t\treturn counts, err\n"
+            ),
+        };
+        format!(
+            ", func(ctx context.Context, s {}, rows []{row}) ([]{row}, error) {{\n\t\t\t\tvar values []{}\n\t\t\t\tfor _, row := range rows {{\n{add}\t\t\t\t}}\n{found}\t\t\t}}",
+            self.stores,
+            field_type(&f.ty),
         )
     }
 

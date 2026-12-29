@@ -3,7 +3,7 @@
 //! it runs from, and which values the service gives. Computed once from the IR, so the three
 //! printers agree.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod batch;
 pub(super) mod computed;
@@ -17,8 +17,8 @@ use rdra_ish_core::model::TypeDetail;
 
 use super::ir::{
     AddedRow, ArgCheck, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field,
-    FieldType, FnDecl, InputType, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl, Scalar,
-    SumDecl, VariantDecl,
+    FieldType, FnDecl, InputType, Move, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl,
+    Scalar, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -103,6 +103,9 @@ pub(super) struct EntityStore<'d> {
     pub record: Option<&'d RecordDecl>,
     /// The columns rows are looked up by.
     pub finders: Vec<&'d Field>,
+    /// Per finder that some rows are left out of, by its column, the states of the others
+    /// ([`counting`]).
+    pub counting: BTreeMap<String, Vec<String>>,
     /// The finders, by column, whose condition no row held by [`ActionPlan::holds`] guards against
     /// a row that joins: the store locks the table.
     pub guarded: BTreeSet<String>,
@@ -126,6 +129,30 @@ pub(super) struct EntityStore<'d> {
 }
 
 impl EntityStore<'_> {
+    /// The states whose rows a finder leaves out, by its column.
+    pub fn left_out(&self, finder: &Field) -> Vec<&str> {
+        let (Some(sum), Some(counting)) = (self.sum, self.counting.get(&finder.wire)) else {
+            return Vec::new();
+        };
+        let states = sum.variants.iter().map(|v| v.value.wire.as_str());
+        states
+            .filter(|s| !counting.iter().any(|c| c == s))
+            .collect()
+    }
+
+    /// What the doc of a finder says of the rows it may leave out.
+    pub fn left_out_doc(&self, finder: &Field) -> String {
+        let states = self.left_out(finder);
+        let Some(sum) = self.sum.filter(|_| !states.is_empty()) else {
+            return String::new();
+        };
+        format!(
+            " It may leave out those whose `{}` is {}: they count in no condition, and no use case takes them back to where they would.",
+            sum.tag.wire,
+            or(&states)
+        )
+    }
+
     /// Whether a store may have members on several rows.
     pub fn several(&self) -> bool {
         self.batch.is_some() || !self.lookups.is_empty() || self.hold_many
@@ -498,6 +525,8 @@ pub(super) struct RowList {
     pub sources: Vec<Source>,
     /// Whether a row that joins the list can turn a condition that held, or change a value.
     pub closed: bool,
+    /// The states of the rows that a condition can depend on; `None` for an entity without states.
+    pub states: Option<BTreeSet<String>>,
 }
 
 /// The rows an action holds ([`ActionPlan::holds`]): by its loaded rows, and by its lists, whose
@@ -705,7 +734,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                     .find(|c| c.methods.contains(&i))
                     .expect("every method is of a contract"),
                 sources: sources(&fns),
-                lists: lists(port, &fns),
+                lists: lists(port, &domain.sums, &fns),
                 numbered: numbered(domain, port, method, &fns),
                 more: (port.methods.iter().enumerate())
                     .filter(|(_, m)| m.adds.is_some() && m.usecase == method.usecase)
@@ -725,6 +754,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 sum: domain.sums.iter().find(|s| s.entity == e.entity),
                 record: domain.record_with_row(&e.entity),
                 finders: Vec::new(),
+                counting: BTreeMap::new(),
                 guarded: BTreeSet::new(),
                 whole: false,
                 hold: false,
@@ -749,6 +779,16 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 }
             }
             store.finders.sort_by(|a, b| a.wire.cmp(&b.wire));
+            store.counting = (store.finders.iter())
+                .filter_map(|f| {
+                    let of = |l: &&RowList| {
+                        let by = |s: &Source| matches!(s, Source::Column { column, .. } if *column == f.wire);
+                        l.entity == e.entity && l.sources.iter().any(by)
+                    };
+                    let lists = actions.iter().flat_map(|a| &a.lists).filter(of);
+                    Some((f.wire.clone(), counting(e, store.sum?, lists)?))
+                })
+                .collect();
             store.lookups = (store.finders.iter().copied())
                 .filter(|f| {
                     actions.iter().any(|a| {
@@ -806,6 +846,47 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
         e.batch = batch;
     }
     Some(service)
+}
+
+/// The states of the rows of `e` that a condition over `lists` depends on, or can once a use case
+/// has moved them: a row in another state stays out of every condition for good, so no call has to
+/// read or lock it. `None` where that is every state.
+fn counting<'l>(
+    e: &PortEntity,
+    sum: &SumDecl,
+    lists: impl Iterator<Item = &'l RowList>,
+) -> Option<Vec<String>> {
+    let mut counting: BTreeSet<&String> = BTreeSet::new();
+    for l in lists {
+        counting.extend(l.states.as_ref()?);
+    }
+    let states = || sum.variants.iter().map(|v| &v.value.wire);
+    let moves = || e.moves.iter().filter(|m| m.column == sum.tag.wire);
+    let is = |at: &Option<String>, state: &String| at.as_ref().is_none_or(|s| s == state);
+    loop {
+        let back = |s: &&String| {
+            let to = |m: &Move| counting.iter().any(|c| is(&m.to, c));
+            !counting.contains(*s) && moves().any(|m| is(&m.from, s) && to(m))
+        };
+        let more: Vec<&String> = states().filter(back).collect();
+        if more.is_empty() {
+            break;
+        }
+        counting.extend(more);
+    }
+    // A finder of no state would find nothing, and is not asked for.
+    let some = !sum.tag.nullable && !counting.is_empty() && counting.len() < sum.variants.len();
+    some.then(|| states().filter(|s| counting.contains(s)).cloned().collect())
+}
+
+/// `` `a`, `b` or `c` ``.
+fn or(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    match quoted.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// Marks what the stores need to keep the lists' rows from changing in number.
@@ -943,7 +1024,7 @@ fn sources<'d>(fns: &[&'d FnDecl]) -> Vec<Option<Vec<&'d str>>> {
 }
 
 /// The lists the functions of one action take, each after the lists it is loaded from.
-fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
+fn lists(port: &PortDecl, sums: &[SumDecl], fns: &[&FnDecl]) -> Vec<RowList> {
     // By name first: a source names the list it starts from by its place here.
     let mut found: Vec<RowList> = Vec::new();
     for f in fns {
@@ -963,6 +1044,7 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
                 ty: ty.clone(),
                 sources: Vec::new(),
                 closed: false,
+                states: (sums.iter().any(|s| s.entity == entity.entity)).then(BTreeSet::new),
             });
         }
     }
@@ -972,11 +1054,19 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
             OutKind::Deleted { .. } => &[],
         });
         for c in &f.conditions {
-            quantifiers(port, f, &c.expr, Some(true), &mut Vec::new(), &mut found);
+            quantifiers(
+                port,
+                sums,
+                f,
+                &c.expr,
+                Some(true),
+                &mut Vec::new(),
+                &mut found,
+            );
         }
         for (_, value) in derived {
             if let Assigned::Derived { expr, .. } = value {
-                quantifiers(port, f, expr, None, &mut Vec::new(), &mut found);
+                quantifiers(port, sums, f, expr, None, &mut Vec::new(), &mut found);
             }
         }
     }
@@ -988,6 +1078,7 @@ fn lists(port: &PortDecl, fns: &[&FnDecl]) -> Vec<RowList> {
 /// go on, `None` when either value counts.
 fn quantifiers(
     port: &PortDecl,
+    sums: &[SumDecl],
     f: &FnDecl,
     expr: &Expr,
     must: Option<bool>,
@@ -995,10 +1086,10 @@ fn quantifiers(
     found: &mut [RowList],
 ) {
     let (input, elem, body, neutral) = match expr {
-        Expr::Not(x) => return quantifiers(port, f, x, must.map(|m| !m), bound, found),
+        Expr::Not(x) => return quantifiers(port, sums, f, x, must.map(|m| !m), bound, found),
         Expr::And(xs) | Expr::Or(xs) => {
             for x in xs {
-                quantifiers(port, f, x, must, bound, found);
+                quantifiers(port, sums, f, x, must, bound, found);
             }
             return;
         }
@@ -1031,8 +1122,21 @@ fn quantifiers(
         found[list].sources.push(source);
     }
     found[list].closed |= joins.is_none() || must != joins;
+    let sum = sums.iter().find(|s| s.entity == found[list].entity);
+    if let (Some(states), Some(sum)) = (&mut found[list].states, sum) {
+        let counts = |state: &&VariantDecl| {
+            let known = |e: &Expr| match e {
+                Expr::EnumEq { row, field, value } => (*row == elem && field.wire == sum.tag.wire)
+                    .then(|| value.wire == state.value.wire),
+                _ => None,
+            };
+            settled(body, &known) != Some(neutral)
+        };
+        let counting = sum.variants.iter().filter(counts);
+        states.extend(counting.map(|v| v.value.wire.clone()));
+    }
     bound.push((elem, list));
-    quantifiers(port, f, body, of_body, bound, found);
+    quantifiers(port, sums, f, body, of_body, bound, found);
     bound.pop();
 }
 
@@ -1074,7 +1178,7 @@ fn link(
         } else {
             continue;
         };
-        if settled(body, atom) != Some(neutral) {
+        if settled(body, &|e| (e == atom).then_some(false)) != Some(neutral) {
             continue;
         }
         // The flat row's column: a state may narrow it or hold none.
@@ -1108,17 +1212,19 @@ fn key_atoms<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
     }
 }
 
-/// The value of `expr` when `atom` is false and nothing else is known; `None` when it depends
+/// The value of `expr` where `known` gives the value of some of its atoms and nothing else is known; `None` when it depends
 /// on the rest. A list may be empty, so a quantifier is settled only at the value an empty
 /// list gives it.
-fn settled(expr: &Expr, atom: &Expr) -> Option<bool> {
+fn settled(expr: &Expr, known: &dyn Fn(&Expr) -> Option<bool>) -> Option<bool> {
+    if let Some(value) = known(expr) {
+        return Some(value);
+    }
     match expr {
         Expr::True => Some(true),
         Expr::False => Some(false),
-        e if e == atom => Some(false),
-        Expr::Not(x) => settled(x, atom).map(|v| !v),
+        Expr::Not(x) => settled(x, known).map(|v| !v),
         Expr::And(xs) => {
-            let values: Vec<_> = xs.iter().map(|x| settled(x, atom)).collect();
+            let values: Vec<_> = xs.iter().map(|x| settled(x, known)).collect();
             if values.contains(&Some(false)) {
                 Some(false)
             } else {
@@ -1126,17 +1232,17 @@ fn settled(expr: &Expr, atom: &Expr) -> Option<bool> {
             }
         }
         Expr::Or(xs) => {
-            let values: Vec<_> = xs.iter().map(|x| settled(x, atom)).collect();
+            let values: Vec<_> = xs.iter().map(|x| settled(x, known)).collect();
             if values.contains(&Some(true)) {
                 Some(true)
             } else {
                 values.iter().all(|v| *v == Some(false)).then_some(false)
             }
         }
-        Expr::Exists { body, .. } => (settled(body, atom) == Some(false)).then_some(false),
-        Expr::Forall { body, .. } => (settled(body, atom) == Some(true)).then_some(true),
+        Expr::Exists { body, .. } => (settled(body, known) == Some(false)).then_some(false),
+        Expr::Forall { body, .. } => (settled(body, known) == Some(true)).then_some(true),
         Expr::Count { body, op, n, .. } => {
-            (settled(body, atom) == Some(false)).then(|| op.holds(0, i64::from(*n)))
+            (settled(body, known) == Some(false)).then(|| op.holds(0, i64::from(*n)))
         }
         _ => None,
     }
