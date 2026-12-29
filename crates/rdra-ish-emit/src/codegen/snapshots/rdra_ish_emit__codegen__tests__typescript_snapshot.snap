@@ -65,8 +65,9 @@ export type InvalidRow = Readonly<{ kind: "InvalidRow"; entity: string; column: 
 /** Whether `text` is `YYYY-MM-DD`, of a day the calendar has. It has no year 0, and PostgreSQL takes none. */
 function $isDate(text: string): boolean {
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(text)) return false;
-  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
-  const [year, month, day] = [num(0, 4), num(5, 7), num(8, 10)];
+  // The number of two digits, whose codes start at 48.
+  const two = (at: number): number => text.charCodeAt(at) * 10 + text.charCodeAt(at + 1) - 528;
+  const [year, month, day] = [two(0) * 100 + two(2), two(5), two(8)];
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const short = month === 4 || month === 6 || month === 9 || month === 11;
   const days = month === 2 ? (leap ? 29 : 28) : short ? 30 : 31;

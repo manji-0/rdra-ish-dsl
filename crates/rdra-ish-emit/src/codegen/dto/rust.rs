@@ -106,10 +106,26 @@ where
         }
 
         fn visit_map<A: ::serde::de::MapAccess<'de>>(self, map: A) -> ::core::result::Result<T, A::Error> {
-            T::deserialize(::serde::de::value::MapAccessDeserializer::new(map))
+            T::deserialize(::serde::de::value::MapAccessDeserializer::new(map)).map_err(rdra_short)
         }
     }
     from.deserialize_map(Object(::core::marker::PhantomData))
+}
+
+"#,
+    ),
+    (
+        "rdra_short)",
+        r#"/// `error`, cut where it is long: `serde` writes the name of an unknown field and a value of another type
+/// into it, and a request can hold a megabyte of either.
+fn rdra_short<E: ::serde::de::Error>(error: E) -> E {
+    let text = error.to_string();
+    // What `serde` expected comes last, and is as long as the model makes it.
+    let tail = text.rfind(", expected ").unwrap_or(text.len());
+    match text[..tail].char_indices().nth(150) {
+        ::core::option::Option::Some((cut, _)) => E::custom(::std::format!("{}…{}", &text[..cut], &text[tail..])),
+        ::core::option::Option::None => error,
+    }
 }
 
 "#,
@@ -317,13 +333,22 @@ fn rdra_parsed<T: ::core::str::FromStr>(text: &str, error: DtoError) -> ::core::
 "#,
     ),
     (
-        "rdra_scaled(",
+        "rdra_owned::<",
+        r#"/// The value `text` spells, which holds it.
+fn rdra_owned<T: ::core::convert::TryFrom<::std::string::String>>(text: ::std::string::String, error: DtoError) -> ::core::result::Result<T, DtoError> {
+    T::try_from(text).map_err(|_| error)
+}
+
+"#,
+    ),
+    (
+        "rdra_scaled::<",
         r#"/// The number `text` spells, when it has at most `whole` digits before the point and `fraction` after it.
-fn rdra_scaled<T: ::core::str::FromStr>(text: &str, whole: usize, fraction: usize, error: DtoError) -> ::core::result::Result<T, DtoError> {
+fn rdra_scaled<T: ::core::convert::TryFrom<::std::string::String>>(text: ::std::string::String, whole: usize, fraction: usize, error: DtoError) -> ::core::result::Result<T, DtoError> {
     let digits = text.trim_start_matches('-').trim_start_matches('0');
     let (before, after) = digits.split_once('.').unwrap_or((digits, ""));
     if before.len() <= whole && after.len() <= fraction {
-        text.parse().map_err(|_| error)
+        T::try_from(text).map_err(|_| error)
     } else {
         ::core::result::Result::Err(error)
     }
@@ -346,16 +371,16 @@ fn rdra_within(value: i64, range: impl ::core::ops::RangeBounds<i64>, error: Dto
     ),
     (
         "rdra_between(",
-        r#"/// `value`, when the number that `text` spells is from `min` to `max`.
+        r#"/// `value`, when the number that its `text` spells is from `min` to `max`.
 fn rdra_between<T>(
     value: T,
-    text: &str,
+    text: fn(&T) -> &str,
     min: ::core::option::Option<&str>,
     max: ::core::option::Option<&str>,
     error: DtoError,
 ) -> ::core::result::Result<T, DtoError> {
-    if min.is_some_and(|min| rdra_compare_decimals(text, min).is_lt())
-        || max.is_some_and(|max| rdra_compare_decimals(text, max).is_gt())
+    if min.is_some_and(|min| rdra_compare_decimals(text(&value), min).is_lt())
+        || max.is_some_and(|max| rdra_compare_decimals(text(&value), max).is_gt())
     {
         ::core::result::Result::Err(error)
     } else {
@@ -767,12 +792,14 @@ fn read_from(f: &DtoField, domain: &str, at: String) -> String {
             }
             (text, true)
         }
-        _ => {
+        (_, scalar) => {
+            let ty = format!("{domain}::{}", scalar.name());
             let parsed = match f.digits() {
-                Some((whole, fraction)) => {
-                    format!("rdra_scaled(&{{v}}, {whole}, {fraction}, {})", error())
-                }
-                None => format!("rdra_parsed(&{{v}}, {})", error()),
+                Some((whole, fraction)) => format!(
+                    "rdra_scaled::<{ty}>({{v}}, {whole}, {fraction}, {})",
+                    error()
+                ),
+                None => format!("rdra_owned::<{ty}>({{v}}, {})", error()),
             };
             let within = f.range.as_ref().map(|range| {
                 let bound = |bound: &Option<Number>| match bound {
@@ -780,7 +807,7 @@ fn read_from(f: &DtoField, domain: &str, at: String) -> String {
                     None => format!("{OPTION}::None"),
                 };
                 format!(
-                    ".and_then(|n| rdra_between(n, &{{v}}, {}, {}, {}))",
+                    ".and_then(|n| rdra_between(n, {ty}::as_str, {}, {}, {}))",
                     bound(&range.min),
                     bound(&range.max),
                     because(&out_of_range(range))
@@ -790,9 +817,7 @@ fn read_from(f: &DtoField, domain: &str, at: String) -> String {
         }
     };
     let mut wraps = Vec::new();
-    // `parse` makes the id itself; the others make what it holds.
-    let bare = matches!(f.wire, Scalar::Int | Scalar::Bool | Scalar::String);
-    if let (FieldType::Id(id), true) = (&f.field.ty, bare) {
+    if let FieldType::Id(id) = &f.field.ty {
         wraps.push(format!("{domain}::{id}::from"));
     }
     if f.marked() {

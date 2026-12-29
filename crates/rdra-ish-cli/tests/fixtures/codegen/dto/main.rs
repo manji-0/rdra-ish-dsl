@@ -51,6 +51,18 @@ fn main() {
     }
     assert!(serde_json::from_str::<Bag>(r#"{"items":[]}"#).is_ok());
 
+    // A request does not decide how long its refusal is, and the refusal still says what was expected.
+    let long = "é".repeat(1_000_000);
+    for text in [
+        format!(r#"{{"items":[],"{long}":1}}"#),
+        format!(r#"{{"items":"{long}"}}"#),
+        format!(r#"{{"items":[{{"{long}":1}}]}}"#),
+    ] {
+        let error = serde_json::from_str::<Bag>(&text).map(|_| ()).expect_err("too long a name").to_string();
+        assert!(error.len() < 600 && error.contains("é…"), "{error}");
+        assert!(error.contains(", expected ") && error.contains(" at line 1 column "), "{error}");
+    }
+
     let read = |text: &str| serde_json::from_str::<create_order::Response>(text);
     assert!(matches!(
         read(r#"{"order_id":1,"customer_id":2,"status":"paid"}"#),

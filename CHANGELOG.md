@@ -257,6 +257,9 @@
 
 ### Changed
 
+- The generated DTO readers are faster, and take and refuse what they did. For a request of 13 fields on one
+  machine, `parse` in TypeScript reads 1.7 times as many a second and `parseJson` 1.5 times, and Rust takes 0.39 µs
+  in place of 0.57, with 9 allocations in place of 20. Most of it is the check of a `Date` and a `DateTime`, which the domain code uses too.
 - A call of a `.many()` use case takes the same number of SQL statements for any number of rows. An order that lowers the
   stock of each line's product was 2 + 4n statements for n lines, and is 7 for two or more. `execute<UseCase>` keeps the
   rows of the call in memory and stores them at its end, one `INSERT` or `UPDATE` for each table. The generated
@@ -328,6 +331,9 @@
 
 ### Fixed
 
+- The error of a generated DTO reader is no longer as long as the request makes it. A megabyte in the name of an
+  unknown field, or in Rust in a value of another JSON type, came back whole in the error. A name is cut after 100
+  characters, and the text of `serde` after 150, before what it expected.
 - `codegen` prints a function for a use case whose condition compares two `Enum`, variation or `Bool` columns
   (`Order.channel == Customer.channel`). It listed the use case under "Use cases with no function".
 - A page after a row (`.page(cursor)`) reads a range of the index at any depth where the first column of

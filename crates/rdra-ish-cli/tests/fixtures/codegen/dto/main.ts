@@ -100,6 +100,27 @@ const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`,
 if (dto.ReadonlyMap.parse(many).error?.length !== 10) {
   throw new Error("a request does not decide how long its refusal is");
 }
+const long = "😀".repeat(1_000_000);
+const cut = `${"😀".repeat(100)}…`;
+if (refused(`{"${long}":1}`) !== `[{"message":"not a field","path":["${cut}"]}]`) {
+  throw new Error("a request does not decide how long a name in its refusal is");
+}
+if (refused(`{"${long}":1,"${long}":1}`) !== `[{"message":"given twice","path":["${cut}"]}]`) {
+  throw new Error("a long name given twice is cut");
+}
+if (refused(`{"${"k".repeat(100)}":1}`) !== `[{"message":"not a field","path":["${"k".repeat(100)}"]}]`) {
+  throw new Error("a name of 100 characters is whole");
+}
+if (refused('{"a\\u0062":1,"ab":2}') !== '[{"message":"given twice","path":["ab"]}]' || refused('{"a\\"":1,"a\\"":2}') !== '[{"message":"given twice","path":["a\\""]}]') {
+  throw new Error("two spellings of a name are one field");
+}
+const deep = `${'{"a":'.repeat(3000)}{"b":1,"b":1}${"}".repeat(3000)}`;
+if (dto.ReadonlyMap.parseJson(deep).error?.[0]?.path.length !== 20) {
+  throw new Error("a request does not decide how long the path in its refusal is");
+}
+if (dto.ReadonlyMap.parseJson('{"__proto__":{"note":"a"}}').ok) {
+  throw new Error("__proto__ is a field like others");
+}
 // As a body that a framework gives as an `any`.
 const bytes: any = Buffer.from('{"note":"a","note":"b"}');
 if (dto.ReadonlyMap.parseJson(bytes).ok) {

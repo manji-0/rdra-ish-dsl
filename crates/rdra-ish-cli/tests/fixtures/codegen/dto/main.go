@@ -85,6 +85,19 @@ func main() {
 		panic("a list of no items is no null")
 	}
 
+	// A request does not decide how long its refusal is.
+	long := strings.Repeat("é", 1_000_000)
+	for text, says := range map[string]string{
+		`{"items":[],"` + long + `":1}`:                  strings.Repeat("é", 100) + "…: not a field",
+		`{"items":[{"` + long + `":1}]}`:                 "items[0]." + strings.Repeat("é", 100) + "…: not a field",
+		`{"items":[],"` + long + `":1,"` + long + `":1}`: "",
+		`{"items":[],"` + long[:200] + `":1}`:            long[:200] + ": not a field",
+	} {
+		if err := json.Unmarshal([]byte(text), &bag); err == nil || len(err.Error()) > 300 || !strings.Contains(err.Error(), says) {
+			panic("a long name is cut")
+		}
+	}
+
 	paid, err := api.ParseCreateOrderResponseBody([]byte(`{"order_id":1,"customer_id":2,"status":"paid"}`))
 	if _, ok := paid.(api.OrderResponse); err != nil || !ok {
 		panic("a response with every field is an OrderResponse")
