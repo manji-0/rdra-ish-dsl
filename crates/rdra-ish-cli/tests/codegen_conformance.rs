@@ -344,4 +344,17 @@ fn traces_keep_the_numbers_the_model_writes() {
         let traces = std::fs::read_to_string(dir.join(TRACES)).unwrap();
         assert!(traces.contains("\n# traces: Int 0..4, below those bounds\n"));
     }
+    // A number that a condition reads through a derived column, or compares with the caller's.
+    let source = source.replace(".many()", "");
+    let step = "usecase Step \"Step\"\nupdates(Step, Item)\nchooses(Step, Item.price)\napplies_to(Limit, Step)\ncondition Limit \"Limit\"\n";
+    let low = source.replace(
+        "  stock: Int\n",
+        "  stock: Int\n  low: Bool @derived(stock <= 3)\n",
+    );
+    let derived = format!("{low}{step}holds(Limit, Item.low == true)\n");
+    let given = format!("{source}{step}holds(Limit, given(Item.price) <= 3)\n");
+    for (name, source, states) in [("derived", derived, "120"), ("given", given, "500")] {
+        let fewer = coverage_at(name, &source, states);
+        assert!(fewer.contains("Int 0..4 ("), "{fewer}");
+    }
 }

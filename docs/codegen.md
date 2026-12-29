@@ -947,13 +947,13 @@ Counts from `codegen --lang rust --conformance <FILE>` on rdra-ish 5.4.0:
 | Sample | States of the largest cone | Patterns run / refused | Traces | Traces file | Rust code |
 |---|---|---|---|---|---|
 | `samples/ec-site` | 18 | 31 / 28 | 48 | 52,879 bytes | 187 KiB |
-| `samples/clinic-ops` | 6,416 | 178 / 451 | 420 | 3,660,685 bytes | 1.5 MiB |
+| `samples/clinic-ops` | 6,416 | 178 / 451 | 517 | 3,660,685 bytes | 1.5 MiB |
 | `samples/oidc-auth` | 60,547 | 731 / 4,805 | 1,137 | 4,322,694 bytes | 1.1 MiB |
 
 `codegen --check` and `check --code=fresh` compare a traces file by hash, reading it once
 without holding it. The TypeScript harness reads the file as an `AsyncIterable` of lines.
 
-The harness calls `new` once per trace (420 times on clinic-ops) and `seed` empties the store
+The harness calls `new` once per trace and `seed` empties the store
 each time. Make `new` cheap: share one database and let `seed` clear it.
 
 ## Known limitations
