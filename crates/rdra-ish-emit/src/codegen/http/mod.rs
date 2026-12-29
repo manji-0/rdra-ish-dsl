@@ -6,6 +6,7 @@
 //! into the harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
 mod answer;
+pub mod go;
 mod lines;
 mod machine;
 mod plan;
@@ -510,7 +511,8 @@ pub fn cases(
             "sent only where {} is true: {at_clock} at the very time a condition compares with",
             match lang {
                 Lang::TypeScript => "setsClock",
-                _ => "SETS_CLOCK",
+                Lang::Rust => "SETS_CLOCK",
+                Lang::Go => "httpSetsClock",
             }
         ));
     }

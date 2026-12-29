@@ -75,7 +75,7 @@
 
 ### Added
 
-- `http_test = "../tests/support/http.rs"` in `[code.rust]`, or `http.ts` in `[code.ts]`: `check --code=run` sends the calls of the model's traces
+- `http_test = "../tests/support/http.rs"` in `[code.rust]`, `http.ts` in `[code.ts]`, or `../service/http_test.go` in `[code.go]`: `check --code=run` sends the calls of the model's traces
   through the HTTP handlers of the service, in the process of the test, and compares the status, the rows and the body
   with the model. It tries each API that has an `auth` without a caller too. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or
   answered 200 for a refused call passed. A use case with `creates(..).many()` gets requests with several items in their list. `codegen --code` writes the file once, with the function that gives a request to

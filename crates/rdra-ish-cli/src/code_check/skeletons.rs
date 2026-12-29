@@ -182,6 +182,15 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             database: test_db(t)?,
         });
     }
+    if t.request.lang == Lang::Go {
+        let [_, _, dto] = super::go::http_names(t)?;
+        return Some(HttpBinding {
+            file: String::new(),
+            cases: relative(&probe_dir, &normalize(&t.path(&t.target.http_cases()?))),
+            dto,
+            database: test_db(t)?.strip_suffix(".Db")?.to_string(),
+        });
+    }
     let [_, dto, _] = http_modules(t)?;
     let own = if t.request.asynchronous { "&" } else { "&mut " };
     Some(HttpBinding {
@@ -217,7 +226,7 @@ fn go_version(text: &str) -> Option<(u32, u32)> {
 }
 
 /// The import path of the package in `dir`: the module of the nearest go.mod, and the way down.
-fn go_import(dir: &Path) -> Option<String> {
+pub(super) fn go_import(dir: &Path) -> Option<String> {
     let (root, text) = go_mod(dir)?;
     let module = text
         .lines()
@@ -426,6 +435,9 @@ fn http_sender(t: &Target<'_>) -> Option<(PathBuf, Skeleton)> {
             &module(t.target.dto.as_ref()?),
             &module(&t.target.skeletons.as_ref()?.join("db.ts")),
         )
+    } else if t.request.lang == Lang::Go {
+        let [package, module, dto] = super::go::http_names(t)?;
+        http::go::sender(t.generated.domain.as_ref()?, &package, &module, &dto)
     } else {
         let [domain, dto, db] = http_modules(t)?;
         http::rust::sender(&domain, &dto, &db, t.request.asynchronous)
@@ -615,7 +627,8 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
     let mark = unwritten_mark(t.request.lang);
     let needed = match t.request.lang {
         Lang::TypeScript => ["setsClock", "send", "status"],
-        _ => ["SETS_CLOCK", "fn send", "fn status"],
+        Lang::Rust => ["SETS_CLOCK", "fn send", "fn status"],
+        Lang::Go => ["httpSetsClock", "func httpSend", "func httpStatus"],
     };
     let (mut missing, mut unwritten, mut left_over) = (Vec::new(), Vec::new(), Vec::new());
     let mut other = Vec::new();
@@ -702,8 +715,10 @@ pub(super) fn check(t: &Target<'_>, deny_incomplete: bool) -> Result<Vec<CodeDia
             "Other",
             other,
             &format!(
-                "that `http_test` names, without the `{}`, `send` and `status` the HTTP check calls",
-                needed[0]
+                "that `http_test` names, without the {} the HTTP check calls",
+                needed
+                    .map(|item| format!("`{}`", item.rsplit(' ').next().unwrap_or(item)))
+                    .join(", ")
             ),
             "name a new file as `http_test`, and run `rdra-ish codegen --code`, which writes it with the three",
             false,

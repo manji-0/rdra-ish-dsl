@@ -137,6 +137,28 @@ fn ts_project_of(model: &str, name: &str) -> PathBuf {
     dir
 }
 
+/// [`project_of`] in Go.
+fn go_project_of(model: &str, name: &str) -> PathBuf {
+    let dir = files_of(model, name, GO_TABLE);
+    std::fs::write(dir.join("go.mod"), "module example.com/ticket\n\ngo 1.27\n").unwrap();
+    dir
+}
+
+/// [`finish`] in Go.
+fn go_finish(dir: &Path, app: &str, send: &str, imports: &str) {
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::copy(fixtures().join(app), dir.join("app/app.go")).unwrap();
+    let sender = dir.join("service/http_test.go");
+    replace(&sender, GO_UNWRITTEN, send);
+    replace(
+        &sender,
+        "\t\"context\"\n\n",
+        &format!("\t\"context\"\n{imports}\n\t\"example.com/ticket/app\"\n"),
+    );
+    let out = Command::new("gofmt").arg("-l").arg(dir).output().unwrap();
+    assert_eq!(text_slashed(&out).trim(), "", "gofmt changes them");
+}
+
 /// A project with the fixture `model` and `table` as its rdra.toml.
 fn files_of(model: &str, name: &str, table: &str) -> PathBuf {
     let dir = std::env::temp_dir()
@@ -210,6 +232,37 @@ fn ts_finish(dir: &Path, app: &str, send: &str) {
         "declare const process: { readonly env: { readonly [name: string]: string | undefined } };";
     std::fs::write(sender, format!("{text}\n{declared}\n")).unwrap();
 }
+
+const GO_TABLE: &str = r#"[model]
+name = "ticket"
+
+[code.go]
+domain = "../domain/domain.go"
+harness = "../domain/harness.go"
+traces = "../service/testdata/rdra_traces.txt"
+probe = "../service/rdra_contract_test.go"
+dto = "../dto/dto.go"
+skeletons = "../service"
+stores = "memory"
+http_test = "../service/http_test.go"
+"#;
+
+const GO_UNWRITTEN: &str = "\treturn domain.HttpResponse{}, domain.ErrUnimplemented\n";
+const GO_SEND: &str = r#"	// The model says who may call at all; the session says whose order it is.
+	account, path := request.Left["parent_account"], request.Path
+	switch fault := os.Getenv("FAULT"); {
+	case fault == "any_account" && len(request.Rows.Account) > 0:
+		account = strconv.FormatInt(int64(request.Rows.Account[0].Id), 10)
+	case fault == "any_order" && len(request.Rows.Order) > 0:
+		path = strings.Replace(path, "/orders/101", "/orders/"+strconv.FormatInt(int64(request.Rows.Order[0].Id), 10), 1)
+	}
+	r := httptest.NewRequestWithContext(ctx, request.Method, path, strings.NewReader(request.Body))
+	r.Header.Set("X-Caller", request.Caller)
+	r.Header.Set("X-Account", account)
+	w := httptest.NewRecorder()
+	app.Router(db).ServeHTTP(w, r)
+	return domain.HttpResponse{Status: w.Code, Body: w.Body.String()}, nil
+"#;
 
 /// Runs the check with each mistake, whose report names the API and says so.
 fn finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
@@ -526,6 +579,87 @@ fn a_use_case_may_have_a_name_of_the_typescript_check() {
     assert!(all.contains("the name `conformHttp`, which"), "{all}");
 }
 
+#[test]
+fn a_mistake_in_a_go_handler_fails_the_run() {
+    if !tools(&["go"], CODEGEN) {
+        return;
+    }
+    let dir = go_project_of("ticket", "go-faults");
+    generate(&dir);
+    let check = ["check", "model", "--code=run"];
+    let (ok, all) = rdra(&dir, &check, "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: not run: no request reaches"), "{all}");
+    go_finish(
+        &dir,
+        "app.go",
+        GO_SEND,
+        "\t\"net/http/httptest\"\n\t\"os\"\n\t\"strconv\"\n\t\"strings\"\n",
+    );
+    let (ok, all) = rdra(&dir, &check, "");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains(" refused and 6 without a caller, through 7 APIs"),
+        "{all}"
+    );
+    let says = |says: &'static str| match says {
+        "Order.status is Cancelled, and the model has paid" => {
+            "Order.status is \"cancelled\", and the model has paid"
+        }
+        "Order.total is Money(\"12.50\"), and `total` of the body is 0" => {
+            "Order.total is \"12.5\", and `total` of the body is 0"
+        }
+        _ => says,
+    };
+    finds_each(
+        &dir,
+        &FAULTS.map(|(fault, api, text)| (fault, api, says(text))),
+    );
+    finds_each(
+        &dir,
+        &[
+            ("pay_panics", "PayApi", "panics: no rows"),
+            // The memory stores run one transaction at a time.
+            (
+                "pay_in_a_transaction",
+                "PayApi",
+                "is not answered within 10 seconds",
+            ),
+        ],
+    );
+
+    let (ok, all) = rdra(&dir, &check, "total_negative");
+    assert!(ok, "{all}");
+    assert!(all.contains(", and no call ran of PlaceOrderApi"), "{all}");
+    let (ok, all) = rdra(&dir, &check, "pay_unwritten");
+    assert!(ok, "{all}");
+    assert!(
+        all.contains("; stopped at a function that is not written: PayApi "),
+        "{all}"
+    );
+}
+
+#[test]
+fn a_mistake_in_the_lines_of_a_go_request_fails_the_run() {
+    if !tools(&["go"], CODEGEN) {
+        return;
+    }
+    let dir = go_project_of("basket", "go-lines");
+    generate(&dir);
+    let send = r#"	r := httptest.NewRequestWithContext(ctx, request.Method, request.Path, strings.NewReader(request.Body))
+	r.Header.Set("X-Caller", request.Caller)
+	w := httptest.NewRecorder()
+	app.Router(db).ServeHTTP(w, r)
+	return domain.HttpResponse{Status: w.Code, Body: w.Body.String()}, nil
+"#;
+    let imports = "\t\"net/http/httptest\"\n\t\"strings\"\n";
+    go_finish(&dir, "basket.go", send, imports);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    finds_each(&dir, &LINE_FAULTS);
+}
+
 /// [`finds_each`] in TypeScript: the check itself for the first mistake alone, since each would run
 /// `tsc` again, and what it runs for all.
 fn ts_finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
@@ -567,10 +701,12 @@ fn a_table_that_cannot_hold_the_check_is_refused() {
         TABLE.replace("dto = \"../src/dto.rs\"\n", ""),
         "names `http_test` without `dto`, `traces`, `probe` and `skeletons`",
     );
-    says(
-        TABLE.replace("[code.rust]", "[code.go]"),
-        "[code.go] in model/rdra.toml: `http_test` is for [code.rust] and [code.ts] only",
-    );
+    for beside in ["../service/http.go", "../tests/http_test.go"] {
+        says(
+            GO_TABLE.replace("../service/http_test.go", beside),
+            "[code.go] in model/rdra.toml: `http_test` names no `_test.go` file in the directory of `probe`",
+        );
+    }
     says(
         format!("{TABLE}service = \"ticket::other::Port\"\n"),
         "`http_test` needs the port of `skeletons`",

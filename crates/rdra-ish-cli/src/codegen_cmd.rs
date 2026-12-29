@@ -926,18 +926,24 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
-                if name == "go" && target.http_test.is_some() {
-                    bail!(
-                        "[code.{name}] in {}: `http_test` is for [code.rust] and [code.ts] only",
-                        shown(&manifest.path)
-                    );
-                }
                 let ext = if name == "rust" { "rs" } else { name };
                 if (target.http_test.as_ref())
                     .is_some_and(|file| file.extension().is_none_or(|e| e != ext))
                 {
                     bail!(
                         "[code.{name}] in {}: `http_test` names no .{ext} file, such as `../tests/support/http.{ext}`: `codegen --code` writes it once",
+                        shown(&manifest.path)
+                    );
+                }
+                // Go compiles a test file with the package of its directory.
+                let beside = |file: &Path| {
+                    file.to_string_lossy().ends_with("_test.go")
+                        && (target.probe.as_ref())
+                            .is_some_and(|probe| file.parent() == probe.parent() && file != probe)
+                };
+                if name == "go" && target.http_test.as_deref().is_some_and(|f| !beside(f)) {
+                    bail!(
+                        "[code.go] in {}: `http_test` names no `_test.go` file in the directory of `probe`, such as `../service/http_test.go`: `codegen --code` writes it once, and the probe calls it",
                         shown(&manifest.path)
                     );
                 }
