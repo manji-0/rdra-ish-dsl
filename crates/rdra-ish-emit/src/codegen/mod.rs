@@ -96,8 +96,8 @@ pub struct Options {
     /// Print the service layer (docs/design/codegen-skeletons.md): the stores, and `execute`
     /// per action, which the skeletons are written against.
     pub skeletons: bool,
-    /// Rust: print the runner of the HTTP check (docs/design/http-check.md) into the harness, and
-    /// write its cases (`[code.rust] http_test`).
+    /// Rust and TypeScript: print the runner of the HTTP check (docs/design/http-check.md) into the
+    /// harness, and write its cases (`http_test`).
     pub http: bool,
     /// `[code.ceilings]` of `rdra.toml`: the ceilings of the columns use cases add to.
     pub ceilings: Ceilings,
@@ -208,7 +208,7 @@ pub enum CodegenError {
     },
     #[error("[code.ceilings]: {0}")]
     Ceiling(String),
-    #[error("[code.rust] http_test: {0}")]
+    #[error("http_test: {0}")]
     Http(String),
 }
 
@@ -273,7 +273,11 @@ pub fn generate_all(
         Lang::Go => go::print(&domain, options, traces.as_ref()),
     };
     if let (Some(_), Some(port)) = (&http, &domain.port) {
-        http::rust::add(&domain, port, &mut code)?;
+        match options.lang {
+            Lang::Rust => http::rust::add(&domain, port, &mut code)?,
+            Lang::TypeScript => http::ts::add(&domain, port, &mut code)?,
+            Lang::Go => {}
+        }
     }
     Ok(Generated {
         code,
@@ -295,6 +299,7 @@ fn http_cases(
         domain,
         traces,
         &[format!("model: {}", options.model_path)],
+        options.lang,
     );
     if cases.apis == 0 {
         return Err(CodegenError::Http(
@@ -393,13 +398,13 @@ pub struct ProbeBinding {
 /// The names of the HTTP check in the probe.
 #[derive(Clone, Debug)]
 pub struct HttpBinding {
-    /// The file that sends the requests, from the probe's directory.
+    /// The file that sends the requests, from the probe's directory: in TypeScript its specifier.
     pub file: String,
     /// The cases, from the build directory.
     pub cases: String,
-    /// The module of the DTOs.
+    /// The module of the DTOs; empty in TypeScript, whose probe names none.
     pub dto: String,
-    /// The database of the service `port` holds.
+    /// The database of the service `port` holds; in TypeScript a new one, for a port of its own.
     pub database: String,
 }
 

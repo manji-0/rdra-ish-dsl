@@ -10,6 +10,9 @@ use super::Lang;
 /// The sections that only tests call, by the start of their title.
 const SECTIONS: [&str; 3] = ["The unimplemented port:", "Conformance:", "Service tests:"];
 
+/// The start of the section of the HTTP check, the last one.
+const HTTP_CHECK: &str = "// ── Conformance: the HTTP check";
+
 /// The first line of a harness file.
 const TITLE: &str =
     "// The conformance harness of the domain code: generated with it, and for tests alone.\n";
@@ -108,7 +111,11 @@ fn typescript(domain: &str, harness: &str, module: &str) -> (String, String) {
     };
     let (theirs, own) = (declared(domain), declared(harness));
     let mut imported: BTreeSet<&str> = BTreeSet::new();
-    for w in words(harness, true) {
+    // The HTTP check calls no function of the model: `send` there is not the use case `Send`.
+    let (runs, http) = harness.split_at(harness.find(HTTP_CHECK).unwrap_or(harness.len()));
+    let own_words = |w: &Word<'_>| !w.text.starts_with(|c: char| c.is_ascii_lowercase());
+    let http = words(http, true).into_iter().filter(own_words);
+    for w in words(runs, true).into_iter().chain(http) {
         let Some((value, _)) = theirs.get(w.text) else {
             continue;
         };
@@ -284,6 +291,16 @@ mod tests {
         assert!(harness.contains(
             "import {\n  $load,\n  type Db,\n  Id,\n  type Row,\n} from \"./domain.ts\";\n\nexport * from \"./domain.ts\";\n"
         ), "{harness}");
+    }
+
+    #[test]
+    fn the_http_check_imports_no_function_of_the_model() {
+        let code = "export function send() {}\nexport function pay() {}\nexport class Unimplemented {}\n// ── Conformance: x ──\nconst x = { pay: pay() };\n// ── Conformance: the HTTP check, y ──\nfunction f(send: () => void) {\n  send();\n  return Unimplemented.made;\n}";
+        let (_, harness) = split(Lang::TypeScript, code, "./domain.ts");
+        assert!(
+            harness.contains("import {\n  Unimplemented,\n  pay,\n} from \"./domain.ts\";\n"),
+            "{harness}"
+        );
     }
 
     #[test]

@@ -82,7 +82,7 @@ output may change in any release.
    key also runs generated cases at two rows per entity after the traces (experimental,
    `references/code-check.md`).
 8. Start the service and call its main use cases, as "Run the service" in
-   `references/code-check.md` says. Step 7 runs no handler or DTO unless a Rust table names `http_test`
+   `references/code-check.md` says. Step 7 runs no handler or DTO unless a Rust or TypeScript table names `http_test`
    ("The HTTP check" there), and passes a wrong total in a function
    it names as `not tested:`. Do not report the service done before this step; when you
    cannot start it, say so and name what stayed unchecked.

@@ -5,7 +5,7 @@ use super::super::rust::ident;
 use super::super::rust_port::{called, parse};
 use super::super::skeleton::{unwritten_mark, Skeleton, HEADER};
 use super::super::{snake, string_literal, CodegenError, Lang};
-use super::{CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN};
+use super::{refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN, SENDER};
 
 /// The types the section declares.
 const TYPES: [&str; 5] = [
@@ -15,9 +15,6 @@ const TYPES: [&str; 5] = [
     "ConfHttpCase",
     "ConfHttpValue",
 ];
-
-/// What the file of [`sender`] is about.
-pub const SENDER: &str = "the HTTP check";
 
 /// The file `http_test` names, which `codegen --code` writes once. `domain`, `dto` and `db` are the
 /// modules of the generated code, of the DTOs and of the database, with the name of the crate.
@@ -73,18 +70,7 @@ pub(in crate::codegen) fn add(
     port: &PortDecl,
     code: &mut String,
 ) -> Result<(), CodegenError> {
-    let taken = |name: &&&str| {
-        ["struct", "enum", "type", "trait"].iter().any(|item| {
-            let head = format!("pub {item} {name}");
-            (code.lines().filter_map(|l| l.strip_prefix(&head)))
-                .any(|rest| rest.starts_with([' ', '<', '(', ';', ':']))
-        })
-    };
-    if let Some(name) = TYPES.iter().find(taken) {
-        return Err(CodegenError::Http(format!(
-            "a declaration of the model generates the type name `{name}`, which the HTTP check takes"
-        )));
-    }
+    refuse_taken(code, &TYPES, &["struct", "enum", "type", "trait"], "pub ")?;
     while !code.ends_with("\n\n") {
         code.push('\n');
     }

@@ -11,7 +11,7 @@ use super::*;
 fn cases_of(model: &SemanticModel, states: usize) -> Option<Cases> {
     let generated = generated(model, states, false)?;
     let traces = generated.traces?.text;
-    Some(cases(model, &generated.domain, &traces, &[]))
+    Some(cases(model, &generated.domain, &traces, &[], Lang::Rust))
 }
 
 fn generated(model: &SemanticModel, states: usize, http: bool) -> Option<Generated> {
