@@ -1,0 +1,45 @@
+// Fixture of tests/codegen_skeletons.rs and tests/codegen_stores.rs: a call of several lines that adds
+// up a total, as many_total.rdra, and that runs from one state of a row it reads, so that what it
+// returns is a case of its outcome. The caller gives the sale a note, which no rule reads, and a
+// time, which one does: both once for the call, and not for each line.
+entity Shop "S" {
+  id: Int @pk
+  status: Enum(shut, open) @default(shut)
+}
+entity Sale "Sale" {
+  id: Int @pk
+  status: Enum(held, paid, lapsed) @default(held)
+  total: Int @default(0)
+  note: String @null
+  until: DateTime
+}
+entity Item "Item" {
+  id: Int @pk
+  amount: Int
+}
+relate(Sale, Shop, N:1)
+relate(Item, Sale, N:1)
+usecase Build "Build"
+usecase Open "Open"
+usecase Sell "Sell"
+usecase Pay "Pay"
+usecase Lapse "Lapse"
+creates(Build, Shop)
+transitions(Open, Shop.status, shut -> open)
+creates(Sell, Sale)
+chooses(Sell, Sale.note)
+chooses(Sell, Sale.until)
+creates(Sell, Item).many()
+chooses(Sell, Item.amount)
+sets(Sell, Sale.total == Sale.total + Item.amount)
+condition IsOpen "The shop is open"
+holds(IsOpen, Shop.status == open)
+applies_to(IsOpen, Sell)
+transitions(Pay, Sale.status, held -> paid)
+condition InTime "In time"
+holds(InTime, Sale.until > now)
+applies_to(InTime, Pay)
+transitions(Lapse, Sale.status, held -> lapsed)
+condition Late "Too late"
+holds(Late, Sale.until <= now)
+applies_to(Late, Lapse)

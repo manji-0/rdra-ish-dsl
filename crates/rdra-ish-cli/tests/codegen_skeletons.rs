@@ -1067,13 +1067,14 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 11] = [
+const MORE: [&str; 12] = [
     "hidden_names",
     "self_key",
     "many",
     "many_events",
     "many_stock",
     "many_total",
+    "many_sale",
     "helper_names",
     "numbered_ids",
     "value_limits",

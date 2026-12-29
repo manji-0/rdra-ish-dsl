@@ -345,6 +345,12 @@
 
 ### Fixed
 
+- The Rust and Go code of a use case with `creates(X, Row).many()` that adds up a total on its parent row compiles
+  when the call runs from one state of a row it reads, as an order on a show that is on sale. The use case wrote
+  the total onto the outcome and not onto the case inside it.
+- Such a use case no longer asks for the values of the parent row (`order_note`, `order_expires_at`) again with each
+  further row: the call gives them once, when it creates the parent. A values function you have that fills them per
+  row does not compile until you drop those fields.
 - The error of a generated DTO reader is no longer as long as the request makes it. A megabyte in the name of an
   unknown field, or in Rust in a value of another JSON type, came back whole in the error. A name is cut after 100
   characters, and the text of `serde` after 150, before what it expected.
