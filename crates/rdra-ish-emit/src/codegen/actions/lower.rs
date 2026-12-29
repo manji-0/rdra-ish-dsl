@@ -1028,6 +1028,11 @@ impl ActionCx<'_> {
             let (Some(p), Some(column)) = (written, column) else {
                 continue;
             };
+            // A step that adds a row to a call binds the row and then the parent, whose values the
+            // call gave when it created it: the step writes a total there and nothing else.
+            if p == 1 && self.action.adds_a_row() {
+                continue;
+            }
             let Entry::Vacant(entry) = writes.entry((p, column.name.clone())) else {
                 continue;
             };

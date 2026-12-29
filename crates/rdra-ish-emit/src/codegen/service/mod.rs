@@ -248,6 +248,8 @@ pub(super) struct MoreRows {
 /// The parent row of a call, which each further row adds to: the call returns it as the last
 /// row leaves it.
 pub(super) struct Total<'d> {
+    /// The function of the call, which its dispatcher's outcome may wrap the result of.
+    pub call: &'d FnDecl,
     /// The field of the call's result, snake_case.
     pub field: &'d str,
     /// Per function of the step, the field of its result.
@@ -359,6 +361,7 @@ impl MoreRows {
                 _ => None,
             })?;
         (from.iter().all(|(.., t)| *t == ty)).then(|| Total {
+            call,
             field,
             from: from.into_iter().map(|(f, name, _)| (f, name)).collect(),
         })

@@ -842,9 +842,13 @@ impl Cx<'_> {
                 ));
             }
             let total: String = (more.total(&self.service).iter())
-                .flat_map(|total| total.from.iter().map(move |(f, from)| (total.field, f, from)))
-                .map(|(field, f, from)| {
-                    let (field, from) = (type_ident(field), type_ident(from));
+                .flat_map(|total| total.from.iter().map(move |(f, from)| (total, f, from)))
+                .map(|(total, f, from)| {
+                    let from = type_ident(from);
+                    let field = match self.domain.outcome_case(total.call) {
+                        Some(case) => format!("{case}.{}", type_ident(total.field)),
+                        None => type_ident(total.field),
+                    };
                     match self.domain.outcome_case(f) {
                         Some(case) => format!(
                             "\t\t\t\tif next.{case} != nil {{\n\t\t\t\t\tout.{field} = next.{case}.{from}\n\t\t\t\t}}\n"

@@ -884,19 +884,26 @@ impl Cx<'_> {
                 .collect();
             let total = more.total(&self.service).map(|total| {
                 let field = ident(total.field);
+                let (ran, open) = match self.domain.outcome_case(total.call) {
+                    Some(case) => (
+                        "ran",
+                        format!("            let {}::{case}(ran) = &mut out;\n", a.method.write),
+                    ),
+                    None => ("out", String::new()),
+                };
                 let arms: Vec<String> = (total.from.iter())
                     .map(|(f, from)| {
                         let from = ident(from);
                         match self.domain.outcome_case(f) {
                             Some(case) => format!(
-                                "                {}::{case}(next) => out.{field} = next.{from}.clone(),\n",
+                                "                {}::{case}(next) => {ran}.{field} = next.{from}.clone(),\n",
                                 step.method.write
                             ),
-                            None => format!("            out.{field} = next.{from}.clone();\n"),
+                            None => format!("            {ran}.{field} = next.{from}.clone();\n"),
                         }
                     })
                     .collect();
-                match self.domain.outcome_case(total.from[0].0) {
+                open + &match self.domain.outcome_case(total.from[0].0) {
                     Some(_) => format!("            match &next {{\n{}            }}\n", arms.concat()),
                     None => arms.concat(),
                 }
