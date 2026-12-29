@@ -372,6 +372,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
 | `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS of some use cases stopped at `conformance_states`, so their patterns past it are not run and none of their calls on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
 | `CodeRoutesUnchecked` | warning | `dto` has the [routes](./codegen.md#the-dtos-of-an-api) of the model's APIs, and no file under `root` calls `apiRoutes` (`api_routes`, `ApiRoutes`): a route that the service lacks would go unseen. |
+| `CodeReadUnlocked` | warning | With [generated stores](#generated-stores) over PostgreSQL, a file that calls `execute<UseCase>` reads a list through the stores (`stores.order.all()`, `stores.order.byAccountId(id)`) that the locks of that use case leave open to new rows, and `db` does not name `SERIALIZABLE`. |
 | `CodeObligationUnowned_<name>` | error | The obligation has no owner. |
 | `CodeObligationOwnerMissing_<name>` | error | Its owner names a file that does not exist. |
 | `CodeSchemaMissing` | error | `schema` under `[code]` names a file that does not exist. |
@@ -1525,7 +1526,9 @@ For every database:
   stores holds the rows it finds, and not the absence of others. Where that is not enough, change the
   level in `db` to `SERIALIZABLE` for the whole service: PostgreSQL finds a conflict only between
   transactions that all run at that level. Calls then also fail with `40001`, which `transaction` treats
-  as it does `40P01`.
+  as it does `40P01`. `check --code` warns of such a read (`CodeReadUnlocked`) in a file that calls
+  `execute<UseCase>`. It finds the call by its text, so it does not see one in a helper of another
+  file, a store kept in a variable of another name, SQL of your own, or a row that `load` did not find.
 - <a id="members-on-several-rows"></a>The PostgreSQL stores have members on several rows, for a use case with
   [`.many()`](./language-reference.md#several-rows-in-one-call-many): `loadMany`, `readMany`, `insertMany`,
   `updateMany` and `nextIds` (`load_many_<entity>` and `next_<entity>_ids` in Rust, `LoadMany` in Go). Each is one

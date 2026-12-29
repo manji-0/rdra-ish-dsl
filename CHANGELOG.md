@@ -75,6 +75,9 @@
 
 ### Added
 
+- `check --code` warns of a list that a values function or an `allow` reads by itself and that no lock keeps new rows
+  out of (`CodeReadUnlocked`), with generated stores over PostgreSQL. What the model's conditions read is locked, and a list
+  read beside them was not: two calls at the same time could both decide on a row the other was adding.
 - A DTO field can hold a list of another DTO: `lines: List(OrderLineRequest, 1..50)`. The OpenAPI and JSON Schema
   exports write an `array`, and the readers of `dto` in TypeScript, Rust and Go check the number of items and each
   item. An error says which one is wrong (`lines[2].qty`). `DtoIssue.path` in TypeScript can hold a number, and `DtoError.field` in Rust is a

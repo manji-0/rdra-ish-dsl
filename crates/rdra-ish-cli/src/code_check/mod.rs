@@ -31,6 +31,7 @@ use rdra_ish_emit::codegen::conformance::{
 use rdra_ish_emit::codegen::dto::route_names;
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
+use rdra_ish_emit::codegen::unlocked::{open_lists, OpenLists};
 use rdra_ish_emit::sql::{kept_obligations, Dialect};
 
 use crate::cli::CodeLevel;
@@ -1225,6 +1226,113 @@ impl Unrouted {
     }
 }
 
+/// What the hand-written code of a table reads in a use case's transaction that no lock keeps as it
+/// is: over PostgreSQL alone, whose transactions run beside each other, and while `db` leaves them
+/// at a level that finds no such conflict.
+struct Unlocked {
+    table: &'static str,
+    extension: &'static str,
+    db: PathBuf,
+    lists: Vec<OpenLists>,
+    found: Vec<String>,
+}
+
+impl Unlocked {
+    fn of(t: &Target<'_>) -> Option<Self> {
+        if t.target.database() != Some(StoreDialect::Postgres) {
+            return None;
+        }
+        let extension = match t.name {
+            "rust" => "rs",
+            other => other,
+        };
+        let dir = t.path(t.target.skeletons.as_ref()?);
+        let db = dir.join(format!("db.{extension}"));
+        let settings = std::fs::read_to_string(&db).unwrap_or_default();
+        if dense(&settings).to_lowercase().contains("serializable") {
+            return None;
+        }
+        Some(Self {
+            table: t.name,
+            extension,
+            db,
+            lists: open_lists(t.request.lang, t.generated.domain.as_ref()?),
+            found: Vec::new(),
+        })
+    }
+
+    fn read(&mut self, file: &Path, text: &str) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let tests = [".test.", ".spec.", "_test."];
+        if file.extension().is_none_or(|e| e != self.extension)
+            || tests.iter().any(|t| name.contains(t))
+        {
+            return;
+        }
+        let code = dense(text);
+        let run: Vec<&OpenLists> = (self.lists.iter())
+            .filter(|l| l.runs.iter().any(|run| calls(&code, run)))
+            .collect();
+        // Where a file runs several use cases, a list that one of them locks may be read in that one.
+        let Some((first, others)) = run.split_first() else {
+            return;
+        };
+        let open = (first.calls.iter())
+            .filter(|call| others.iter().all(|l| l.calls.contains(call)))
+            .filter(|call| calls(&code, call));
+        let file = shown(file);
+        (self.found).extend(open.map(|call| format!("{file}: {call}..)")));
+    }
+
+    fn finding(mut self) -> Option<CodeDiagnostic> {
+        self.found.sort();
+        self.found.dedup();
+        let (reads, keeps) = match self.found.len() {
+            0 => return None,
+            1 => ("a list is", "it"),
+            _ => ("lists are", "them"),
+        };
+        Some(CodeDiagnostic {
+            name: "CodeReadUnlocked".to_string(),
+            message: format!(
+                "[code.{}]: {reads} read in the transaction of a use case, and no lock keeps new rows out of {keeps}: a call at the same time can add one before this one commits",
+                self.table
+            ),
+            model: None,
+            code: Some(self.found.join("\n")),
+            fix: Some(format!(
+                "where the use case decides on it, state the rule as a condition of the model, whose rows the stores lock, or run every transaction of the service at SERIALIZABLE in {}; where a row more or less changes nothing, leave it",
+                shown(&self.db)
+            )),
+            warning: true,
+        })
+    }
+}
+
+/// `text` without its comment lines, and with no white space but between two words: a call can be
+/// split over lines.
+fn dense(text: &str) -> String {
+    let code = (text.lines().map(str::trim_start))
+        .filter(|l| !["//", "/*", "* ", "*/"].iter().any(|c| l.starts_with(c)));
+    let mut out = String::new();
+    for word in code.flat_map(str::split_whitespace) {
+        if out.ends_with(in_name) && word.starts_with(in_name) {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+fn in_name(c: char) -> bool {
+    c == '_' || c == '$' || c.is_alphanumeric()
+}
+
+/// Whether `code` has `call` as a name of its own, not as the end of a longer one.
+fn calls(code: &str, call: &str) -> bool {
+    (code.match_indices(call)).any(|(at, _)| !code[..at].ends_with(in_name))
+}
+
 /// Checks the code `manifest`'s `[code]` names at `level`; prints the findings on stderr and
 /// a summary line on stdout, after the coverage statement of each conformance run. With
 /// `deny_incomplete`, traces whose BFS stopped at its cap fail the run. Whether it passed.
@@ -1253,6 +1361,7 @@ pub(crate) fn run(
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut generated_files: Vec<PathBuf> = Vec::new();
     let mut unrouted: Vec<Unrouted> = Vec::new();
+    let mut unlocked: Vec<Unlocked> = Vec::new();
     for (name, target) in code.targets() {
         let target = &skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
@@ -1284,6 +1393,7 @@ pub(crate) fn run(
         }
         let extra = generated_extra(backend.as_ref(), &t);
         unrouted.extend(Unrouted::of(&t));
+        unlocked.extend(Unlocked::of(&t));
         generated_files.push(t.path(target.code_file()));
         generated_files.extend(target.harness.as_ref().map(|p| t.path(p)));
         generated_files.extend(target.traces.as_ref().map(|p| t.path(p)));
@@ -1401,6 +1511,7 @@ pub(crate) fn run(
                 continue;
             };
             unrouted.retain(|u| !u.routed_by(&file, &text));
+            unlocked.iter_mut().for_each(|u| u.read(&file, &text));
             if !text.contains(ledger::MARKER) {
                 continue;
             }
@@ -1410,6 +1521,7 @@ pub(crate) fn run(
         }
     }
     findings.extend(unrouted.iter().map(Unrouted::finding));
+    findings.extend(unlocked.into_iter().filter_map(Unlocked::finding));
     let shown_path = |p: &Path| shown(p);
     let site = |s: &str| s.to_string();
     let obligations = obligations.unwrap_or_default();

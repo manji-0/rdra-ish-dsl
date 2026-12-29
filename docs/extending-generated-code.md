@@ -121,7 +121,9 @@ loaded:
 - **`allow`**, where it leaves none. Pass it last to `execute<UseCase>`, which in Rust is
   `execute_<use_case>_if`.
 
-Both see the rows as they are locked, so what you decide on is still true at the commit. A check in the
+Both see the rows as they are locked, so what you decide on is still true at the commit. A list that you read
+yourself through the stores is another matter: the rows found are locked, and a call at the same time can add one. `check
+--code` warns of it over PostgreSQL (`CodeReadUnlocked`). State such a rule as a condition of the model. A check in the
 handler, before `execute<UseCase>`, reads another transaction's rows.
 
 - Keep the arithmetic in a pure function that the values function calls, and test that function. No run
