@@ -1,6 +1,6 @@
 //! The runner of the HTTP check in Rust: a section of the harness.
 
-use super::super::ir::{DomainModel, Field, PortDecl, PortEntity};
+use super::super::ir::{DomainModel, Field, FieldType, PortDecl, PortEntity, Scalar};
 use super::super::rust::ident;
 use super::super::rust_port::{called, parse};
 use super::super::skeleton::{unwritten_mark, Skeleton, HEADER};
@@ -8,7 +8,13 @@ use super::super::{snake, string_literal, CodegenError, Lang};
 use super::{CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN};
 
 /// The types the section declares.
-const TYPES: [&str; 3] = ["HttpRequest", "HttpResponse", "ConfHttpCase"];
+const TYPES: [&str; 5] = [
+    "ConfHttpWant",
+    "HttpRequest",
+    "HttpResponse",
+    "ConfHttpCase",
+    "ConfHttpValue",
+];
 
 /// What the file of [`sender`] is about.
 pub const SENDER: &str = "the HTTP check";
@@ -48,7 +54,8 @@ pub {fun} send(db: {own}Database, request: HttpRequest) -> HttpResponse {{
 }}
 
 /// The status the service answers a refusal with. The code of one by a condition is the id of
-/// the condition; a value that a DTO does not read has the code `request` and the status 400.
+/// the condition; a value that a DTO does not read has the code `request` and the status 400, and
+/// a request with no caller the code `caller` and the status 401, where 403 passes too.
 pub fn status(refusal: &ApiRefusal) -> u16 {{
     refusal.status
 }}
@@ -97,12 +104,13 @@ fn print(domain: &DomainModel, port: &PortDecl) -> String {
             "{snapshot}",
             &called(port.asynchronous, "port", "snapshot()"),
         );
-    let (mut changed, mut rows) = (String::new(), String::new());
+    let (mut changed, mut rows, mut said) = (String::new(), String::new(), String::new());
     for e in &port.entities {
         let (field, entity) = (ident(&e.field), string_literal(&e.entity));
-        let keys: Vec<String> = (e.columns.iter().enumerate())
-            .filter(|(_, c)| e.key.has(&c.wire))
-            .map(|(i, _)| i.to_string())
+        // In the order of the key, as the cases spell it.
+        let place = |p: &Field| e.columns.iter().position(|c| c.wire == p.wire);
+        let keys: Vec<String> = (e.key.parts.iter().filter_map(place))
+            .map(|i| i.to_string())
             .collect();
         changed.push_str(&format!(
             "    if before.{field}.len() != after.{field}.len() || before.{field}.iter().any(|row| !after.{field}.contains(row)) {{\n        return Some({entity});\n    }}\n"
@@ -112,9 +120,22 @@ fn print(domain: &DomainModel, port: &PortDecl) -> String {
             keys.join(", "),
             differs(e)
         ));
+        let same: Vec<String> = (e.key.parts.iter().map(|p| ident(&p.wire)))
+            .map(|part| format!("a.{part} == b.{part}"))
+            .collect();
+        said.push_str(&format!(
+            "        Some(&{entity}) => conf_http_said(&before.{field}, &after.{field}, words, members, {}, &[{}], |a, b| {}, {}),\n",
+            e.columns.len(),
+            keys.join(", "),
+            same.join(" && "),
+            differs(e)
+        ));
     }
     out.push_str(&format!(
         "/// The first entity whose rows are not the ones before.\nfn conf_http_changed(before: &StoreSnapshot, after: &StoreSnapshot) -> Option<&'static str> {{\n    let _ = (before, after);\n{changed}    None\n}}\n\n/// How the rows of the store differ from `want`, one line per row.\nfn conf_http_rows(after: &StoreSnapshot, want: &[String]) -> Result<Option<String>, String> {{\n    let _ = (after, want);\n{rows}    Ok(None)\n}}\n\n"
+    ));
+    out.push_str(&format!(
+        "/// [`conf_http_said`] for the entity that `words` names.\nfn conf_http_of(before: &StoreSnapshot, after: &StoreSnapshot, words: &[&str], members: &::std::collections::BTreeMap<String, ConfHttpValue>) -> Result<Option<String>, String> {{\n    let _ = (before, after, members);\n    match words.first() {{\n{said}        _ => Err(\"a line of the cases is cut\".to_string()),\n    }}\n}}\n\n"
     ));
     for e in &port.entities {
         print_row(domain, e, &mut out);
@@ -134,8 +155,14 @@ fn print_row(domain: &DomainModel, e: &PortEntity, out: &mut String) {
             true => format!("{place}.as_ref()"),
             false => format!("Some(&{place})"),
         };
+        let same = match column.ty {
+            FieldType::Scalar(Scalar::DateTime) => {
+                "|a, b| conf_http_same_second(a.as_str(), b.as_str())"
+            }
+            _ => "|_, _| false",
+        };
         format!(
-            "    if let Some(why) = conf_http_column({}, {}, {is}, want.get({i}), |t| {{\n        let mut conf_args = ::core::iter::once(t);\n        Ok({})\n    }})? {{\n        return Ok(Some(why));\n    }}\n",
+            "    if let Some(why) = conf_http_column({}, {}, {is}, conf_http_at(want, {i})?, |t| {{\n        let mut conf_args = ::core::iter::once(t);\n        Ok({})\n    }}, {same})? {{\n        return Ok(Some(why));\n    }}\n",
             string_literal(&format!("{}.{}", e.entity, column.wire)),
             column.mark.is_none(),
             parse(domain, &column.ty, false)
@@ -144,7 +171,7 @@ fn print_row(domain: &DomainModel, e: &PortEntity, out: &mut String) {
     let (keys, others): (Vec<_>, Vec<_>) =
         (e.columns.iter().enumerate()).partition(|(_, c)| e.key.has(&c.wire));
     out.push_str(&format!(
-        "/// How a {} row differs from the values `want`, or in its key alone.\n#[allow(unused_mut)]\nfn {}(row: &{}, want: &[&str], key: bool) -> Result<Option<String>, String> {{\n{}    if key {{\n        return Ok(None);\n    }}\n{}    Ok(None)\n}}\n\n",
+        "/// How a {} row differs from the values `want`, or in its key alone.\n#[allow(unused_mut)]\nfn {}(row: &{}, want: &[ConfHttpWant<'_>], key: bool) -> Result<Option<(String, String)>, String> {{\n{}    if key {{\n        return Ok(None);\n    }}\n{}    Ok(None)\n}}\n\n",
         e.entity,
         differs(e),
         e.ty,
@@ -211,7 +238,8 @@ pub struct HttpRequest {
     /// The body as JSON; none for an API with no request DTO.
     pub body: Option<String>,
     /// The actor that performs the use case: the service adds what says who that is, such as a
-    /// token or a session. None where the model names no actor.
+    /// token or a session. None where the model names no actor, and in a request that the service
+    /// has to refuse since nobody says who calls: `left` is empty then.
     pub caller: Option<String>,
     /// What the use case takes that the request has no place for, by name: the id of a row that
     /// the service finds by itself, such as the account of a session.
@@ -241,6 +269,7 @@ struct ConfHttpCase {
     body: Option<String>,
     before: Vec<String>,
     after: Vec<String>,
+    said: Vec<String>,
 }
 
 /// Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
@@ -268,7 +297,7 @@ pub fn conform_http<Port: ConformancePort>(
     let mut faults: ::std::collections::BTreeMap<String, String> = ::std::collections::BTreeMap::new();
     let mut unwritten: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     let mut called: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
-    let (mut runs, mut refused) = (0_usize, 0_usize);
+    let (mut runs, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize);
     let mut at_clock: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     for (n, line) in lines {
         let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -287,6 +316,7 @@ pub fn conform_http<Port: ConformancePort>(
             "B" => case.body = Some(rest.to_string()),
             "R" => case.before.push(rest.to_string()),
             "E" => case.after.push(rest.to_string()),
+            "A" => case.said.push(rest.to_string()),
             "C" | "X" => {
                 let case = ::core::mem::take(&mut case);
                 if faults.contains_key(&case.api) {
@@ -310,7 +340,9 @@ pub fn conform_http<Port: ConformancePort>(
                     }
                     Ok(()) => {
                         called.insert(case.api);
-                        if answer.is_some() {
+                        if answer == Some("caller") {
+                            callerless += 1;
+                        } else if answer.is_some() {
                             refused += 1;
                         } else {
                             runs += 1;
@@ -333,7 +365,7 @@ pub fn conform_http<Port: ConformancePort>(
     if called.is_empty() {
         return Ok("{unwritten}no request reaches a written use case: finish `send`, and the functions of the use cases".to_string());
     }
-    let mut line = format!("{ok}{runs} calls that run and {refused} refused, through {} APIs", called.len());
+    let mut line = format!("{ok}{runs} calls that run, {refused} refused and {callerless} without a caller, through {} APIs", called.len());
     if !at_clock.is_empty() {
         line.push_str(&format!("; not sent, since SETS_CLOCK is false: {}", each(&at_clock)));
     }
@@ -393,7 +425,8 @@ fn conf_http_case<Port: ConformancePort>(
         let want: Vec<String> = case.after.iter().map(|line| conf_http_times(line, now)).collect();
         return match conf_http_rows(&after, &want)? {
             Some(why) => Err(format!("is answered {is}, but {why}")),
-            None => Ok(()),
+            None => conf_http_body(&before, &after, &case.said, &response.body, now)
+                .map_err(|why| format!("is answered {is}, but {why}")),
         };
     };
     let mut words = answer.splitn(4, ' ');
@@ -404,6 +437,11 @@ fn conf_http_case<Port: ConformancePort>(
         "request" => {
             let want = status(400, "request", "a value of the request is not of its type");
             (is == want, format!("the DTO refuses a value: {want}"))
+        }
+        // A service that answers another status says so for 401.
+        "caller" => {
+            let want = status(401, "caller", "nobody says who calls");
+            (is == want || want == 401 && is == 403, format!("the request has no caller: {want}{}", if want == 401 { " or 403" } else { "" }))
         }
         _ => {
             let want = status(given.parse().unwrap_or_default(), code, detail);
@@ -417,6 +455,215 @@ fn conf_http_case<Port: ConformancePort>(
         Some(entity) => Err(format!("is answered {is}, but changes the rows of {entity}")),
         None => Ok(()),
     }
+}
+
+/// Compares what the body says of the rows, a line of `said` for each, with the store.
+fn conf_http_body(before: &StoreSnapshot, after: &StoreSnapshot, said: &[String], body: &str, now: i64) -> Result<(), String> {
+    if said.is_empty() {
+        return Ok(());
+    }
+    let members = conf_http_members(body).ok_or_else(|| "the body is no JSON object".to_string())?;
+    for line in said {
+        let line = conf_http_times(line, now);
+        let words: Vec<&str> = line.split(' ').collect();
+        if let Some(why) = conf_http_of(before, after, &words, &members)? {
+            return Err(why);
+        }
+    }
+    Ok(())
+}
+
+/// Compares the members that one line ties to the columns of a row: `Order 101 total=2s note=3s?`
+/// is the entity, the key of the row or `+` for the one that is new, and per member the place of
+/// its column, whether it is a number (or a Bool) or a text, and whether it may be null.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn conf_http_said<Row>(
+    before: &[Row],
+    after: &[Row],
+    words: &[&str],
+    members: &::std::collections::BTreeMap<String, ConfHttpValue>,
+    columns: usize,
+    keys: &[usize],
+    same: fn(&Row, &Row) -> bool,
+    differs: fn(&Row, &[ConfHttpWant<'_>], bool) -> Result<Option<(String, String)>, String>,
+) -> Result<Option<String>, String> {
+    let (key, fields) = match words {
+        [_, key, fields @ ..] => (*key, fields),
+        _ => return Err("a line of the cases is cut".to_string()),
+    };
+    let mut row = None;
+    if key == "+" {
+        row = after.iter().find(|a| !before.iter().any(|b| same(a, b)));
+    } else {
+        let mut want = ::std::vec![ConfHttpWant::Any; columns];
+        for (at, part) in keys.iter().zip(key.split(',')) {
+            want[*at] = ConfHttpWant::Text(part);
+        }
+        // The one a call deletes is among the rows before it.
+        for each in after.iter().chain(before) {
+            if row.is_none() && differs(each, &want, true)?.is_none() {
+                row = Some(each);
+            }
+        }
+    }
+    let Some(row) = row else {
+        return Err(format!("the store has no {} {key} to compare the body with", words[0]));
+    };
+    for field in fields {
+        let (name, how) = field.split_once('=').unwrap_or((*field, ""));
+        let nullable = how.ends_with('?');
+        let how = how.trim_end_matches('?');
+        let text = how.ends_with('s');
+        let at: usize = how.trim_end_matches(['s', 'n']).parse().map_err(|_| "a line of the cases is cut".to_string())?;
+        let is = match members.get(name) {
+            Some(ConfHttpValue::Null) | None if nullable => ConfHttpWant::Null,
+            Some(ConfHttpValue::Null) => return Ok(Some(format!("the body has null as `{name}`"))),
+            None => return Ok(Some(format!("the body has no `{name}`"))),
+            Some(ConfHttpValue::Text(is)) if text => ConfHttpWant::Text(is),
+            Some(ConfHttpValue::Other(is)) if !text => ConfHttpWant::Text(is),
+            Some(_) => return Ok(Some(format!("`{name}` of the body is no {}", if text { "text" } else { "number or Bool" }))),
+        };
+        let mut want = ::std::vec![ConfHttpWant::Any; columns];
+        want[at] = is;
+        match differs(row, &want, false) {
+            Ok(None) => {}
+            Ok(Some((stored, said))) => return Ok(Some(format!("{stored}, and `{name}` of the body is {said}"))),
+            Err(why) => return Ok(Some(format!("`{name}` of the body is of another type: {why}"))),
+        }
+    }
+    Ok(None)
+}
+
+/// A member of a JSON object: a text without its escapes, or how the JSON spells any other value.
+enum ConfHttpValue {
+    Null,
+    Text(String),
+    Other(String),
+}
+
+/// The members of the JSON object `body`.
+fn conf_http_members(body: &str) -> Option<::std::collections::BTreeMap<String, ConfHttpValue>> {
+    let mut rest = body.trim().strip_prefix('{')?.trim_start();
+    let mut members = ::std::collections::BTreeMap::new();
+    if rest == "}" {
+        return Some(members);
+    }
+    loop {
+        let (name, after) = conf_http_text(rest)?;
+        rest = after.trim_start().strip_prefix(':')?.trim_start();
+        let value = if rest.starts_with('"') {
+            let (text, after) = conf_http_text(rest)?;
+            rest = after;
+            ConfHttpValue::Text(text)
+        } else {
+            let end = conf_http_end(rest)?;
+            let value = rest[..end].trim();
+            rest = &rest[end..];
+            // `1.0` is a whole number in JSON too.
+            let whole = value.split_once('.').filter(|(_, f)| !f.is_empty() && f.bytes().all(|b| b == b'0'));
+            match value {
+                "" => return None,
+                "null" => ConfHttpValue::Null,
+                "true" | "false" => ConfHttpValue::Other(value.to_string()),
+                _ if !value.starts_with(['{', '[', '-']) && !value.starts_with(|c: ::core::primitive::char| c.is_ascii_digit()) => return None,
+                _ => ConfHttpValue::Other(whole.map_or(value, |(n, _)| n).to_string()),
+            }
+        };
+        members.insert(name, value);
+        rest = rest.trim_start();
+        if rest == "}" {
+            return Some(members);
+        }
+        rest = rest.strip_prefix(',')?.trim_start();
+    }
+}
+
+/// The JSON text that `from` starts with, and what follows it.
+fn conf_http_text(from: &str) -> Option<(String, &str)> {
+    let mut chars = from.strip_prefix('"')?.char_indices();
+    let mut out = String::new();
+    // The first half of a pair that spells one character.
+    let mut half = None;
+    while let Some((at, c)) = chars.next() {
+        if c == '"' {
+            return Some((out, &from[at + 2..]));
+        }
+        if c.is_control() || half.is_some() && c != '\\' {
+            return None;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let (_, escape) = chars.next()?;
+        out.push(match escape {
+            'n' => '\n',
+            't' => '\t',
+            'r' => '\r',
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'u' => {
+                let mut code = 0;
+                for _ in 0..4 {
+                    code = code * 16 + chars.next()?.1.to_digit(16)?;
+                }
+                if (0xD800..0xDC00).contains(&code) {
+                    half = Some(code);
+                    continue;
+                }
+                if let Some(high) = half.take() {
+                    code = 0x10000 + (high - 0xD800) * 0x400 + code.checked_sub(0xDC00).filter(|low| *low < 0x400)?;
+                }
+                ::core::primitive::char::from_u32(code)?
+            }
+            '"' | '\\' | '/' => escape,
+            _ => return None,
+        });
+    }
+    None
+}
+
+/// Where the value ends that `from` starts with, which is no text.
+fn conf_http_end(from: &str) -> Option<usize> {
+    let (mut depth, mut quoted, mut escaped) = (0_usize, false, false);
+    for (at, c) in from.char_indices() {
+        if quoted {
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' | ',' if depth == 0 => return Some(at),
+            '}' | ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether two times are of one second: a database may keep fewer digits than the service has.
+fn conf_http_same_second(a: &str, b: &str) -> bool {
+    conf_http_second(a).is_some_and(|a| conf_http_second(b) == Some(a))
+}
+
+/// The second of a time such as `2026-11-07T00:00:00.5+09:00`, counted in UTC.
+fn conf_http_second(text: &str) -> Option<i64> {
+    let number = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    // A year from March, so that a leap day is its last.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day;
+    let ahead = match text.get(19..)?.rsplit_once(['+', '-']) {
+        None => 0,
+        Some((_, offset)) => {
+            let (hours, minutes) = offset.split_once(':')?;
+            let ahead = hours.parse::<i64>().ok()? * 3_600 + minutes.parse::<i64>().ok()? * 60;
+            if text.contains('+') { ahead } else { -ahead }
+        }
+    };
+    Some(days * 86_400 + number(11, 13)? * 3_600 + number(14, 16)? * 60 + number(17, 19)? - ahead)
 }
 
 /// `text` with its times: `{{d:3}}` is the date three days after `now`, `{{dt:3}}` the time then.
@@ -450,29 +697,53 @@ fn conf_http_time(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", of_day / 3_600, of_day / 60 % 60, of_day % 60)
 }
 
-/// How a column differs from what the model says: `~` is null, `+` a value of the service's own,
-/// and `?` either.
+/// What a column has to hold.
+#[derive(Clone, Copy, PartialEq)]
+enum ConfHttpWant<'t> {
+    /// Anything, or nothing.
+    Any,
+    /// A value of the service's own.
+    Own,
+    Null,
+    Text(&'t str),
+}
+
+/// What the cases say a column holds: `~` is null, `+` a value of the service's own, and `?` either.
+fn conf_http_want(text: &str) -> ConfHttpWant<'_> {
+    match text {
+        "?" => ConfHttpWant::Any,
+        "+" => ConfHttpWant::Own,
+        "~" => ConfHttpWant::Null,
+        _ => ConfHttpWant::Text(text),
+    }
+}
+
+fn conf_http_at<'t>(want: &[ConfHttpWant<'t>], column: usize) -> Result<ConfHttpWant<'t>, String> {
+    want.get(column).copied().ok_or_else(|| "too few values".to_string())
+}
+
+/// How a column differs from what it has to hold. What it is, and what the other has.
 fn conf_http_column<Value: ::core::cmp::PartialEq + ::core::fmt::Debug>(
     name: &str,
     shown: bool,
     is: Option<&Value>,
-    want: Option<&&str>,
+    want: ConfHttpWant<'_>,
     parse: impl ::core::ops::FnOnce(&str) -> Result<Value, String>,
-) -> Result<Option<String>, String> {
-    let want = *want.ok_or_else(|| "too few values".to_string())?;
+    same: impl ::core::ops::FnOnce(&Value, &Value) -> bool,
+) -> Result<Option<(String, String)>, String> {
     let said = |v: &Value| if shown { format!("{v:?}") } else { "another value".to_string() };
-    let model = if shown { want } else { "a value it does not print" };
+    let hidden = "a value that is not printed here";
     Ok(match (want, is) {
-        ("?", _) | ("+", Some(_)) | ("~", None) => None,
-        ("+", None) => Some(format!("{name} is null, and the model has a value")),
-        (_, None) => Some(format!("{name} is null, and the model has {model}")),
-        ("~", Some(v)) => Some(format!("{name} is {}, and the model has null", said(v))),
-        (_, Some(v)) => {
+        (ConfHttpWant::Any, _) | (ConfHttpWant::Own, Some(_)) | (ConfHttpWant::Null, None) => None,
+        (ConfHttpWant::Own, None) => Some((format!("{name} is null"), "a value".to_string())),
+        (ConfHttpWant::Text(want), None) => Some((format!("{name} is null"), if shown { want } else { hidden }.to_string())),
+        (ConfHttpWant::Null, Some(v)) => Some((format!("{name} is {}", said(v)), "null".to_string())),
+        (ConfHttpWant::Text(want), Some(v)) => {
             let wanted = parse(want)?;
-            if *v == wanted {
+            if *v == wanted || same(v, &wanted) {
                 None
             } else {
-                Some(format!("{name} is {}, and the model has {model}", said(v)))
+                Some((format!("{name} is {}", said(v)), if shown { want } else { hidden }.to_string()))
             }
         }
     })
@@ -486,17 +757,18 @@ fn conf_http_match<Row>(
     rows: &[Row],
     want: &[String],
     keys: &[usize],
-    differs: fn(&Row, &[&str], bool) -> Result<Option<String>, String>,
+    differs: fn(&Row, &[ConfHttpWant<'_>], bool) -> Result<Option<(String, String)>, String>,
 ) -> Result<Option<String>, String> {
     let mut rest: Vec<&Row> = rows.iter().collect();
-    let mut new: Vec<Vec<&str>> = Vec::new();
+    let mut new: Vec<Vec<ConfHttpWant<'_>>> = Vec::new();
     for line in want {
         let mut words = line.split_whitespace();
         if words.next() != Some(entity) {
             continue;
         }
-        let want: Vec<&str> = words.collect();
-        if keys.iter().any(|k| want.get(*k) == Some(&"+")) {
+        let texts: Vec<&str> = words.collect();
+        let want: Vec<ConfHttpWant<'_>> = texts.iter().map(|t| conf_http_want(t)).collect();
+        if keys.iter().any(|k| want.get(*k) == Some(&ConfHttpWant::Own)) {
             new.push(want);
             continue;
         }
@@ -506,12 +778,12 @@ fn conf_http_match<Row>(
                 at = Some(i);
             }
         }
-        let key: Vec<&str> = keys.iter().filter_map(|k| want.get(*k).copied()).collect();
+        let key: Vec<&str> = keys.iter().filter_map(|k| texts.get(*k).copied()).collect();
         let Some(at) = at else {
             return Ok(Some(format!("the store has no {entity} {}", key.join(","))));
         };
-        if let Some(why) = differs(rest.swap_remove(at), &want, false)? {
-            return Ok(Some(format!("in {entity} {}, {why}", key.join(","))));
+        if let Some((is, model)) = differs(rest.swap_remove(at), &want, false)? {
+            return Ok(Some(format!("in {entity} {}, {is}, and the model has {model}", key.join(","))));
         }
     }
     for want in new {
@@ -527,7 +799,7 @@ fn conf_http_match<Row>(
             (Some(at), _) => {
                 rest.swap_remove(at);
             }
-            (None, Some(why)) => return Ok(Some(format!("in the new {entity}, {why}"))),
+            (None, Some((is, model))) => return Ok(Some(format!("in the new {entity}, {is}, and the model has {model}"))),
             (None, None) => return Ok(Some(format!("the store has no new {entity}"))),
         }
     }

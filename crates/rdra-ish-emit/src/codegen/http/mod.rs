@@ -5,6 +5,7 @@
 //! request of the API, and [`cases`] writes both down for the runner that [`rust`] prints into the
 //! harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
+mod answer;
 mod machine;
 mod plan;
 pub mod rust;
@@ -20,6 +21,7 @@ use rdra_ish_core::SemanticModel;
 use super::api_ir::{self, DtoField, Operand, Test};
 use super::ir::{ArgCheck, DomainModel, Field, FieldType, PortEntity, Scalar};
 use super::service::computed;
+use answer::Of;
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use plan::{Goes, Plan};
 use walk::{Step, Steps};
@@ -50,6 +52,8 @@ pub struct Cases {
     /// The calls the model runs and refuses.
     pub runs: usize,
     pub refused: usize,
+    /// The calls again without a caller.
+    pub callerless: usize,
     /// The APIs that have a call, and all of them.
     pub called: usize,
     pub apis: usize,
@@ -65,8 +69,8 @@ impl Cases {
     /// What the file holds, for the line that says it is written.
     pub fn summary(&self) -> String {
         format!(
-            "{} requests that run and {} refused, through {} of {} APIs",
-            self.runs, self.refused, self.called, self.apis
+            "{} requests that run, {} refused and {} without a caller, through {} of {} APIs",
+            self.runs, self.refused, self.callerless, self.called, self.apis
         )
     }
 }
@@ -90,12 +94,15 @@ enum Answer {
     AnyRefusal,
     /// The DTO, or a parameter of the path, refuses a value.
     NotRead,
+    /// Nobody says who calls, and the API has an `auth`.
+    NoCaller,
 }
 
 /// A request, with its values as the file spells them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Case {
     path: String,
+    caller: Option<String>,
     left: Vec<(String, String)>,
     body: Option<String>,
     answer: Answer,
@@ -159,6 +166,7 @@ pub fn cases(
     let mut constant = Vec::new();
     let mut never_run = Vec::new();
     let mut alone = Vec::new();
+    let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
     let (mut at_clock, mut capped) = (0, 0);
     for api in &boundary.apis {
         let (planned, left_out) = plan::plan(model, domain, port, &boundary, api);
@@ -193,6 +201,10 @@ pub fn cases(
         for (_, _, why) in why_not {
             *unsent.entry(why).or_default() += 1;
         }
+        unsaid.extend(plan.unsaid.iter().cloned());
+        if api.response.is_empty() {
+            silent.push(api.id.clone());
+        }
         let kept = spread(found.iter().map(|(_, case, _)| signature(case)).collect());
         capped += found.len() - kept.len();
         if kept.is_empty() {
@@ -205,6 +217,27 @@ pub fn cases(
             continue;
         }
         out.called += 1;
+        match (plan.api.auth.as_deref(), &plan.caller) {
+            (Some("none"), _) => {}
+            (Some(_), Some(_)) => {
+                let steady = || kept.iter().map(|i| &found[*i]).filter(|(_, c, _)| !c.clock);
+                let runs = steady().find(|(_, c, _)| matches!(c.answer, Answer::Runs(_)));
+                if let Some((step, case, _)) = runs.or_else(|| steady().next()) {
+                    // What the service finds by the session goes with it.
+                    let case = Case {
+                        caller: None,
+                        left: Vec::new(),
+                        answer: Answer::NoCaller,
+                        ..case.clone()
+                    };
+                    write_case(&mut out.text, &machine, &plan, step, &case);
+                    out.callerless += 1;
+                } else {
+                    no_auth.push(api.id.clone());
+                }
+            }
+            _ => no_auth.push(api.id.clone()),
+        }
         let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); plan.fields.len()];
         let named = &machine.fns(plan.method)[0].rows;
         let mut beside = vec![false; named.len()];
@@ -270,6 +303,26 @@ pub fn cases(
             constant.join(", ")
         ));
     }
+    if !unsaid.is_empty() {
+        unsaid.sort();
+        unsaid.dedup();
+        lines.push(format!(
+            "not compared in the body, since no maps_field ties it to a column of its type in the one row of its entity in the call: {}",
+            unsaid.join(", ")
+        ));
+    }
+    if !silent.is_empty() {
+        lines.push(format!(
+            "no body compared, since the model has no response for it: {}",
+            silent.join(", ")
+        ));
+    }
+    if !no_auth.is_empty() {
+        lines.push(format!(
+            "not tried without a caller, since the model has no `auth` or no actor for it, or each call needs the clock: {}",
+            no_auth.join(", ")
+        ));
+    }
     for (why, n) in unsent {
         lines.push(format!("not sent: {n} calls {}", why.why()));
     }
@@ -304,6 +357,7 @@ fn signature(case: &Case) -> String {
         Answer::Refused { code, .. } => code.clone(),
         Answer::AnyRefusal => "refused".to_string(),
         Answer::NotRead => "not read".to_string(),
+        Answer::NoCaller => "no caller".to_string(),
     }
 }
 
@@ -436,6 +490,7 @@ fn case(
     });
     Ok(Case {
         path,
+        caller: plan.caller.clone(),
         left,
         body,
         answer,
@@ -701,7 +756,8 @@ fn json(text: &str) -> String {
 }
 
 /// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `R` the rows
-/// before it, then `C` and the rows after it (`E`), or `X` with the refusal.
+/// before it, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
+/// refusal.
 fn write_case(
     out: &mut String,
     machine: &Machine<'_>,
@@ -715,7 +771,7 @@ fn write_case(
         plan.api.id,
         plan.api.method,
         case.path,
-        plan.caller.as_deref().unwrap_or("~"),
+        case.caller.as_deref().unwrap_or("~"),
         if case.clock { " clock" } else { "" }
     ));
     for (name, text) in &case.left {
@@ -732,6 +788,14 @@ fn write_case(
             for row in rows {
                 out.push_str(&format!("E {}\n", now.row(machine, row)));
             }
+            for said in &plan.said {
+                let row = match said.of {
+                    Of::New => "+".to_string(),
+                    Of::Named(i) => now.key(machine, plan, i, &step.args[i]),
+                };
+                let fields = said.fields.join(" ");
+                out.push_str(&format!("A {} {row} {fields}\n", said.entity));
+            }
             out.push_str("C\n");
         }
         Answer::Refused {
@@ -742,5 +806,6 @@ fn write_case(
         } => out.push_str(&format!("X {kind} {status} {code} {detail}\n")),
         Answer::AnyRefusal => out.push_str("X -\n"),
         Answer::NotRead => out.push_str("X request\n"),
+        Answer::NoCaller => out.push_str("X caller\n"),
     }
 }

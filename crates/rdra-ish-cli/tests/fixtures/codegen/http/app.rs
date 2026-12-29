@@ -57,9 +57,57 @@ fn id<T: From<i64>>(segment: &str) -> Result<T, ApiRefusal> {
     segment.parse::<i64>().map(T::from).map_err(|_| unread())
 }
 
-/// Answers a request: `account` is who the session is of.
-pub fn answer(db: &mut Database, method: &str, path: &str, body: &str, account: i64) -> (u16, String) {
+/// The macros take a row in the state the call leaves it in.
+macro_rules! show {
+    ($row:expr, $status:ident) => {
+        json(dto::ShowResponse {
+            id: $row.id().clone(),
+            title: $row.title().clone(),
+            price: $row.price().clone(),
+            stock: *$row.stock(),
+            status: ShowResponseStatus::$status,
+        })
+    };
+}
+
+macro_rules! order {
+    ($row:expr, $status:ident) => {
+        json(dto::OrderResponse {
+            id: if fault("another_id") { 999.into() } else { $row.id().clone() },
+            status: OrderResponseStatus::$status,
+            quantity: *$row.quantity(),
+            total: if fault("total_0") { "0".parse().unwrap() } else { $row.total().clone() },
+            // The cases write a value of any kind so; in a body it is a text like another.
+            note: if fault("note_marked") { Some("?".to_string()) } else { $row.note().cloned() },
+        })
+    };
+}
+
+fn json<T: serde::Serialize>(dto: T) -> serde_json::Value {
+    let mut body = serde_json::to_value(dto).unwrap();
+    if fault("price_left_out") {
+        body.as_object_mut().unwrap().remove("price");
+    }
+    if let (true, Some(total)) = (fault("total_as_number"), body.get_mut("total")) {
+        *total = total.as_str().unwrap().parse::<f64>().unwrap().into();
+    }
+    body
+}
+
+/// Answers a request: `caller` is whose session it has, and `account` the id in it.
+pub fn answer(
+    db: &mut Database,
+    method: &str,
+    path: &str,
+    body: &str,
+    caller: Option<&str>,
+    account: i64,
+) -> (u16, String) {
     let segments: Vec<&str> = path.split('/').skip(1).collect();
+    let open_to_all = segments == ["members"] || fault("anyone");
+    if caller.is_none() && !open_to_all {
+        return (401, "who is it?".to_string());
+    }
     let said = match (method, &segments[..]) {
         ("POST", ["members"]) => register(db, body),
         ("POST", ["shows"]) => add_show(db, body),
@@ -93,11 +141,11 @@ fn member() -> MemberCapability {
 fn register(db: &mut Database, body: &str) -> Answer {
     let request: dto::RegisterRequest = read(body)?;
     let email = request.email;
-    execute_register(db, member().into(), |_, _| {
+    let out = execute_register(db, member().into(), |_, _| {
         Ok::<_, RegisterError>(RegisterValues { account_id: None, account_email: email })
     })
     .map_err(failed)?;
-    Ok((201, "registered".into()))
+    Ok((201, json(dto::AccountResponse { id: out.account.id })))
 }
 
 fn add_show(db: &mut Database, body: &str) -> Answer {
@@ -106,7 +154,7 @@ fn add_show(db: &mut Database, body: &str) -> Answer {
     if fault("price_and_stock_swapped") {
         (price, stock) = (stock.to_string().parse().unwrap(), price.as_str().parse().unwrap());
     }
-    execute_add_show(db, organizer().into(), |_, _| {
+    let out = execute_add_show(db, organizer().into(), |_, _| {
         Ok::<_, AddShowError>(AddShowValues {
             show_id: None,
             show_title: request.title,
@@ -115,24 +163,24 @@ fn add_show(db: &mut Database, body: &str) -> Answer {
         })
     })
     .map_err(failed)?;
-    Ok((201, "added".into()))
+    Ok((201, show!(out.show, Draft)))
 }
 
 fn open(db: &mut Database, show: &str) -> Answer {
-    execute_open_sales(db, organizer().into(), id(show)?).map_err(failed)?;
-    Ok((200, "open".into()))
+    let OpenSalesOutcome::Ran(out) = execute_open_sales(db, organizer().into(), id(show)?).map_err(failed)?;
+    Ok((200, show!(out.show, OnSale)))
 }
 
 fn close(db: &mut Database, show: &str) -> Answer {
-    execute_close_sales(db, organizer().into(), id(show)?).map_err(failed)?;
-    Ok((200, "closed".into()))
+    let CloseSalesOutcome::Ran(out) = execute_close_sales(db, organizer().into(), id(show)?).map_err(failed)?;
+    Ok((200, show!(out.show, Closed)))
 }
 
 fn place_order(db: &mut Database, body: &str, account: i64) -> Answer {
     let request: dto::PlaceOrderRequest = read(body)?;
     let quantity = if fault("quantity_1") { 1 } else { request.quantity };
     let note = request.note.filter(|_| !fault("note_dropped"));
-    execute_place_order(db, member().into(), request.show_id, account.into(), |_, _| {
+    let PlaceOrderOutcome::FromOnSale(out) = execute_place_order(db, member().into(), request.show_id, account.into(), |_, _| {
         Ok::<_, PlaceOrderError>(PlaceOrderValues {
             order_id: None,
             order_quantity: quantity,
@@ -143,15 +191,15 @@ fn place_order(db: &mut Database, body: &str, account: i64) -> Answer {
         })
     })
     .map_err(failed)?;
-    Ok((201, "placed".into()))
+    Ok((201, order!(out.order, Placed)))
 }
 
 fn pay(db: &mut Database, order: &str) -> Answer {
-    execute_pay(db, member().into(), id(order)?, |_, _| {
+    let PayOutcome::Ran(out) = execute_pay(db, member().into(), id(order)?, |_, _| {
         Ok::<_, PayError>(PayValues { order_paid_at: time(0), now: time(0) })
     })
     .map_err(failed)?;
-    Ok((200, "paid".into()))
+    Ok((200, order!(out.order, Paid)))
 }
 
 fn cancel(db: &mut Database, order: &str) -> Answer {
@@ -162,6 +210,10 @@ fn cancel(db: &mut Database, order: &str) -> Answer {
         None => 0.into(),
     };
     drop(tx);
-    execute_cancel(db, member().into(), order, show).map_err(failed)?;
-    Ok((200, "cancelled".into()))
+    let order = match execute_cancel(db, member().into(), order, show).map_err(failed)? {
+        CancelOutcome::FromDraft(out) => out.order,
+        CancelOutcome::FromOnSale(out) => out.order,
+        CancelOutcome::FromClosed(out) => out.order,
+    };
+    Ok((200, order!(order, Cancelled)))
 }

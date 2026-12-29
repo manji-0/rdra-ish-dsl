@@ -54,7 +54,14 @@ const SEND: &str = r#"    // The model says who may call at all; the session say
         path = path.replace("/orders/101", &format!("/orders/{}", any.id));
     }
     let body = request.body.unwrap_or_default();
-    let (status, body) = ticket::app::answer(db, &request.method, &path, &body, account);
+    let (status, body) = ticket::app::answer(
+        db,
+        &request.method,
+        &path,
+        &body,
+        request.caller.as_deref(),
+        account,
+    );
     HttpResponse { status, body }
 "#;
 
@@ -139,7 +146,10 @@ fn a_mistake_in_a_handler_fails_the_run() {
     let (ok, all) = rdra(&dir, &check, "");
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
-    assert!(all.contains(" refused, through 7 APIs"), "{all}");
+    assert!(
+        all.contains(" refused and 6 without a caller, through 7 APIs"),
+        "{all}"
+    );
     assert!(
         all.contains("one value in every call that runs, so a handler that ignores it passes: "),
         "{all}"
@@ -173,6 +183,28 @@ fn a_mistake_in_a_handler_fails_the_run() {
         ),
         ("any_order", "PayApi", "/orders/101/pay"),
         ("any_account", "PlaceOrderApi", "Order.account_id is"),
+        (
+            "total_0",
+            "PlaceOrderApi",
+            "Order.total is Money(\"12.50\"), and `total` of the body is 0",
+        ),
+        (
+            "note_marked",
+            "PlaceOrderApi",
+            "Order.note is null, and `note` of the body is ?",
+        ),
+        ("another_id", "CancelApi", "and `id` of the body is 999"),
+        (
+            "price_left_out",
+            "OpenSalesApi",
+            "but the body has no `price`",
+        ),
+        (
+            "total_as_number",
+            "PayApi",
+            "but `total` of the body is no text",
+        ),
+        ("anyone", "CancelApi", "is answered 200"),
         ("two_lines", "PayApi", "is answered 500 one line another"),
     ] {
         let (ok, all) = rdra(&dir, &check, fault);

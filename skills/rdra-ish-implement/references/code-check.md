@@ -92,7 +92,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeSqlcStale` | With `stores = "sqlc"`, the Go code in `sqlcgen` is not of the generated statements | Run `sqlc generate` in the directory of `skeletons`; delete a file reported as left over |
 | `CodeReyloEmpty` | npm picked the empty `reylo` 0.0.0 on a Node older than 24 | Use Node 24, then `npm install reylo@0.13` |
 | `CodeSqlUntyped` | With `stores = "reylo"` or `sqlx_checked = true`, the development database lacks a table or a column of a statement, or is out of reach | Bring it up to date with `export --kind sql` and the files of `sql/schema`, or `sql/store_schema.sql` for `sqlx` |
-| `CodeConformance` with `the HTTP check fails` | `run`: a handler answered a call of the model with another status, or stored other rows. Each line has the request, and what the model says | Fix the handler the line names. Where the status is meant, say so in `status` of the `http_test` file |
+| `CodeConformance` with `the HTTP check fails` | `run`: a handler answered a call of the model with another status, stored other rows, or said something else in the body. Each line has the request, and what the model says | Fix the handler the line names. Where the status is meant, say so in `status` of the `http_test` file |
 | `CodeConformance` with `the store check fails` | `run`: a store of `skeletons`, tried by itself, lost or changed a row | Fix the method of the store the line names |
 | `CodeConformance` with `the read check fails` | `run`: a declared read returned other rows than the model gives, or in another order; the line names the call | Where the statement is as generated, report it as a bug of rdra-ish; else restore it with `codegen model --code` |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
@@ -155,13 +155,15 @@ optimistic write passes (`UPDATE .. WHERE id = ? AND status = ?`, no row matched
 In Rust, set `http_test = "../tests/support/http.rs"` in the table and run `codegen model --code`. It writes the file
 once: fill in `send`, which builds the router over the given database, adds the token or session of
 `request.caller`, and returns the status and the body. `request.left` has the ids the service finds by
-itself, such as the account of the session. The run then compares the status and the rows of each call with the model.
+itself, such as the account of the session. The run then compares the status, the rows and the body of each call with the model, and
+tries each API that has an `auth` without a caller: `request.caller` is none then, and `send` adds no token.
 
 - Add each `maps_field` line that the `http:` lines of the run ask for. An API without one gets no call.
 - A warning `CodeHttpUncalled` means that no API has what it takes, so no handler was checked.
 - A line `one value in every call that runs` names the fields a handler can ignore and still pass. Test
   those by hand.
-- It compares no body of a response, sends no call without a caller, and sends no request with several lines.
+- A field of a response is compared where a `maps_field` ties it to a column of the row the call is about.
+- It compares no body of a refusal, and sends no request with several lines.
 
 ## Run the service
 

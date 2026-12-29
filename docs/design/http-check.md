@@ -4,7 +4,7 @@
 <!-- derived-from ./code-check.md -->
 <!-- constrained-by ../codegen.md#the-conformance-port-harness-and-traces -->
 
-Status: step 1 is implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
+Status: steps 1 and 2 are implemented for Rust ([The HTTP check](../cli-reference.md#the-http-check)). The rest is a plan; the owner
 settled the four [decisions](#decisions) as recommended on 2026-12-29.
 
 ## Summary
@@ -177,7 +177,7 @@ Each step is a pull request that is useful by itself.
 
 1. Rust: requests from the traces, the status and the rows. The prototype found 7 of the 10 mistakes with these.
    Done: the generated check finds 8 in the ticket service of its test, whose traces order two tickets in some calls.
-2. The body and the call with no caller, which found two more.
+2. The body and the call with no caller, which found two more. Done: with these the check finds all ten in the PostgreSQL service.
 3. Values that differ, for the tenth.
 4. Requests with several rows.
 5. TypeScript and Go.
