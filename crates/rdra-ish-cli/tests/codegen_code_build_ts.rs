@@ -417,7 +417,7 @@ fn a_model_adapter_conforms_whatever_the_domain_code_became() {
     let all = text_slashed(&out);
     assert!(out.status.success(), "{all}");
     assert!(
-        all.contains("  ran: 11 traces, 21 calls, 11 refused calls, 7 interleaved commits; 32 calls made again by prepare and commit\n"),
+        all.contains("  ran: 12 traces, 22 calls, 11 refused calls, 7 interleaved commits; 33 calls made again by prepare and commit\n"),
         "{all}"
     );
     assert!(

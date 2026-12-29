@@ -59,6 +59,7 @@ fn init_writes_a_table_that_code_takes() {
             manifest.starts_with("[model]\nname = \"rdra-ish-init-"),
             "{manifest}"
         );
+        assert!(manifest.ends_with("\nvalue_tests = true\n"), "{manifest}");
         let code = codegen(&dir, &["--code"]);
         assert!(code.status.success(), "{lang}: {}", text(&code.stderr));
         for file in files {

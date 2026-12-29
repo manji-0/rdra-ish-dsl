@@ -325,8 +325,8 @@ runs once for each row. Report it to the user with the change of the model that 
 rows of the condition; do not edit the generated file.
 
 The model's traces call no values function, so a wrong total or sign passes them. `value_tests = true` in the
-table writes a test beside each function, once: replace its last line with what the call must store, and change
-the rows to unequal numbers. `check --code=run` runs the written ones, and names the functions with none. Run the service too
+table writes a test beside each function, once: change its rows to unequal numbers, make the call in its comment
+code with what your function takes, and replace its last line with what the call must store. `check --code=run` runs the written ones, and names the functions with none. Run the service too
 (`code-check.md`, "Run the service"). Compare amounts and times by value: the operators in Rust,
 `a.Compare(b)` in Go, `Money.compare(a, b)` in TypeScript, where `<` compares the text.
 
