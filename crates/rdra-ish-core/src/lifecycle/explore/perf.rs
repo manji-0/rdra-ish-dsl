@@ -197,7 +197,7 @@ impl Kind {
                 Term::Index(At::Param(p)) => {
                     reads.insert((p, None));
                 }
-                Term::Slot { .. } | Term::Index(_) | Term::Now => other = true,
+                Term::Slot { .. } | Term::Index(_) | Term::Now | Term::Arith(_) => other = true,
                 Term::Lit(_) | Term::Int(_) => {}
             }
         }

@@ -73,7 +73,7 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/can_reach_unmet.rdra` | ok | fail `OrderCanFinish` | No deadlock, but an Order moves between `pending` and `on_hold` forever; `can_reach` fails with the states it is confined to |
 | `samples/can_reach_met.rdra` | ok | ok | The same model with Restock: every reachable state can still finish |
 | `samples/event_order.rdra` | ok | ok | `triggers(EvOrderExecuted, IssueCert)` runs IssueCert only after the event, so its `after` assertion holds |
-| `samples/partial_scope.rdra` | fail `DerivedColumnRead_Audit_score` | fails before any cone; `--entity Order` passes | Audit's `forbidden` reads an arithmetic `@derived` column; `--entity Order` defers it under `not checked:` |
+| `samples/partial_scope.rdra` | fail `DerivedColumnRead_Audit_score` | fails before any cone; `--entity Order` passes | Audit's `forbidden` reads a `@derived` column worked out from a key; `--entity Order` defers it under `not checked:` |
 | `samples/one_to_one_shared.rdra` | ok | fail `Unique_Shipment_Order` | Two use cases link two Shipments to one Order; one instance cannot show it |
 | `samples/none_any_child.rdra` | ok | ok | `.none(Invoice)` on Issue says "no invoice yet" and reads the link only; `Unique_Invoice_Order` holds |
 | `samples/none_any_child_bypassed.rdra` | ok | fail `Unique_Invoice_Order` | Reissue creates a second Invoice under a closed Order without the guard |

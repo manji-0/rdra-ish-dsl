@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::lifecycle::explore::plan_tests::{random_state, shipped_models, Mix};
-use crate::lifecycle::types::VarId;
+use crate::lifecycle::types::{Arith, ArithOp, VarId};
 use crate::lifecycle::{Bounds, Scope};
 
 /// Draws predicates over the rows in scope: one param per entity, then the binders.
@@ -48,7 +48,35 @@ impl Draw<'_> {
         (Term::Slot { var, at }, var)
     }
 
+    /// Arithmetic over up to four slots of numbers and an integer; `None` when none of a few
+    /// slots drawn is a number.
+    fn arith(&mut self, depth: usize) -> Option<Term> {
+        if depth == 0 {
+            if self.mix.below(4) == 0 {
+                return Some(Term::Int(i64::from(self.mix.below(4))));
+            }
+            return (0..6).find_map(|_| {
+                let (term, var) = self.slot();
+                self.ts.var(var).domain.is_numeric().then_some(term)
+            });
+        }
+        Some(Term::Arith(Box::new(Arith {
+            column: String::new(),
+            lhs: self.arith(depth - 1)?,
+            op: self.pick(&[ArithOp::Add, ArithOp::Sub, ArithOp::Mul]),
+            rhs: self.arith(depth - 1)?,
+        })))
+    }
+
     fn atom(&mut self) -> Pred {
+        if self.mix.below(4) == 0 {
+            let (depth, other) = (1 + self.mix.below(2), self.mix.below(2));
+            let sides = (self.arith(depth.into())).zip(self.arith(other.into()));
+            if let Some((lhs, rhs)) = sides {
+                let op = self.pick(&[CmpOp::Eq, CmpOp::Ne, CmpOp::Lt, CmpOp::Ge]);
+                return Pred::Cmp(lhs, op, rhs);
+            }
+        }
         let (lhs, var) = self.slot();
         let size = self.ts.var(var).domain.size(self.ts);
         let lit = |me: &mut Self| Term::Lit(Value(me.mix.below(size)));

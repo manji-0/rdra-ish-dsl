@@ -711,7 +711,7 @@ $ rdra-ish check samples/formal-verification/partial_scope.rdra --entity Order
 bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check does not read are unbounded
 scope: --entity Order
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
-  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
+  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, and it reads order_id, a key, whose value the lifecycle does not hold
   whether Record can run is not decided: no cone of a selected entity keeps it
 OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 ```

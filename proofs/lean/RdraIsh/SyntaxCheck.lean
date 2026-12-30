@@ -52,6 +52,7 @@ def Pred.raw (fE : E → Nat) (fC : C → Nat) (fO : O → Nat) : Pred E C O →
   | .ff => .ff
   | .cmp x op y => .cmp (x.raw fE fC fO) op.raw (y.raw fE fC fO)
   | .inn x ys => .inn (x.raw fE fC fO) (ys.map (Term.raw fE fC fO))
+  | .calc _ xs => .calc (xs.map (Term.raw fE fC fO))
   | .not p => .not (Pred.raw fE fC fO p)
   | .and p q => .and (Pred.raw fE fC fO p) (Pred.raw fE fC fO q)
   | .or p q => .or (Pred.raw fE fC fO p) (Pred.raw fE fC fO q)
@@ -172,6 +173,9 @@ theorem pwf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) :
     simp only [Pred.raw, Data.pwf, Bool.and_eq_true] at h
     exact ⟨F.twf_of ps ctx x h.1, fun y hy =>
       F.twf_of ps ctx y (List.all_eq_true.1 h.2 _ (List.mem_map.2 ⟨y, hy, rfl⟩))⟩
+  | ctx, .calc _ xs, h => by
+    simp only [Pred.raw, Data.pwf] at h
+    exact fun x hx => F.twf_of ps ctx x (List.all_eq_true.1 h _ (List.mem_map.2 ⟨x, hx, rfl⟩))
   | ctx, .not p, h => by
     simp only [Pred.raw, Data.pwf] at h
     exact F.pwf_of ps ctx p h
@@ -316,6 +320,7 @@ def cookPred : RPred → Pred Nat Nat Nat
   | .ff => .ff
   | .cmp x op y => .cmp (cookTerm x) (cookOp op) (cookTerm y)
   | .inn x ys => .inn (cookTerm x) (ys.map cookTerm)
+  | .calc xs => .calc (fun _ => false) (xs.map cookTerm)
   | .not p => .not (cookPred p)
   | .and p q => .and (cookPred p) (cookPred q)
   | .or p q => .or (cookPred p) (cookPred q)
@@ -385,6 +390,11 @@ theorem raw_cookPred : ∀ φ : RPred, (cookPred φ).raw id id id = φ
     congr 1
     conv => rhs; rw [← List.map_id ys]
     exact List.map_congr_left fun y _ => raw_cookTerm y
+  | .calc xs => by
+    simp only [cookPred, Pred.raw, List.map_map]
+    congr 1
+    conv => rhs; rw [← List.map_id xs]
+    exact List.map_congr_left fun x _ => raw_cookTerm x
   | .not p => by simp only [cookPred, Pred.raw, raw_cookPred p]
   | .and p q => by simp only [cookPred, Pred.raw, raw_cookPred p, raw_cookPred q]
   | .or p q => by simp only [cookPred, Pred.raw, raw_cookPred p, raw_cookPred q]

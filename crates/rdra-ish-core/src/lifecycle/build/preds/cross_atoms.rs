@@ -151,7 +151,7 @@ impl Builder<'_> {
                                 if (l.1.is_numeric() && r.1.is_numeric())
                                     || (!ordered && l.1.compares_with(&r.1)) =>
                             {
-                                columns_cmp(l, op, r)
+                                columns_cmp(&self.ts, l, op, r)
                             }
                             _ => {
                                 self.diag(
@@ -171,7 +171,7 @@ impl Builder<'_> {
                         match self.numeric_term(prop.lhs.entity, &prop.lhs.column, lat, site, &what)
                         {
                             Some(l) => {
-                                let r = self.int_term(*n, prop.lhs.entity, site);
+                                let r = self.int_term(*n, &l, prop.lhs.entity, site);
                                 Pred::Cmp(l, op, r)
                             }
                             None => Pred::False,

@@ -118,13 +118,7 @@ fn derived_operands(col: &ModelColumn) -> Vec<&str> {
                 std::iter::once(prop.lhs_column.as_str()).chain(rhs)
             })
             .collect(),
-        Some(DerivedExpr::Arith(arith)) => [&arith.lhs, &arith.rhs]
-            .into_iter()
-            .filter_map(|o| match o {
-                ArithOperand::Column(c) => Some(c.as_str()),
-                ArithOperand::Int(_) => None,
-            })
-            .collect(),
+        Some(DerivedExpr::Arith(arith)) => arith.columns().collect(),
         None => Vec::new(),
     }
 }

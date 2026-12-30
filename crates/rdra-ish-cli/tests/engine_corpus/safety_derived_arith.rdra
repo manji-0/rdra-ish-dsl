@@ -1,0 +1,53 @@
+// trap: a derived number is the true one: past the top of the Int range, below 0, and null.
+// total is qty times price, up to 4 where a column holds 2. An engine that kept it in the
+// range, or gave it a state of its own, would miss the order of 4 (rule 1). Approve takes only
+// a total up to 2 (rule 0). left is a price less a discount that may be null: it is null then, so
+// it is less than nothing (rule 2). net is total less such a discount: it is -1 for one that is
+// one above the total (rule 3), which the TLA+ writes a null Int as.
+// flags: --int-range-max 2
+// expect Forbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Order_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Quote_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Order_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Order_4: native=counterexample tlc=counterexample z3=refuted
+entity Order "Order" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  discount: Int @null
+  total: Int @derived(qty * price)
+  net: Int @null @derived(total - discount)
+  status: Enum(open, approved) @default(open) @end(open, approved)
+}
+
+entity Quote "Quote" {
+  id: Int @pk
+  price: Int
+  discount: Int @null
+  left: Int @null @derived(price - discount)
+}
+
+usecase Place "Place"
+usecase Cut "Give a discount"
+usecase Approve "Approve"
+usecase Offer "Offer a price"
+usecase Lower "Lower it"
+
+creates(Place, Order)
+chooses(Place, Order.qty)
+chooses(Place, Order.price)
+sets(Cut, Order.discount == present)
+transitions(Approve, Order.status, open -> approved)
+creates(Offer, Quote)
+chooses(Offer, Quote.price)
+sets(Lower, Quote.discount == present)
+
+condition Small "Small enough to approve"
+holds(Small, Order.total <= 2)
+applies_to(Small, Approve)
+
+forbidden(Order, status == approved, total > 2)
+forbidden(Order, total > 3)
+forbidden(Quote, left < 2, discount == null)
+forbidden(Order, net < 0)
+forbidden(Order, net == total, discount == present)

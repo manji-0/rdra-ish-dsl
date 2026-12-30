@@ -537,7 +537,7 @@ scope: --entity Order
 cones: 1 for 1 invariant(s) and 0 after-assert(s)
 temporal properties: none
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
-  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
+  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, and it reads order_id, a key, whose value the lifecycle does not hold
   whether Record can run is not decided: no cone of a selected entity keeps it
 state models (BFS on 1 entity cone): 1 state model, 2 states witnessed, 0 deadlocks, 0 use cases that never run
 proof (Z3 version 5.4.1 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order

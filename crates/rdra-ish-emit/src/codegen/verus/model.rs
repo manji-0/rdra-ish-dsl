@@ -88,7 +88,9 @@ impl Ctx<'_> {
             }
             Term::Index(a) => Ok((at(a)?.1, Ty::Id)),
             Term::Lit(v) => Ok((String::new(), Ty::Lit(*v))),
-            Term::Int(_) | Term::Now => Err("Int values and `now` are not covered".to_string()),
+            Term::Int(_) | Term::Now | Term::Arith(_) => {
+                Err("Int values and `now` are not covered".to_string())
+            }
         }
     }
 

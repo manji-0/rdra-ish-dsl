@@ -377,6 +377,23 @@ impl Conc<'_> {
                 self.column(state, entity, slot, field).0,
             );
         }
+        // A stored row holds what the expression of a derived column gives, which a condition
+        // may read. One declared after another may read it.
+        let model = self.model;
+        let columns = &(model.entities.values().find(|e| e.id == entity))
+            .expect("an entity")
+            .columns;
+        let mut row: BTreeMap<String, Json> = out.clone().into_iter().collect();
+        for column in columns {
+            let Some(expr) = &column.derived_expr else {
+                continue;
+            };
+            let null = out.get(&column.name).is_none_or(Json::is_null);
+            if let (false, Some(value)) = (null, derived(model, columns, expr, &row)) {
+                row.insert(column.name.clone(), value.clone());
+                out.insert(column.name.clone(), value);
+            }
+        }
         Json::Object(out)
     }
 
@@ -1792,6 +1809,16 @@ fn printed_code_agrees_on_the_domain_samples() {
 fn printed_code_computes_the_derived_columns() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived.rdra".to_string(),
+    ]);
+}
+
+/// Conditions that read a derived number: a product, a difference that is null while an operand
+/// is, one of a parent row, and one against another
+/// (tests/fixtures/codegen/derived_conditions.rdra).
+#[test]
+fn printed_code_checks_conditions_on_derived_numbers() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_conditions.rdra".to_string(),
     ]);
 }
 

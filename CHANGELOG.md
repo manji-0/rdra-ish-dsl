@@ -75,6 +75,14 @@
 
 ### Added
 
+- Rules, conditions and properties read an arithmetic `@derived` column. With
+  `amount: Int @derived(qty * price)`, `forbidden(Order, amount > 24)` and
+  `holds(Within, Order.amount <= Customer.limit)` are checked by the native checker, TLC and z3, and
+  the generated functions check the condition on the row's column. The value is the true one past
+  `--int-range-max`, and null while an operand is
+  ([Derived numbers](docs/language-reference.md#derived-numbers)). These reads were the error
+  `DerivedColumnRead`, which is left for an expression that reads a key, whose value can pass
+  2147483647, or that holds more than 64 operations.
 - `http_test = "../tests/support/http.rs"` in `[code.rust]`, `http.ts` in `[code.ts]`, or `../service/http_test.go` in `[code.go]`: `check --code=run` sends the calls of the model's traces
   through the HTTP handlers of the service, in the process of the test, and compares the status, the rows and the body
   with the model. It tries each API that has an `auth` without a caller too. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or

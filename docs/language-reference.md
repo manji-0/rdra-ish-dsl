@@ -1068,7 +1068,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
 | `@personal`, `@secret` | The column holds personal data, or a credential such as a password hash. Outputs name the mark, and `check` follows the value ([Personal data and secrets](#personal-data-and-secrets)). |
 | `@end(v, ...)` | States of an `Enum` or variation column a row may stay at for good: no `Deadlock` there, even when an arm leaves it, and the state diagram draws an end state. An undeclared value is `UnknownEndValue`; `@end` on a column with no values is `EndOnNonEnumColumn`. `lint` `end-redundant` warns on a value no arm leaves ([Deadlocks](./state-derivation.md#deadlocks)). |
-| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). A derived column counts once in a comparison that the lifecycle reads through its expression at most once (`d == true`, `d != false`, `d == false`), and twice in one it reads twice (`d == null`, `d == present`, `d in (true, false)`), so a chain of `d == null` links doubles per link and the limit admits six. The lifecycle cannot evaluate an arithmetic one (`DerivedColumnRead`). |
+| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). A derived column counts once in a comparison that the lifecycle reads through its expression at most once (`d == true`, `d != false`, `d == false`), and twice in one it reads twice (`d == null`, `d == present`, `d in (true, false)`), so a chain of `d == null` links doubles per link and the limit admits six. Rules, conditions and properties read either kind ([Derived numbers](#derived-numbers)). |
 
 - A composite `@pk(...)`, `@unique(...)`, or `@index(...)` is written on one column line but
   belongs to the entity.
@@ -1079,6 +1079,45 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 - `fmt` keeps a written `Order.qty` qualifier; the exports print bare column names.
   [`export`](./cli-reference.md#export) says how DBML, SQL, and JSON Schema print each
   annotation and key.
+
+#### Derived numbers
+
+`forbidden`, `invariant`, `holds` and the other rules, conditions and properties compare an
+arithmetic `@derived` column as they compare a stored number:
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  discount: Int @null
+  amount: Int @derived(qty * price)
+  net: Int @null @derived(amount - discount)
+}
+entity Customer "Customer" { id: Int @pk  limit: Int }
+relate(Order, Customer, N:1)
+usecase Approve "Approve"
+condition Within "Within the limit"
+holds(Within, Order.amount <= Customer.limit)
+applies_to(Within, Approve)
+forbidden(Order, net < 0)
+```
+
+- The value is the one the expression gives in each state. It is not cut to the Int range of the
+  run: with `--int-range-max 5`, `amount` goes up to 25 and `net` down to -5. A literal past every
+  value the column can take, such as `amount > 26` there, is `IntLiteralOutOfBounds`.
+- It is null while an operand is, and compares as any null does ([Null](#null)).
+- `Money` and `Decimal` columns are compared as whole numbers, as stored ones are.
+- The run tracks every column the expression reads, so a rule on a product of two columns a caller
+  chooses can take many more states than one on a stored number.
+- An expression that reads a key is `DerivedColumnRead`: the lifecycle holds which row a key names and
+  not its number. So is one whose value can pass 2147483647, the largest number TLC holds, as the
+  fourth power of a column can at a wide Int range, and one with more than 64 operations once the
+  derived columns it reads are put in.
+- `unchanged(amount)` and a `sets` that reads the column are errors. Write them on the columns it is
+  derived from.
+- The generated function reads the column from the row it is given. A condition on a derived number of
+  a row the use case creates, or whose columns it writes, is checked and gets no function (a comment in the output says so).
 
 #### Value conditions
 
@@ -2202,7 +2241,7 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
   `@derived(net + tax)` on the column instead.
 - The generated code reads no sum of a sum: `total == net + tax` beside `grand == total + fee` on one row the
   use case creates is checked, and gets no function (a comment in the output says so). Write `grand` as
-  `@derived(total + fee)`, which no rule can read, or in a second use case that updates the row.
+  `@derived(total + fee)`, or in a second use case that updates the row.
 - A number goes to the column itself only. `sets(Add, Line.no == Order.last_no + 1)` is
   `SetsOffsetUnsupported`: in a step that adds two rows, both would get one number. Keep the next
   number on the parent, copy it to the child, and add 1 to it in the same step.
@@ -3139,6 +3178,7 @@ A comparison is true or false, never unknown:
   `true` nor `false` while `qty` is null (`bulk == null` holds). `warm: Bool @null @derived(color
   == red)` is null while `color` is. One that reads another derived column is null while that
   one is: with `bulk` above, `big: Bool @null @derived(bulk == true)` is null while `qty` is.
+  An arithmetic one is null while an operand is.
 - A unique set reads null the same way: two null rows do not agree, so neither breaks
   `Unique_<Entity>_<columns>` ([Unique column sets](./state-derivation.md#unique-column-sets)).
 - `sets(UC, E.col == null)` writes null. `@default(null)` is no value of an `Enum` or `Bool`.

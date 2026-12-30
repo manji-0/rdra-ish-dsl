@@ -149,7 +149,8 @@ variable: a String column with no `@null`, a non-null Int-like column not read a
 published entity. A rule, a condition or a property that compares a String or Int-like
 column with no variable is the build error `UnsupportedComparison`, as is one whose two sides
 are one column of one row (`build/preds/atoms.rs::Builder::compares_with_itself`), and one that
-reads an arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
+reads an arithmetic `@derived` column that reads a key, or whose value can pass `2^31 - 1`, or that
+holds more than 64 operations, is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
 `required`, `exclusive`), a `holds` or an `after` that reads a published entity does not load
 (`PublishedEntityReadByOwner`), a property that reads one is `UnsupportedComparison`, and a copy
 from one is `UnboundCopySource`. A
@@ -163,8 +164,8 @@ the owner, so a relink changes it; a key to a parent with no lifecycle state is
 variable holds, since no step writes it, except where a `drives` comparison reads the column,
 which is `UnsupportedComparison`; `unchanged` of a column of a published entity is
 `UnsupportedComparison`, as any property's read of it is; and an `unchanged` of a `@derived` column is
-refused when the model loads. A predicate that reads a Bool `@derived` column reads its defining
-expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
+refused when the model loads. A predicate that reads a `@derived` column reads its defining
+expression, a formula for a Bool one and a term for a number ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
 *Choice.* Two points follow the code (`build/naming.rs::Named` and
 `build/vars.rs::Builder::column_var`), because the notes' variable table says only that such a column exists when something
@@ -310,8 +311,14 @@ while an operand is `⊥`, under `not` too. An operand that is another logical `
 column is `⊥` exactly where that column's expression is, so a chain of them reads as its
 expressions inlined.
 
+An arithmetic `@derived` column is a term: `a + b`, `a - b` or `a * b` over the numbers its
+operands hold in the state, taken in the integers and not in `[m+1]`, and `⊥` where an operand is
+`⊥`. The comparisons above read it as any number, so `null` tests on it ask whether an operand is
+`⊥`. The build keeps the terms whose value stays within `2^31 - 1` in size at the run's bounds
+(`types.rs::Term::span`), since TLC's integers end there, and reports the others.
+
 *Implemented by* `lifecycle::types::Pred`, `TransitionSystem::eval` (`expr.rs`),
-`expr.rs::compare`, `build/preds/mod.rs::columns_cmp` (the two-column rule), and
+`expr.rs::compare`, `expr.rs::calculated` (the arithmetic), `build/preds/mod.rs::columns_cmp` (the two-column rule), and
 `build/preds/atoms.rs::lists_whole_domain`; `tests/null_table.rs` computes the
 reference's table through them and compares it with the page; `build/preds/checks.rs::passes`
 is the `@derived` reading. `lists_whole_domain` folds a set that lists every value of a

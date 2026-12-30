@@ -418,9 +418,15 @@ pub enum StateDiag {
         entity: String,
         site: Site,
     },
-    /// An Int literal outside the bounded domain `0..=max`: in a rule, or a numeric `@default`
-    /// (its site a `ModelRef::Column`).
-    IntLiteralOutOfBounds { value: i64, max: u8, site: Site },
+    /// An Int literal outside the bounded domain `min..=max`: in a rule, or a numeric `@default`
+    /// (its site a `ModelRef::Column`). The domain is the Int range, or the numbers the
+    /// arithmetic `@derived` column it is compared with can be.
+    IntLiteralOutOfBounds {
+        value: i64,
+        min: i64,
+        max: i64,
+        site: Site,
+    },
     /// A column with more than the 256 values a state cell holds: a nullable Int at
     /// `--int-range-max 255` (null and `0..=255`), a nullable Enum of 256 values, or an Enum of
     /// 257. Its top values would wrap onto its first ones, null for a nullable column. `int`
@@ -520,8 +526,13 @@ pub enum StateDiag {
         reason: String,
         site: Site,
     },
-    /// A lifecycle construct reads an arithmetic `@derived` column, which has no state var.
-    DerivedColumnRead { column: String, site: Site },
+    /// A lifecycle construct reads an arithmetic `@derived` column whose value the lifecycle
+    /// cannot work out from what it holds.
+    DerivedColumnRead {
+        column: String,
+        reason: String,
+        site: Site,
+    },
     /// A `holds` body applied to a use case compares an entity that no key joins to a row the
     /// use case binds, so the guard holds when any row of it anywhere satisfies the body.
     UnjoinedGuardRead {
@@ -1460,14 +1471,19 @@ impl fmt::Display for StateDiag {
                 f,
                 "a state of the system packs into {bits} bits, more than the {most} a packed state addresses; give fewer instances (--instance-count, --instances) or a smaller --int-range-max"
             ),
-            StateDiag::IntLiteralOutOfBounds { value, max, site } => match &site.fact {
+            StateDiag::IntLiteralOutOfBounds {
+                value,
+                min,
+                max,
+                site,
+            } => match &site.fact {
                 ModelRef::Column { column, .. } => write!(
                     f,
-                    "@default({value}) of {column} is outside the bounded domain 0..{max}"
+                    "@default({value}) of {column} is outside the bounded domain {min}..{max}"
                 ),
                 _ => write!(
                     f,
-                    "Int literal {value} is outside the bounded domain 0..{max}"
+                    "Int literal {value} is outside the bounded domain {min}..{max}"
                 ),
             },
             StateDiag::UnbindableScope {
@@ -1565,10 +1581,9 @@ impl fmt::Display for StateDiag {
                 comparison, reason, ..
             } => write!(f, "{comparison}: {reason}"),
             StateDiag::NoSuchMark { mark, reason, .. } => write!(f, "{mark}: {reason}"),
-            StateDiag::DerivedColumnRead { column, .. } => write!(
-                f,
-                "{column} is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead"
-            ),
+            StateDiag::DerivedColumnRead { column, reason, .. } => {
+                write!(f, "{column} is derived by arithmetic, and {reason}")
+            }
             StateDiag::UnjoinedGuardRead {
                 condition,
                 usecase,

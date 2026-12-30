@@ -20,6 +20,9 @@
 //!   becomes `Not` of one with `Lt` or `Le`;
 //! - `Term::Index(at)` becomes `index e at` with `e` the entity of the param or quantifier
 //!   `at` names (one past the last entity when there is none, which `twf` then rejects);
+//! - a comparison with arithmetic in it (`Term::Arith`) becomes `calc` of the slots, rows and
+//!   clock its two sides read: Lean takes its value to be some function of what they hold,
+//!   so the numbers and the operators, which no proof reads, are not in the certificate;
 //! - an optional owner holds `null` as value 0 and slot `k` as `k + 1` (`Domain::Instance`):
 //!   its base, a literal compared with it, a literal written to it and a value chosen for it
 //!   become `null` or `k`; any other literal and an `Int` stay as they are;
@@ -125,12 +128,33 @@ impl Dump<'_> {
                 json!(["index", e, self.reference(at, depth)])
             }
             Term::Now => json!(["now"]),
+            Term::Arith(_) => {
+                self.outside
+                    .push("arithmetic outside a comparison".to_string());
+                json!(["null"])
+            }
         }
+    }
+
+    /// A comparison with arithmetic among `terms`, as the terms its value is a function of.
+    fn calc(&mut self, terms: &[&Term], params: &[Param], ctx: &[EntId]) -> Json {
+        let read: Vec<Json> = (terms.iter())
+            .flat_map(|t| t.leaves())
+            .filter(|t| !matches!(t, Term::Int(_) | Term::Lit(_)))
+            .map(|t| self.term(t, None, params, ctx))
+            .collect();
+        json!(["calc", read])
     }
 
     /// A predicate under the quantifiers `ctx`, outermost first.
     fn pred(&mut self, p: &Pred, params: &[Param], ctx: &mut Vec<EntId>) -> Json {
+        let calculated = |t: &Term| matches!(t, Term::Arith(_));
         match p {
+            Pred::Cmp(x, _, y) if calculated(x) || calculated(y) => self.calc(&[x, y], params, ctx),
+            Pred::In(x, ys) if calculated(x) || ys.iter().any(calculated) => {
+                let terms: Vec<&Term> = std::iter::once(x).chain(ys).collect();
+                self.calc(&terms, params, ctx)
+            }
             Pred::True => json!(["tt"]),
             Pred::False => json!(["ff"]),
             Pred::Cmp(x, o, y) => {

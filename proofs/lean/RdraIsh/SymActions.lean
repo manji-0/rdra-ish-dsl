@@ -80,12 +80,15 @@ inductive Op where
   | lt
   | le
 
-/-- A predicate (`Pred`), with binary `And` and `Or`. -/
+/-- A predicate (`Pred`), with binary `And` and `Or`. `calc f xs` is a comparison with
+arithmetic in it (`Term::Arith`): some function `f` of what the arithmetic's operands `xs`,
+and any other term compared, hold. No proof says which function. -/
 inductive Pred (E C O : Type) where
   | tt
   | ff
   | cmp (x : Term E C O) (op : Op) (y : Term E C O)
   | inn (x : Term E C O) (ys : List (Term E C O))
+  | calc (f : List (Option Nat) → Bool) (xs : List (Term E C O))
   | not (p : Pred E C O)
   | and (p q : Pred E C O)
   | or (p q : Pred E C O)
@@ -237,6 +240,7 @@ def eval (s t : St E C O) (b : Nat → Nat) : List Nat → Pred E C O → Bool
   | _, .ff => false
   | env, .cmp x op y => op.ev (tval s t b env x) (tval s t b env y)
   | env, .inn x ys => ys.any (fun y => decide (tval s t b env x = tval s t b env y))
+  | env, .calc f xs => f (xs.map (tval s t b env))
   | env, .not p => !(eval s t b env p)
   | env, .and p q => eval s t b env p && eval s t b env q
   | env, .or p q => eval s t b env p || eval s t b env q
@@ -330,6 +334,7 @@ def twf (ps : List (Param E)) (ctx : List E) : Term E C O → Prop
 def pwf (ps : List (Param E)) : List E → Pred E C O → Prop
   | ctx, .cmp x _ y => S.twf ps ctx x ∧ S.twf ps ctx y
   | ctx, .inn x ys => S.twf ps ctx x ∧ ∀ y ∈ ys, S.twf ps ctx y
+  | ctx, .calc _ xs => ∀ x ∈ xs, S.twf ps ctx x
   | ctx, .not p => pwf ps ctx p
   | ctx, .and p q => pwf ps ctx p ∧ pwf ps ctx q
   | ctx, .or p q => pwf ps ctx p ∧ pwf ps ctx q

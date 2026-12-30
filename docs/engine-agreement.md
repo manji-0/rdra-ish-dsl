@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 116 cases with 293 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 117 cases with 298 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -268,6 +268,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_delete_cascade` | `.on_delete(cascade)` keeps its one-row delete, with no guard and no `DanglingKey_*` |  | `Forbidden_OrderLine_0` cex, z3 refuted |
 | `safety_delete_restrict` | A delete the key's children reject waits until no present child names the row |  | `DanglingKey_OrderLine_Order`, `DanglingKey_Payment_Order` ok, z3 proved, BFS ok/ok/ok |
 | `safety_delete_set_null` | `.on_delete(set_null)` keeps its one-row delete, with no guard and no `DanglingKey_*` |  | `Forbidden_OrderLine_0` cex, z3 refuted |
+| `safety_derived_arith` | a derived number is the true one: past the top of the Int range, below 0, and null; `net` is -1 beside a null one, which the TLA+ writes as -1 | `--int-range-max 2` | `Forbidden_Order_0`, `Forbidden_Quote_2` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_3`, `Forbidden_Order_4` cex, z3 refuted |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
 | `safety_column_sums` | `sets(UC, E.n == E.n - F.n)` reads the amount off another row, also one the step creates and one per line of a `.many()` call; the explorer reads the sum as cases at the run's range, z3 as one equation |  | `Forbidden_Product_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Product_1`, `Forbidden_Bin_2` cex, z3 refuted; `Forbidden_Bin_3` ok, z3 unproved |
@@ -517,7 +518,11 @@ leaves: CBMC unwinds to the bound every walk over a list whose length or kind it
 to a constant, so a shape of symbolic kind, a list of two predicates, a box in a box, or a
 quantifier over a symbolic entity does not finish in minutes. A predicate is well typed, as
 the build makes it: a slot term reads a var of the entity of the param or binder it names.
-They prove the read set of a predicate, not the split of an action's guards between
+No harness covers arithmetic (`Term::Arith`): under Kani a walk that meets it is a failed
+assertion (`no_arithmetic`, `types.rs`), so the proofs also show that none is built. That
+`pred_reads` covers it rests on `Term::each_leaf`, read from the code, and on the
+certificates of the corpus case `safety_derived_arith` (`core/tests/certify.rs`). The
+harnesses prove the read set of a predicate, not the split of an action's guards between
 `plain_reads`, `mark_reads` and `copy_reads`, and not a step: a harness over an action's list of
 guards or of effects (`each_successor`) did not finish in minutes, so no harness proves that a
 step changes only `Wr(a)` or that what it writes is a function of `Rd(a) ∪ Wr(a)`.

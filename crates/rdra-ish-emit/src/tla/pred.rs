@@ -2,7 +2,7 @@
 //! numeric when either side is Int-typed, `null` equal only to `null` and never ordered, and
 //! an owner compared with a bound entity's slot.
 
-use rdra_ish_core::lifecycle::{At, CmpOp, Domain, Pred, Sum, Term, TransitionSystem};
+use rdra_ish_core::lifecycle::{ArithOp, At, CmpOp, Domain, Pred, Sum, Term, TransitionSystem};
 
 use super::{render_value, TlaNames, NULL_INT};
 
@@ -147,6 +147,9 @@ impl Ctx<'_> {
                 };
             }
         }
+        if let (Term::Arith(_), _) | (_, Term::Arith(_)) = (a, b) {
+            return self.calculated(a, op, b);
+        }
         let numeric_slot = |t: &Term| self.slot(t).filter(|(_, d)| d.is_numeric());
         let domain = numeric_slot(a).or_else(|| numeric_slot(b)).map(|(_, d)| d);
         let is_number = |t: &Term| matches!(t, Term::Int(_) | Term::Now);
@@ -199,6 +202,64 @@ impl Ctx<'_> {
         format!("{slot} {op} {{{}}}", values.join(", "))
     }
 
+    /// A comparison of arithmetic with a number. Its value can be `NULL_INT` with no operand
+    /// null, so null is asked of the columns it reads.
+    fn calculated(&self, a: &Term, op: CmpOp, b: &Term) -> String {
+        let present = |t: &Term| -> Vec<String> {
+            t.leaves()
+                .filter_map(|t| self.slot(t))
+                .filter(|(_, d)| d.has_null())
+                .map(|(s, _)| format!("{s} # {NULL_INT}"))
+                .collect()
+        };
+        let (l, r) = (self.number(a), self.number(b));
+        let (pl, pr) = (present(a), present(b));
+        let given = |sym: &str| {
+            let holds = format!("{l} {sym} {r}");
+            (pl.iter().chain(&pr).cloned().chain([holds]))
+                .collect::<Vec<_>>()
+                .join(" /\\ ")
+        };
+        let equal = || match pl.is_empty() || pr.is_empty() {
+            true => given("="),
+            // Two nulls are equal.
+            false => {
+                let (pl, pr) = (pl.join(" /\\ "), pr.join(" /\\ "));
+                format!("(({}) \\/ (~({pl}) /\\ ~({pr})))", given("="))
+            }
+        };
+        match op {
+            CmpOp::Eq => equal(),
+            CmpOp::Ne => format!("~({})", equal()),
+            CmpOp::Lt => given("<"),
+            CmpOp::Le => given("<="),
+            CmpOp::Gt => given(">"),
+            CmpOp::Ge => given(">="),
+        }
+    }
+
+    /// A side of a comparison of arithmetic, as a number.
+    fn number(&self, t: &Term) -> String {
+        match t {
+            Term::Int(n) => n.to_string(),
+            Term::Now => format!("now{}", self.prime()),
+            Term::Slot { .. } => self.slot(t).map(|(s, _)| s).unwrap_or_default(),
+            Term::Arith(a) => {
+                let side = |t: &Term| match (t, self.number(t)) {
+                    (Term::Arith(_), n) => format!("({n})"),
+                    (_, n) => n,
+                };
+                let op = match a.op {
+                    ArithOp::Add => "+",
+                    ArithOp::Sub => "-",
+                    ArithOp::Mul => "*",
+                };
+                format!("{} {op} {}", side(&a.lhs), side(&a.rhs))
+            }
+            Term::Lit(_) | Term::Index(_) => unreachable!("arithmetic is compared with numbers"),
+        }
+    }
+
     /// Numeric comparison; a nullable operand is guarded out of every ordered comparison.
     fn numeric(&self, a: &Term, op: CmpOp, b: &Term, domain: Option<&Domain>) -> String {
         let operand = |t: &Term| -> (String, bool) {
@@ -217,6 +278,7 @@ impl Ctx<'_> {
                     let (s, d) = self.slot(t).expect("slot");
                     (s, *d == Domain::NullableInt)
                 }
+                Term::Arith(_) => unreachable!("`calculated` compares arithmetic"),
             }
         };
         let ((l, ln), (r, rn)) = (operand(a), operand(b));

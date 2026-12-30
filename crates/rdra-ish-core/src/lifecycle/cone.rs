@@ -87,11 +87,13 @@ impl TransitionSystem {
         reads
     }
 
+    /// The var a leaf term reads (`Term::leaves`).
     fn term_reads(&self, t: &Term, out: &mut impl Extend<VarId>) {
         match t {
             Term::Slot { var, .. } => out.extend([*var]),
             Term::Now => out.extend(self.now),
             Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
+            Term::Arith(_) => unreachable!("`each_term` gives the leaves"),
         }
     }
 
@@ -194,6 +196,7 @@ impl TransitionSystem {
         }
     }
 
+    /// The cells a leaf term reads (`Term::leaves`).
     fn term_cells_at(&self, t: &Term, binding: &[u8], bound: &[u8], out: &mut impl Extend<usize>) {
         match t {
             Term::Slot {
@@ -212,6 +215,7 @@ impl TransitionSystem {
             },
             Term::Now => out.extend(self.now.map(|n| self.offset(n))),
             Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
+            Term::Arith(_) => unreachable!("`each_term` gives the leaves"),
         }
     }
 

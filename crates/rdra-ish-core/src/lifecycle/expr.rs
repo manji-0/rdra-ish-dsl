@@ -1,7 +1,7 @@
 //! The one evaluator of `Pred` over a `State`. The explorer uses it for guards, invariants,
 //! and after-asserts; a printer walks the same tree.
 
-use super::types::{At, CmpOp, Domain, EntId, Pred, Term, Value, VarId};
+use super::types::{arith, ArithOp, At, CmpOp, Domain, EntId, Pred, Term, Value, VarId};
 use super::TransitionSystem;
 use crate::lifecycle::narrow::id8;
 
@@ -331,7 +331,8 @@ impl TransitionSystem {
             Term::Now => self
                 .now
                 .is_none_or(|now| a.get(self, now, 0) == b.get(self, now, 0)),
-            _ => true,
+            Term::Slot { .. } | Term::Lit(_) | Term::Int(_) | Term::Index(_) => true,
+            Term::Arith(_) => unreachable!("`unchanged` compares a stored column"),
         }
     }
 
@@ -354,7 +355,37 @@ impl TransitionSystem {
                 let now = self.now.expect("predicate reads now without a clock");
                 Operand::Number(i64::from(state.get(self, now, 0).0))
             }
+            #[cfg(kani)]
+            Term::Arith(_) => super::types::no_arithmetic(),
+            #[cfg(not(kani))]
+            Term::Arith(a) => calculated(
+                a.op,
+                &self.operand(&a.lhs, state, env),
+                &self.operand(&a.rhs, state, env),
+            ),
         }
+    }
+}
+
+impl Operand<'static> {
+    /// Arithmetic that is null.
+    pub(crate) const NULL_NUMBER: Self = {
+        static NUMBER: Domain = Domain::NullableInt;
+        Operand::Value(Value::NULL, Some(&NUMBER))
+    };
+}
+
+/// `lhs op rhs`, the value of a `Term::Arith` whose operands read `lhs` and `rhs`: null when
+/// either is.
+pub(crate) fn calculated(op: ArithOp, lhs: &Operand, rhs: &Operand) -> Operand<'static> {
+    let number = |o: &Operand| match o {
+        Operand::Number(n) => Some(*n),
+        Operand::Value(v, Some(d)) if d.is_numeric() => d.number(*v),
+        Operand::Value(..) | Operand::Slot(_) => unreachable!("arithmetic reads numbers"),
+    };
+    match (number(lhs), number(rhs)) {
+        (Some(l), Some(r)) => Operand::Number(arith(op, l, r)),
+        _ => Operand::NULL_NUMBER,
     }
 }
 
@@ -417,7 +448,7 @@ pub(crate) fn compare(lhs: &Operand, op: CmpOp, rhs: &Operand) -> bool {
     ordered(index(lhs).cmp(&index(rhs)), op)
 }
 
-fn compare_numbers(lhs: Option<i64>, op: CmpOp, rhs: Option<i64>) -> bool {
+pub(crate) fn compare_numbers(lhs: Option<i64>, op: CmpOp, rhs: Option<i64>) -> bool {
     match (lhs, rhs) {
         (Some(a), Some(b)) => ordered(a.cmp(&b), op),
         _ => match op {

@@ -6,9 +6,10 @@
 //!
 //! - **Negation goes inward.** `¬∃x. p` becomes `∀x. ¬p`, and De Morgan's laws do the same for
 //!   `And` and `Or`, so a negation is left on the atoms alone, where it flips a table.
-//! - **An atom becomes a table.** An atom compares at most two values, each a byte of the state
-//!   or the slot of a binding. Its answers for every such byte, or pair of bytes, are worked out
-//!   once by `compare`, which `eval` calls too, so table and tree agree by construction.
+//! - **An atom becomes a table.** An atom compares two values, each a byte of the state or the
+//!   slot of a binding, or arithmetic over some. When it reads at most two bytes, its answers for
+//!   every such byte, or pair of bytes, are worked out once by `compare`, which `eval` calls too,
+//!   so table and tree agree by construction. Arithmetic over more is worked out when read.
 //! - **A condition leaves a quantifier that does not bind what it reads.** `∃x. (p ∧ q(x))` is
 //!   `p ∧ ∃x. q(x)`, and `∀x. (p ∨ q(x))` is `p ∨ ∀x. q(x)`, over no rows too. A rule along a
 //!   chain of owners is built as nested quantifiers around one conjunction; this way each link
@@ -21,8 +22,12 @@
 //! `tests.rs` random predicates. The closure check (claim N5 of docs/theory/claims.md) reads the rules by
 //! `eval` alone, in every build.
 
-use crate::lifecycle::expr::{compare, ordered, Env, Operand, StateSlice};
-use crate::lifecycle::types::{ActId, At, CmpOp, Domain, EntId, Guard, Pred, Term, Value};
+use crate::lifecycle::expr::{
+    calculated, compare, compare_numbers, ordered, Env, Operand, StateSlice,
+};
+use crate::lifecycle::types::{
+    arith, ActId, ArithOp, At, CmpOp, Domain, EntId, Guard, Pred, Term, Value,
+};
 use crate::lifecycle::TransitionSystem;
 
 /// The most binders a compiled predicate nests, the rule's own included. One with more is
@@ -58,6 +63,13 @@ enum Node {
         minus: bool,
         top: u8,
     },
+    /// `lhs op rhs` is `holds`: a comparison of arithmetic that reads more than two cells.
+    Numbers {
+        lhs: Num,
+        op: CmpOp,
+        rhs: Num,
+        holds: bool,
+    },
     All(Box<[Node]>),
     Any(Box<[Node]>),
     /// Over the present rows of an entity, each bound in turn as binder `bound`.
@@ -68,6 +80,40 @@ enum Node {
         over: Over,
         body: Box<Node>,
     },
+}
+
+/// A number a comparison reads; `None` is null.
+enum Num {
+    Fixed(i64),
+    /// The byte itself, or one less, 0 for null, when the column has a null.
+    Cell {
+        cell: Cell,
+        nullable: bool,
+    },
+    Arith(Box<(Num, ArithOp, Num)>),
+}
+
+impl Num {
+    fn read(&self, read: &Read) -> Option<i64> {
+        match self {
+            Num::Fixed(n) => Some(*n),
+            Num::Cell { cell, nullable } => i64::from(read.byte(*cell))
+                .checked_sub(i64::from(*nullable))
+                .filter(|n| *n >= 0),
+            Num::Arith(a) => Some(arith(a.1, a.0.read(read)?, a.2.read(read)?)),
+        }
+    }
+
+    fn cells(&self, out: &mut impl FnMut(&Cell)) {
+        match self {
+            Num::Fixed(_) => {}
+            Num::Cell { cell, .. } => out(cell),
+            Num::Arith(a) => {
+                a.0.cells(out);
+                a.2.cells(out);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -155,6 +201,12 @@ impl Node {
                 };
                 sum.is_some_and(|sum| sum <= *top && sum == after)
             }
+            Node::Numbers {
+                lhs,
+                op,
+                rhs,
+                holds,
+            } => compare_numbers(lhs.read(read), *op, rhs.read(read)) == *holds,
             Node::All(parts) => parts.iter().all(|p| p.holds(read)),
             Node::Any(parts) => parts.iter().any(|p| p.holds(read)),
             Node::Rows {
@@ -196,6 +248,13 @@ impl Node {
             Node::Byte { cell, .. } => named(cell),
             Node::Pair { cells, .. } => cells.iter().any(named),
             Node::Sum { cells, .. } => cells.iter().any(named),
+            Node::Numbers { lhs, rhs, .. } => {
+                let mut any = false;
+                for side in [lhs, rhs] {
+                    side.cells(&mut |c| any |= named(c));
+                }
+                any
+            }
             Node::All(parts) | Node::Any(parts) => parts.iter().any(|p| p.names(bound)),
             Node::Rows { body, .. } => body.names(bound),
         }
@@ -207,7 +266,7 @@ impl Node {
             Node::Const(_) => 0,
             Node::Byte { .. } => 1,
             Node::Pair { .. } => 2,
-            Node::Sum { .. } => 3,
+            Node::Sum { .. } | Node::Numbers { .. } => 3,
             Node::All(parts) | Node::Any(parts) => 2 + parts.iter().map(Node::cost).sum::<usize>(),
             Node::Rows { slots, body, .. } => 4 + slots * body.cost(),
         }
@@ -349,21 +408,32 @@ impl<'a> Compiler<'a> {
 
     /// `lhs op rhs`, negated when `holds` is false: the table of what `compare` says.
     fn atom(&self, lhs: &Term, op: CmpOp, rhs: &Term, holds: bool) -> Node {
-        let says =
-            |a: u8, b: u8| compare(&self.operand(lhs, a), op, &self.operand(rhs, b)) == holds;
-        let table = |cell: Cell, says: &dyn Fn(u8) -> bool| {
-            let mut values = [0u64; 4];
-            for b in (0..=u8::MAX).filter(|&b| says(b)) {
-                values[usize::from(b >> 6)] |= 1 << (b & 63);
+        let mut cells: Vec<(Cell, usize)> = Vec::new();
+        for (cell, size) in lhs
+            .leaves()
+            .chain(rhs.leaves())
+            .filter_map(|t| self.cell(t))
+        {
+            if cells.iter().all(|(c, _)| *c != cell) {
+                cells.push((cell, size));
             }
-            Node::Byte { cell, values }
+        }
+        // What it says when the first cell reads `a` and the second `b`.
+        let says = |a: u8, b: u8| {
+            let first = cells.first().map(|c| c.0);
+            let byte = |cell: Cell| if first == Some(cell) { a } else { b };
+            compare(&self.operand(lhs, &byte), op, &self.operand(rhs, &byte)) == holds
         };
-        match (self.cell(lhs), self.cell(rhs)) {
-            (None, None) => Node::Const(says(0, 0)),
-            (Some((a, _)), None) => table(a, &|v| says(v, 0)),
-            (None, Some((b, _))) => table(b, &|v| says(0, v)),
-            (Some((a, _)), Some((b, _))) if a == b => table(a, &|v| says(v, v)),
-            (Some((a, rows)), Some((b, cols))) => {
+        match cells[..] {
+            [] => Node::Const(says(0, 0)),
+            [(cell, _)] => {
+                let mut values = [0u64; 4];
+                for b in (0..=u8::MAX).filter(|&b| says(b, 0)) {
+                    values[usize::from(b >> 6)] |= 1 << (b & 63);
+                }
+                Node::Byte { cell, values }
+            }
+            [(a, rows), (b, cols)] => {
                 let bytes = |n: usize| (0..=u8::MAX).take(n);
                 Node::Pair {
                     cells: [a, b],
@@ -374,6 +444,30 @@ impl<'a> Compiler<'a> {
                         .collect(),
                 }
             }
+            _ => Node::Numbers {
+                lhs: self.number(lhs),
+                op,
+                rhs: self.number(rhs),
+                holds,
+            },
+        }
+    }
+
+    /// `term`, a side of a comparison of arithmetic.
+    fn number(&self, term: &Term) -> Num {
+        match term {
+            Term::Arith(a) => {
+                Num::Arith(Box::new((self.number(&a.lhs), a.op, self.number(&a.rhs))))
+            }
+            Term::Int(n) => Num::Fixed(*n),
+            Term::Slot { .. } | Term::Now | Term::Index(_) | Term::Lit(_) => Num::Cell {
+                cell: self
+                    .cell(term)
+                    .expect("arithmetic is compared with numbers")
+                    .0,
+                nullable: matches!(term, Term::Slot { var, .. }
+                    if self.ts.var(*var).domain == Domain::NullableInt),
+            },
         }
     }
 
@@ -398,19 +492,27 @@ impl<'a> Compiler<'a> {
                 let (offset, size) = var(self.ts.now.expect("predicate reads now without a clock"));
                 (Cell::Fixed(offset), size)
             }
-            Term::Lit(_) | Term::Int(_) => return None,
+            Term::Lit(_) | Term::Int(_) | Term::Arith(_) => return None,
         })
     }
 
-    /// What `TransitionSystem::operand` reads for `term` where its cell holds `byte`.
-    fn operand(&self, term: &Term, byte: u8) -> Operand<'a> {
-        let domain = |v| -> &'a Domain { &self.ts.var(v).domain };
+    /// What `TransitionSystem::operand` reads for `term` where its cells hold what `byte` says.
+    fn operand(&self, term: &Term, byte: &dyn Fn(Cell) -> u8) -> Operand<'a> {
+        let read = || byte(self.cell(term).expect("the term reads a cell").0);
         match term {
-            Term::Slot { var, .. } => Operand::Value(Value(byte), Some(domain(*var))),
+            Term::Slot { var, .. } => {
+                let domain: &'a Domain = &self.ts.var(*var).domain;
+                Operand::Value(Value(read()), Some(domain))
+            }
             Term::Lit(value) => Operand::Value(*value, None),
             Term::Int(n) => Operand::Number(*n),
-            Term::Index(_) => Operand::Slot(byte),
-            Term::Now => Operand::Number(i64::from(byte)),
+            Term::Index(_) => Operand::Slot(read()),
+            Term::Now => Operand::Number(i64::from(read())),
+            Term::Arith(a) => calculated(
+                a.op,
+                &self.operand(&a.lhs, byte),
+                &self.operand(&a.rhs, byte),
+            ),
         }
     }
 }

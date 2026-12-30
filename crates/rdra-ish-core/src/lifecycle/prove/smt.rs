@@ -194,6 +194,12 @@ pub(super) fn sub(a: Expr, b: Expr) -> Expr {
     Expr::app("-", Sort::Int, vec![a, b])
 }
 
+pub(super) fn mul(a: Expr, b: Expr) -> Expr {
+    want(Sort::Int, &a);
+    want(Sort::Int, &b);
+    Expr::app("*", Sort::Int, vec![a, b])
+}
+
 fn quant(q: &'static str, vars: Vec<Expr>, body: Expr) -> Expr {
     debug_assert!(!vars.is_empty(), "a {q} binds nothing");
     debug_assert!(vars.iter().all(Expr::is_sym), "a {q} binds a non-symbol");
