@@ -11,14 +11,19 @@
 //! stands for too. A value is read as the encoding reads it: a var's function gives the
 //! domain index, a key's gives the row of its slot, or `nil` when it names none.
 //!
+//! Arithmetic is checked in two parts. Each operation has a shape of its own, checked the same
+//! way against `expr.rs::calculated`; and a comparison reads its value as a side of its own
+//! (`Side::Calc`), any number and, where an operand can be, null. The numbers tried there run
+//! past the other side's on both ends, which is all an order tells apart.
+//!
 //! Values past the run's bounds (numbers past `int_max`, rows past the slot count) are not
 //! enumerated: the native comparison has no value there.
 
 use super::{value_term, Enc, Op};
-use crate::lifecycle::expr::{compare, Operand};
+use crate::lifecycle::expr::{calculated, compare, Operand};
 use crate::lifecycle::prove::smt::eval::{eval, Val, NIL};
 use crate::lifecycle::prove::smt::{Expr, Sort};
-use crate::lifecycle::types::{At, CmpOp, Domain, EntId, Pred, Term, Value};
+use crate::lifecycle::types::{ArithOp, At, CmpOp, Domain, EntId, Pred, Term, Value};
 use crate::lifecycle::TransitionSystem;
 
 /// One side of a comparison, as `Enc::term` reads it.
@@ -29,10 +34,17 @@ enum Side {
     Num(i64),
     Now,
     Row(EntId),
+    /// The value of arithmetic, which `nullable` says can be null.
+    Calc {
+        nullable: bool,
+    },
 }
 
 /// A comparison's operator and its two sides.
 type Shape = (Side, CmpOp, Side);
+
+/// An operation of arithmetic and its two operands.
+type Operation = (Side, ArithOp, Side);
 
 /// The predicates the encoding states: each with the entities its params and binders name.
 pub(in crate::lifecycle::prove) struct Encoded<'p> {
@@ -48,15 +60,93 @@ pub(in crate::lifecycle::prove) fn compare_faults(
     preds: &[Encoded<'_>],
 ) -> Vec<String> {
     let mut shapes: Vec<Shape> = Vec::new();
+    let mut operations: Vec<Operation> = Vec::new();
     for p in preds {
         let mut bound = p.bound.to_vec();
         collect(ts, p.pred, p.params, &mut bound, &mut shapes);
+        collect_operations(ts, p.pred, &mut operations);
     }
     let enc = Enc::of(ts);
-    shapes
-        .iter()
+    (shapes.iter())
         .filter_map(|shape| check(&enc, shape, encoded).err())
+        .chain((operations.iter()).filter_map(|o| check_operation(ts, o).err()))
         .collect()
+}
+
+/// The side of `t`, a term that is no slot index.
+fn number_side(ts: &TransitionSystem, t: &Term) -> Side {
+    match t {
+        Term::Slot { var, .. } => Side::Var(ts.var(*var).domain.clone()),
+        Term::Lit(v) => Side::Lit(*v),
+        Term::Int(n) => Side::Num(*n),
+        Term::Now => Side::Now,
+        Term::Arith(_) => Side::Calc {
+            nullable: t
+                .leaves()
+                .any(|t| matches!(t, Term::Slot { var, .. } if ts.var(*var).domain.has_null())),
+        },
+        Term::Index(_) => unreachable!("the index of a row is no number"),
+    }
+}
+
+/// Every operation of the arithmetic `pred` compares.
+fn collect_operations(ts: &TransitionSystem, pred: &Pred, out: &mut Vec<Operation>) {
+    fn of(ts: &TransitionSystem, t: &Term, out: &mut Vec<Operation>) {
+        let Term::Arith(a) = t else {
+            return;
+        };
+        of(ts, &a.lhs, out);
+        of(ts, &a.rhs, out);
+        let operation = (number_side(ts, &a.lhs), a.op, number_side(ts, &a.rhs));
+        if !out.contains(&operation) {
+            out.push(operation);
+        }
+    }
+    for node in pred.nodes() {
+        match node {
+            Pred::Cmp(a, _, b) => {
+                of(ts, a, out);
+                of(ts, b, out);
+            }
+            Pred::In(a, vs) => {
+                of(ts, a, out);
+                vs.iter().for_each(|v| of(ts, v, out));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `Enc::arith` of an operation held to `calculated`, on every value of its operands.
+fn check_operation(ts: &TransitionSystem, operation: &Operation) -> Result<(), String> {
+    let (l, op, r) = operation;
+    let (ls, rs) = (sides(ts, l, true), sides(ts, r, false));
+    let what = format!("`Enc::arith` of {l:?} {op:?} {r:?}");
+    let (null, n) = match Enc::arith(&ls.op, *op, &rs.op) {
+        Ok(Op::Num(n)) => (Expr::bool(false), n),
+        Ok(Op::NullNum(null, n)) => (null, n),
+        Ok(_) => return Err(format!("{what} is no number")),
+        Err(_) => return Ok(()),
+    };
+    each_value((l, &ls), (r, &rs), &mut |ln, rn, sym| {
+        let want = match calculated(*op, ln, rn) {
+            Operand::Number(n) => Some(n),
+            _ => None,
+        };
+        let got = match eval(&null, sym) {
+            Ok(Val::Bool(true)) => Ok(None),
+            Ok(Val::Bool(false)) => eval(&n, sym).map(Some),
+            other => Err(format!("{other:?}")),
+        };
+        match got == Ok(want.map(Val::Int)) {
+            true => Ok(()),
+            false => Err(format!(
+                "{what} disagrees with the native arithmetic at {} and {}: the term {n} reads {got:?}, the native {want:?}",
+                show(ln),
+                show(rn)
+            )),
+        }
+    })
 }
 
 fn collect(
@@ -68,12 +158,9 @@ fn collect(
 ) {
     let mut push = |a: &Term, op: CmpOp, b: &Term, bound: &[EntId]| {
         let side = |t: &Term| match t {
-            Term::Slot { var, .. } => Side::Var(ts.var(*var).domain.clone()),
-            Term::Lit(v) => Side::Lit(*v),
-            Term::Int(n) => Side::Num(*n),
-            Term::Now => Side::Now,
             Term::Index(At::Param(p) | At::Next(p)) => Side::Row(params[usize::from(*p)]),
             Term::Index(At::Bound(b)) => Side::Row(bound[usize::from(*b)]),
+            t => number_side(ts, t),
         };
         let shape = (side(a), op, side(b));
         if !out.contains(&shape) {
@@ -146,6 +233,21 @@ fn sides<'d>(ts: &TransitionSystem, side: &'d Side, left: bool) -> Sides<'d> {
                 .map(|k| (Operand::Number(k), Some(Val::Int(k))))
                 .collect(),
         },
+        Side::Calc { nullable } => {
+            let top = 2 * i64::from(ts.bounds.int_max) + 2;
+            let null = nullable.then(|| Expr::sym(format!("{name}_null"), Sort::Bool));
+            Sides {
+                values: (-top..=top)
+                    .map(|n| (Operand::Number(n), Some(Val::Int(n))))
+                    // Where it is null its number may be any; the check reads this one.
+                    .chain(nullable.then_some((Operand::NULL_NUMBER, Some(Val::Int(0)))))
+                    .collect(),
+                op: match null {
+                    Some(null) => Op::NullNum(null, sym(Sort::Int)),
+                    None => Op::Num(sym(Sort::Int)),
+                },
+            }
+        }
         Side::Row(e) => Sides {
             op: Op::Row(sym(Sort::Ent(*e)), *e),
             values: (0..ts.slots(*e))
@@ -202,29 +304,47 @@ fn check(enc: &Enc, shape: &Shape, encode: Encoder) -> Result<(), String> {
             }
         }
     }
+    each_value((l, &ls), (r, &rs), &mut |ln, rn, sym| {
+        let want = compare(ln, *op, rn);
+        let got = eval(&term, sym);
+        match got == Ok(Val::Bool(want)) {
+            true => Ok(()),
+            false => Err(format!(
+                "`Enc::compare` of {l:?} {op:?} {r:?} disagrees with the native comparison at {} and {}: the term {term} reads {got:?}, the native {want}",
+                show(ln),
+                show(rn)
+            )),
+        }
+    })
+}
+
+/// What each symbol of a term reads.
+type Symbols<'s> = &'s dyn Fn(&str) -> Option<Val>;
+
+/// `f` on every value of two sides, with what the symbols of their terms read there, up to the
+/// first error.
+fn each_value(
+    (l, ls): (&Side, &Sides<'_>),
+    (r, rs): (&Side, &Sides<'_>),
+    f: &mut dyn FnMut(&Operand, &Operand, Symbols<'_>) -> Result<(), String>,
+) -> Result<(), String> {
     // Both sides `now` read one clock.
     let tied = *l == Side::Now && *r == Side::Now;
+    let null = |o: &Operand| Some(Val::Bool(matches!(o, Operand::Value(..))));
     for (ln, lv) in &ls.values {
         for (rn, rv) in &rs.values {
             if tied && lv != rv {
                 continue;
             }
-            let sym = |name: &str| match name {
+            f(ln, rn, &|name| match name {
                 "l" => *lv,
                 "r" => *rv,
+                "l_null" => null(ln),
+                "r_null" => null(rn),
                 "now" if *l == Side::Now => *lv,
                 "now" if *r == Side::Now => *rv,
                 _ => fixed(name),
-            };
-            let want = compare(ln, *op, rn);
-            let got = eval(&term, &sym);
-            if got != Ok(Val::Bool(want)) {
-                return Err(format!(
-                    "`Enc::compare` of {l:?} {op:?} {r:?} disagrees with the native comparison at {} and {}: the term {term} reads {got:?}, the native {want}",
-                    show(ln),
-                    show(rn)
-                ));
-            }
+            })?;
         }
     }
     Ok(())
@@ -254,7 +374,13 @@ mod tests {
     /// Every shape the comparisons of a system can take, so the check sees each path of
     /// `Enc::compare`: numbers with and without null, `now`, literals, keys, rows.
     fn every_shape(ts: &TransitionSystem) -> Vec<Shape> {
-        let mut sides = vec![Side::Num(2), Side::Num(-1), Side::Now];
+        let mut sides = vec![
+            Side::Num(2),
+            Side::Num(-1),
+            Side::Now,
+            Side::Calc { nullable: false },
+            Side::Calc { nullable: true },
+        ];
         for v in ts.var_ids() {
             let d = Side::Var(ts.var(v).domain.clone());
             if !sides.contains(&d) {
@@ -357,7 +483,7 @@ mod tests {
                 Op::Var(v, Domain::NullableInt) => Op::Var(v.clone(), Domain::Int),
                 Op::Var(v, d) => Op::Var(v.clone(), d.clone()),
                 Op::Lit(v) => Op::Lit(*v),
-                Op::Num(n) => Op::Num(n.clone()),
+                Op::Num(n) | Op::NullNum(_, n) => Op::Num(n.clone()),
                 Op::Row(r, e) => Op::Row(r.clone(), *e),
             };
             enc.compare(&strip(l), op, &strip(r))

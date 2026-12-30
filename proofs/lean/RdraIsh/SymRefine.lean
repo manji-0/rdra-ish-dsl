@@ -91,6 +91,7 @@ existence. -/
 def predCells (sl : Nat → Nat) : Pred E C O → Cell E C O → Prop
   | .cmp x _ y, c => termCells sl x c ∨ termCells sl y c
   | .inn x ys, c => termCells sl x c ∨ ∃ y ∈ ys, termCells sl y c
+  | .calc _ xs, c => ∃ x ∈ xs, termCells sl x c
   | .not p, c => predCells sl p c
   | .and p q, c => predCells sl p c ∨ predCells sl q c
   | .or p q, c => predCells sl p c ∨ predCells sl q c
@@ -160,6 +161,10 @@ theorem Pred.eval_agree (S : Sys K E C O A) (sl : Nat → Nat) :
     exact any_congr_mem fun y hy => by
       rw [tval_agree sl env y (hs.mono fun _ h => Or.inr ⟨y, hy, h⟩)
         (ht.mono fun _ h => Or.inr ⟨y, hy, h⟩)]
+  | .calc f xs, env, hs, ht => by
+    simp only [Sys.eval]
+    exact congrArg f (List.map_congr_left fun x hx =>
+      tval_agree sl env x (hs.mono fun _ h => ⟨x, hx, h⟩) (ht.mono fun _ h => ⟨x, hx, h⟩))
   | .not p, env, hs, ht => by
     simp only [Sys.eval, Pred.eval_agree S sl p env hs ht]
   | .and p q, env, hs, ht => by

@@ -2,9 +2,7 @@
 
 use crate::lifecycle::build::naming::is_driven;
 use crate::lifecycle::build::Builder;
-use crate::lifecycle::types::{
-    At, CmpOp, InvText, Invariant, ModelRef, Pred, Premise, Site, Term, Value,
-};
+use crate::lifecycle::types::{At, InvText, Invariant, ModelRef, Pred, Premise, Site};
 use crate::model::{
     CheckExpr, CmpRhs, ComparisonProp, DerivedExpr, DerivedOutcomes, DerivedReading, EffectValue,
     EntityKey,
@@ -167,9 +165,7 @@ impl<'m> Builder<'m> {
         std::iter::once(prop.lhs_column.as_str())
             .chain(rhs)
             .filter_map(|column| match self.slot(ek, column, at)? {
-                (term, domain) if domain.has_null() => {
-                    Some(Pred::Cmp(term, CmpOp::Eq, Term::Lit(Value::NULL)))
-                }
+                (term, domain) if domain.has_null() => Some(self.is_null(&term)),
                 _ => None,
             })
             .collect()

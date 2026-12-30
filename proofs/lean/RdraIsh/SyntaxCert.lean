@@ -51,12 +51,14 @@ inductive ROp where
   | le
   deriving DecidableEq
 
-/-- `Pred`, over numbers. -/
+/-- `Pred`, over numbers. `calc` names what the comparison reads and not its function: the
+check needs none of it. -/
 inductive RPred where
   | tt
   | ff
   | cmp (x : RTerm) (op : ROp) (y : RTerm)
   | inn (x : RTerm) (ys : List RTerm)
+  | calc (xs : List RTerm)
   | not (p : RPred)
   | and (p q : RPred)
   | or (p q : RPred)
@@ -153,6 +155,7 @@ def twf (ps : List (Nat × RRole)) (ctx : List Nat) : RTerm → Bool
 def pwf (ps : List (Nat × RRole)) : List Nat → RPred → Bool
   | ctx, .cmp x _ y => d.twf ps ctx x && d.twf ps ctx y
   | ctx, .inn x ys => d.twf ps ctx x && ys.all (d.twf ps ctx)
+  | ctx, .calc xs => xs.all (d.twf ps ctx)
   | ctx, .not p => pwf ps ctx p
   | ctx, .and p q => pwf ps ctx p && pwf ps ctx q
   | ctx, .or p q => pwf ps ctx p && pwf ps ctx q

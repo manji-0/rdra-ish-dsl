@@ -44,6 +44,7 @@ mod constraints;
 mod copies;
 mod deadlock;
 mod delete_restrict;
+mod derived_arith;
 mod derived_chains;
 mod effects;
 mod events;

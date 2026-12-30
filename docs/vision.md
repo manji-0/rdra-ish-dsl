@@ -93,8 +93,7 @@ rules and adds what a normalized relational model needs:
   pair.
 - `@check(expr)` and `@derived(expr)` parse into typed expressions. Each `@check` is the
   invariant `Check_<Entity>_<column>_<n>`. A `@derived` column is never a state variable: a
-  logical one is read as its expression, and an arithmetic one cannot be read by a
-  constraint.
+  rule that reads one reads its expression.
 - A relation's child side states a minimum and a maximum cardinality, such as `1..*:1` or
   `0..3:1`, checked as `MinCard_<Child>_<role>` and `MaxCard_<Child>_<role>`.
 - `@unique` columns and column sets are checked as `Unique_<Entity>_<columns>` where the

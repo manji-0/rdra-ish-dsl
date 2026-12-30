@@ -991,26 +991,6 @@ forbidden(Line, bulk == true)
     assert!(!violated(&derive_src(&src(2)), "Line", InvKind::Forbidden));
 }
 
-#[test]
-fn reading_an_arithmetic_derived_column_is_derived_column_read() {
-    let d = derive_src(
-        r#"
-entity Line "明細" { id: Int @pk  qty: Int  price: Int  total: Int @derived(qty * price) }
-usecase Add "追加"
-creates(Add, Line)
-forbidden(Line, total > 3)
-"#,
-    );
-    assert!(
-        d.has(
-            "Line",
-            |x| matches!(x, StateDiag::DerivedColumnRead { column, .. } if column == "Line.total")
-        ),
-        "{:?}",
-        d.diags
-    );
-}
-
 /// A comparison prints as written in a violation, `status != paid` or `status in (a, b)`,
 /// not `status != paid=true` (#61).
 #[test]

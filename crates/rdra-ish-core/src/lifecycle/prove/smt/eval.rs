@@ -1,7 +1,7 @@
 //! A ground evaluator of `Expr` over a finite structure, for the translation validations of
 //! the encoding: of comparisons (`encode/compare_tv.rs`, through `eval`) and of states and
 //! steps (`encode/step_tv.rs`, through `eval_in`). It reads numerals, `true`/`false`, `and`,
-//! `or`, `not`, `=>`, `=`, `distinct`, `ite`, the orders, `+`, binary and unary `-`, symbols
+//! `or`, `not`, `=>`, `=`, `distinct`, `ite`, the orders, `+`, `*`, binary and unary `-`, symbols
 //! and functions the structure gives a value, `let`, and `forall`/`exists` over an entity's
 //! sort, whose elements are the structure's slots of that entity and `nil`. Anything else
 //! fails, so a term outside the fragment is a fault, never a value. This code is trusted: it
@@ -160,6 +160,7 @@ pub(in crate::lifecycle::prove) fn eval_in<'e>(
         (">=", [a, b]) => Val::Bool(int_of(a, env)? >= int_of(b, env)?),
         ("+", [a, b]) => Val::Int(checked(int_of(a, env)?.checked_add(int_of(b, env)?))?),
         ("-", [a, b]) => Val::Int(checked(int_of(a, env)?.checked_sub(int_of(b, env)?))?),
+        ("*", [a, b]) => Val::Int(checked(int_of(a, env)?.checked_mul(int_of(b, env)?))?),
         ("-", [a]) => Val::Int(checked(int_of(a, env)?.checked_neg())?),
         (name, xs) => {
             let vs = xs

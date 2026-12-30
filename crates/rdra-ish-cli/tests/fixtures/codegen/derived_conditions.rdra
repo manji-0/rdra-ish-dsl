@@ -1,0 +1,52 @@
+// Conditions that read a number worked out from other columns: a product, a difference that is
+// null while an operand is, one of a parent row, and one against another derived number.
+entity Account "口座" {
+  id: Int @pk
+  limit: Int @default(2)
+  used: Int @default(1)
+  room: Int @derived(limit - used)
+}
+entity Order "注文" {
+  id: Int @pk
+  qty: Int @default(2)
+  price: Int @default(1)
+  off: Int @null
+  total: Int @derived(qty * price)
+  net: Int @null @derived(total - off)
+  status: Enum(open, checked, paid, closed) @default(open) @end(checked, paid, closed)
+}
+relate(Order, Account, N:1)
+
+usecase Enter "開設"
+usecase Place "注文"
+usecase Cut "値引き"
+usecase Grow "数量変更"
+usecase Check "確認"
+usecase Pay "支払い"
+usecase Close "完了"
+
+creates(Enter, Account)
+creates(Place, Order)
+sets(Cut, Order.off == 1)
+sets(Grow, Order.qty == Order.qty + 1)
+transitions(Check, Order.status, open -> checked)
+transitions(Pay, Order.status, checked -> paid)
+transitions(Close, Order.status, paid -> closed)
+
+condition Small "少額"
+holds(Small, Order.total <= 4)
+applies_to(Small, Grow)
+
+condition Room "枠がある"
+holds(Room, Order.total > Account.room)
+applies_to(Room, Check)
+
+condition Net "値引き後が正"
+holds(Net, Order.net == present, Order.net < Order.total, Order.net != 0)
+applies_to(Net, Pay)
+
+condition NotTwo "2 でも 4 でもない"
+holds(NotTwo, Order.net not in (2, 4))
+applies_to(NotTwo, Close)
+
+forbidden(Order, status in (paid, closed), net == null)

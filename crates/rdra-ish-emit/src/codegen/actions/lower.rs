@@ -1405,7 +1405,11 @@ impl Frame<'_> {
         quant: &mut Quant<'_>,
     ) -> Result<Option<Expr>, Skip> {
         let pred = fold_next(pred, &|t| self.next_read(t, targets)).ok_or_else(|| {
-            unsupported("a condition on a second lifecycle column or a created row's own key after the use case")
+            let derived = |t: &&Term| matches!(t, Term::Arith(_)) && t.reads_next();
+            unsupported(match pred.operands().find(derived) {
+                Some(_) => "a condition on a derived column of the row the use case writes",
+                None => "a condition on a second lifecycle column or a created row's own key after the use case",
+            })
         })?;
         let bind = |at: At| self.bind(at);
         let e = expr(self.cx.ts, &pred, &self.rows, &bind, &mut Some(quant))

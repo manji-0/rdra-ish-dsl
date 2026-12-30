@@ -64,18 +64,19 @@ def preds(c):
             yield a, i, g
 
 
-def walk(p, ctx):
-    """Every comparison of `p`, with the quantifiers' entities above it, innermost first."""
+def walk(p, ctx, comparison="cmp"):
+    """Every comparison of `p`, with the quantifiers' entities above it, innermost first: those
+    with arithmetic in them for `calc`."""
     tag = p[0]
-    if tag == "cmp":
+    if tag == comparison:
         yield p, ctx
     elif tag in ("not",):
-        yield from walk(p[1], ctx)
+        yield from walk(p[1], ctx, comparison)
     elif tag in ("and", "or"):
-        yield from walk(p[1], ctx)
-        yield from walk(p[2], ctx)
+        yield from walk(p[1], ctx, comparison)
+        yield from walk(p[2], ctx, comparison)
     elif tag in ("all", "any", "count"):
-        yield from walk(p[2], [p[1]] + ctx)
+        yield from walk(p[2], [p[1]] + ctx, comparison)
 
 
 def plant_guard_wf(c):
@@ -102,6 +103,16 @@ def plant_bound_order(c):
                     if flip != j and ctx[flip] != c["cent"][t[1]]:
                         t[2][1] = flip
                         return "WF.guards"
+
+
+def plant_calc_wf(c):
+    """WF.guards: a column that arithmetic reads, read at a param the action does not have."""
+    for a, i, g in preds(c):
+        for p, _ in walk(g, [], "calc"):
+            for t in p[1]:
+                if t[0] == "col":
+                    t[2] = ["p", len(c["params"][a])]
+                    return "WF.guards"
 
 
 def plant_effect_wf(c):
@@ -152,8 +163,8 @@ def plant_outside(c):
     return "syntax"
 
 
-plants = [plant_guard_wf, plant_bound_order, plant_effect_wf, plant_new_create,
-          plant_earlier_mark, plant_range, plant_outside]
+plants = [plant_guard_wf, plant_bound_order, plant_calc_wf, plant_effect_wf,
+          plant_new_create, plant_earlier_mark, plant_range, plant_outside]
 for n, plant in enumerate(plants):
     planted = [json.loads(json.dumps(c)) for c in lines]
     part = None

@@ -148,6 +148,7 @@ def termRd : Term E C O → List (Var E C O)
 def predRd : Pred E C O → List (Var E C O)
   | .cmp x _ y => termRd x ++ termRd y
   | .inn x ys => termRd x ++ ys.flatMap termRd
+  | .calc _ xs => xs.flatMap termRd
   | .not p => predRd p
   | .and p q => predRd p ++ predRd q
   | .or p q => predRd p ++ predRd q
@@ -341,6 +342,11 @@ theorem eval_congr {s t s' t' : St E C O} (b : Nat → Nat) :
       have hsub : ∀ {u u' : St E C O}, VAgree (predRd (.inn x ys)) u u' → VAgree (termRd y) u u' :=
         fun h v hv => h v (List.mem_append_right _ (List.mem_flatMap.2 ⟨y, hy, hv⟩))
       rw [tval_congr b env y (hsub hs) (hsub ht)]
+  | .calc f xs, env, hs, ht => by
+    simp only [eval]
+    exact congrArg f (List.map_congr_left fun x hx =>
+      tval_congr b env x (fun v hv => hs v (List.mem_flatMap.2 ⟨x, hx, hv⟩))
+        (fun v hv => ht v (List.mem_flatMap.2 ⟨x, hx, hv⟩)))
   | .not p, env, hs, ht => by simp only [eval, eval_congr b p env hs ht]
   | .and p q, env, hs, ht => by
     simp only [eval, eval_congr b p env hs.left ht.left, eval_congr b q env hs.right ht.right]

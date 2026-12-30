@@ -61,6 +61,7 @@ partial def parsePred (j : Json) : Except String RPred := do
   | "ff", [] => return .ff
   | "cmp", [x, op, y] => return .cmp (← parseTerm x) (← parseOp op) (← parseTerm y)
   | "in", [x, ys] => return .inn (← parseTerm x) (← (← arr ys).mapM parseTerm)
+  | "calc", [xs] => return .calc (← (← arr xs).mapM parseTerm)
   | "not", [p] => return .not (← parsePred p)
   | "and", [p, q] => return .and (← parsePred p) (← parsePred q)
   | "or", [p, q] => return .or (← parsePred p) (← parsePred q)

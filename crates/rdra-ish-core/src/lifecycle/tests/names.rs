@@ -151,6 +151,7 @@ fn one_of_each() -> Vec<StateDiag> {
         },
         StateDiag::IntLiteralOutOfBounds {
             value: -7,
+            min: 0,
             max: 5,
             site: site(),
         },
@@ -221,6 +222,7 @@ fn one_of_each() -> Vec<StateDiag> {
         },
         StateDiag::DerivedColumnRead {
             column: "Audit.score".into(),
+            reason: "it reads order_id, a key".into(),
             site: site(),
         },
         StateDiag::ArmNeverTaken {

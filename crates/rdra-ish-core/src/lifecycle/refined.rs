@@ -116,13 +116,13 @@ impl Rename<'_> {
     }
 
     fn term(&self, t: &Term) -> Term {
-        match t {
+        t.map_leaves(&mut |t| match t {
             Term::Slot { var, at } => Term::Slot {
                 var: self.var(*var),
                 at: *at,
             },
             other => other.clone(),
-        }
+        })
     }
 
     fn pred(&self, p: &Pred) -> Pred {

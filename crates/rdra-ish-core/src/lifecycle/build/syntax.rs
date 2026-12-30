@@ -29,7 +29,8 @@ use std::fmt;
 
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    Action, At, CmpOp, Effect, EntId, Param, ParamRole, Pred, Rhs, Term, Value, VarId, VarKind,
+    Action, Arith, At, CmpOp, Effect, EntId, Param, ParamRole, Pred, Rhs, Term, Value, VarId,
+    VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -163,9 +164,22 @@ impl TransitionSystem {
         }
     }
 
+    /// Whether both operands of `a` are numbers: a numeric slot, an integer, the clock, or
+    /// arithmetic, whose own operands `term_wf` checks.
+    fn reads_numbers(&self, a: &Arith) -> bool {
+        [&a.lhs, &a.rhs].into_iter().all(|t| match t {
+            Term::Slot { var, .. } => self.var(*var).domain.is_numeric(),
+            Term::Int(_) | Term::Now | Term::Arith(_) => true,
+            Term::Lit(_) | Term::Index(_) => false,
+        })
+    }
+
     /// `twf`: why a term is not well typed, if it is not.
     fn term_wf(&self, params: &[Param], ctx: &[EntId], t: &Term) -> Option<String> {
         match *t {
+            Term::Arith(ref a) => (self.term_wf(params, ctx, &a.lhs))
+                .or_else(|| self.term_wf(params, ctx, &a.rhs))
+                .or_else(|| (!self.reads_numbers(a)).then(|| format!("arithmetic over {t:?}"))),
             Term::Slot { var, at } => {
                 let row = Self::at_entity(params, ctx, at);
                 let own = self.row_entity(var);

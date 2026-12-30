@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
-    Action, At, Birth, CmpOp, Domain, Effect, EntId, Guard, Numbers, ParamRole, Pred, Rhs, Start,
-    Term, Value, VarId, VarKind,
+    Action, ArithOp, At, Birth, CmpOp, Domain, Effect, EntId, Guard, Numbers, ParamRole, Pred, Rhs,
+    Start, Term, Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -105,8 +105,10 @@ enum Op {
     /// A var read: its SMT term and domain.
     Var(Expr, Domain),
     Lit(Value),
-    /// An integer term (a literal or `now`).
+    /// An integer term (a literal, `now`, or arithmetic that is never null).
     Num(Expr),
+    /// Arithmetic that is null where the first term holds, and otherwise the second.
+    NullNum(Expr, Expr),
     /// A row of an entity (`Term::Index`).
     Row(Expr, EntId),
 }
@@ -866,6 +868,45 @@ impl<'a> Enc<'a> {
                 Op::Row(row, e)
             }
             Term::Now => Op::Num(now(scope.frame)),
+            Term::Arith(a) => {
+                Enc::arith(&self.term(&a.lhs, scope)?, a.op, &self.term(&a.rhs, scope)?)?
+            }
+        })
+    }
+
+    /// `expr::calculated` over terms: null when either operand is, and otherwise the number
+    /// they make, with no top.
+    fn arith(lhs: &Op, op: ArithOp, rhs: &Op) -> R<Op> {
+        // (is null, when it can be; number)
+        let num = |o: &Op| match o {
+            Op::Num(n) => Ok((None, n.clone())),
+            Op::NullNum(null, n) => Ok((Some(null.clone()), n.clone())),
+            Op::Var(v, Domain::Int) => Ok((None, v.clone())),
+            Op::Var(v, Domain::NullableInt) => Ok((
+                Some(eq(v.clone(), Expr::int(0))),
+                smt::sub(v.clone(), Expr::int(1)),
+            )),
+            Op::Var(..) | Op::Lit(_) | Op::Row(..) => {
+                Err(Unsupported("arithmetic over no number".to_string()))
+            }
+        };
+        let ((ln, l), (rn, r)) = (num(lhs)?, num(rhs)?);
+        // A planted fault for the tests of `compare_tv`: `-` written as `+`.
+        #[cfg(not(kani))]
+        let op = match op {
+            ArithOp::Sub if crate::lifecycle::planted::dropped("prove_arith") => ArithOp::Add,
+            op => op,
+        };
+        let n = match op {
+            ArithOp::Add => smt::add(l, r),
+            ArithOp::Sub => smt::sub(l, r),
+            ArithOp::Mul => smt::mul(l, r),
+        };
+        let mut nulls: Vec<Expr> = ln.into_iter().chain(rn).collect();
+        Ok(match nulls.len() {
+            0 => Op::Num(n),
+            1 => Op::NullNum(nulls.remove(0), n),
+            _ => Op::NullNum(or(nulls), n),
         })
     }
 
@@ -893,18 +934,31 @@ impl<'a> Enc<'a> {
                 _ => unsupported("a row compared with a value that is not its key"),
             };
         }
+        // The build asks whether arithmetic is null of the columns it reads, and compares it
+        // with numbers alone.
+        if let (Op::NullNum(..), o) | (o, Op::NullNum(..)) = (lhs, rhs) {
+            let number = match o {
+                Op::Num(_) | Op::NullNum(..) => true,
+                Op::Var(_, d) => d.is_numeric(),
+                Op::Lit(_) | Op::Row(..) => false,
+            };
+            if !number {
+                return unsupported("arithmetic compared with a value of a domain");
+            }
+        }
         let numeric = |o: &Op| match o {
             Op::Var(_, d) if d.is_numeric() => Some(d.clone()),
             _ => None,
         };
         let domain = numeric(lhs).or_else(|| numeric(rhs));
-        let is_num = |o: &Op| matches!(o, Op::Num(_));
+        let is_num = |o: &Op| matches!(o, Op::Num(_) | Op::NullNum(..));
         if domain.is_some() || is_num(lhs) || is_num(rhs) {
             // (is null, number)
             let num = |o: &Op| -> R<(Expr, Expr)> {
                 let no = Expr::bool(false);
                 Ok(match o {
                     Op::Num(n) => (no, n.clone()),
+                    Op::NullNum(null, n) => (null.clone(), n.clone()),
                     Op::Row(..) => return unsupported("a row compared as a number"),
                     // A var reads through its own numeric domain, else the other side's.
                     Op::Var(_, Domain::Instance { .. }) => {
@@ -975,7 +1029,7 @@ impl<'a> Enc<'a> {
                 let index = |o: &Op| match o {
                     Op::Var(v, _) => v.clone(),
                     Op::Lit(v) => Expr::int(i64::from(v.0)),
-                    Op::Num(n) => n.clone(),
+                    Op::Num(n) | Op::NullNum(_, n) => n.clone(),
                     Op::Row(r, _) => r.clone(),
                 };
                 Ok(match op {

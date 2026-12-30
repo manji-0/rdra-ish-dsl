@@ -288,12 +288,22 @@ pub struct ArithExpr {
     pub rhs: ArithOperand,
 }
 
+impl ArithExpr {
+    /// The columns it reads, left to right.
+    pub fn columns(&self) -> impl Iterator<Item = &str> {
+        [&self.lhs, &self.rhs].into_iter().filter_map(|o| match o {
+            ArithOperand::Column(c) => Some(c.as_str()),
+            ArithOperand::Int(_) => None,
+        })
+    }
+}
+
 /// The expression of `@derived(expr)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DerivedExpr {
     /// Derives a Bool column; the lifecycle substitutes it where a construct reads it.
     Logical(CheckExpr),
-    /// Derives a numeric column; the lifecycle cannot read it.
+    /// Derives a numeric column; the lifecycle works it out where a construct reads it.
     Arith(ArithExpr),
 }
 
