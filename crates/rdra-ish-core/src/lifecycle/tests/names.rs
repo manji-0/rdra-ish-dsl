@@ -191,6 +191,18 @@ fn one_of_each() -> Vec<StateDiag> {
             left_out: RangeLeftOut::All,
             site: site(),
         },
+        StateDiag::ClockTooShort {
+            length: "days(90)".into(),
+            marks: 5,
+            max: 5,
+            site: site(),
+        },
+        StateDiag::MovedDateOrderOnly {
+            usecase: "Extend".into(),
+            column: "Loan.due_on".into(),
+            marks: "10 minutes = 1 mark".into(),
+            site: site(),
+        },
         StateDiag::AmbiguousOwnerLink {
             statement: ".none(Permit)".into(),
             a: "Application".into(),
@@ -378,6 +390,8 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::OffsetOnCreatedRow { .. }
             | StateDiag::StartOutsideRange { .. }
             | StateDiag::RangeNotExplored { .. }
+            | StateDiag::ClockTooShort { .. }
+            | StateDiag::MovedDateOrderOnly { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
             | StateDiag::ContradictoryDrivenComparison { .. }
             | StateDiag::UnwrittenConstrainedVar { .. }

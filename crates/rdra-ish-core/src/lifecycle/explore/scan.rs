@@ -3,8 +3,8 @@
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
-    ActId, Action, Arm, Choice, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Pred, Term,
-    Value, VarId,
+    ActId, Action, Arm, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Pred,
+    Term, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -707,12 +707,25 @@ impl TransitionSystem {
             return None;
         }
         let calculated: Vec<(VarId, u8)> = (self.actions[act.index()].guards.iter())
-            .filter_map(|g| {
-                let Pred::Cmp(Term::Slot { var, .. }, _, from @ Term::Arith(_)) = &g.pred else {
+            .flat_map(|g| match (&g.why, &g.pred) {
+                // The arms of dates, each `next = date and Cond`.
+                (GuardWhy::ArmCondition { .. }, Pred::Or(arms)) => (arms.iter())
+                    .filter_map(|arm| match arm {
+                        Pred::And(parts) => parts.first(),
+                        _ => None,
+                    })
+                    .collect(),
+                (GuardWhy::Copy | GuardWhy::Sum { .. }, pred) => vec![pred],
+                _ => Vec::new(),
+            })
+            .filter_map(|pred| {
+                let Pred::Cmp(Term::Slot { var, .. }, CmpOp::Eq, from @ Term::Arith(_)) = pred
+                else {
                     return None;
                 };
-                (g.calculated_copy().is_some() || g.sum().is_some()).then_some(())?;
                 let (_, most) = from.span(self.bounds.int_max)?;
+                // The way out may wait one tick (`WideExit::blocked_at`).
+                let most = most + i64::from(from.leaves().any(|t| *t == Term::Now));
                 let most = u8::try_from(most.max(0)).unwrap_or(u8::MAX);
                 Some((*var, (top..=most).rev().find(|n| admits(*n)).unwrap_or(top)))
             })

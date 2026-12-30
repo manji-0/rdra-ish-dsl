@@ -113,7 +113,7 @@ An Int-like column (Int, Money, Decimal, Date, DateTime) is *read as a number* w
 the following holds:
 
 - a `sets` writes an integer to it, or adds a constant to it (`sets(UC, E.c == E.c + k)`,
-  D8);
+  D8), or writes it a date moved from a column, or reads it as that column (`sets(UC, E.c == F.d + days(n))`);
 - it is compared with an integer literal, with `now`, or by an order comparison (`<`, `<=`,
   `>`, `>=`) in a rule, a `@check`, a condition body that `applies_to` or `.when` uses, an
   `after` assertion, or a property (which cannot compare with `now`);
@@ -427,6 +427,9 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `F.d` stored or an arithmetic `@derived` one; on a row the step creates `c` has a `@default`) | `F`'s row `q` is found as a copy's; `0 ≤ c[p] + d[q] ≤ m` for `+`, `0 ≤ c[p] - d[q] ≤ m` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step, where the slot of a row the step creates holds the base value of `c`, its `@default` (D3), and `d[q]` read as a copy reads it |
 | `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`, the two read stored or arithmetic `@derived` ones) | The rows `q` of `A` and `r` of `B` are found as a copy's; `0 ≤ x[q] + y[r] ≤ m` for `+`, `0 ≤ x[q] - y[r] ≤ m` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key; where `F.d` is an arithmetic `@derived` column, its value is null or in `[m+1]` | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates; an arithmetic `@derived` `F.d` has the value of its expression over those reads |
+| `sets(UC, E.c == t)`, `t` a date: `now`, `E.c` or `F.d`, or one of them `+ l` or `- l` with `l` a length of time | the marks of `t` (D12) are null or in `[m+1]`; `F`'s row is found as a copy's | `c[p] := ` the marks of `t`: `now`, `c[p]` before the step (`now` where the step creates `p` and `c` has `@default(now())`), or `d[q]` as a copy reads it, `± marks(l)`. A null column gives null. Where nothing reads `c` as a number, `c[p] := present`, or no change for a `c` without `@null`, which is no variable |
+| `sets(UC, E.c == tᵢ).when(Cᵢ)`, one or more lines for `c`, at least one `tᵢ` a date | some line whose body `Cᵢ` holds has its value in `c`'s domain | one successor per such value, as for `vᵢ` above |
+| a created row with a `@default(now())` on `c`, read as a number, that the step does not write | — | `c[p] := now` |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
 | an existing child the step updates, under a parent the step creates, when no key makes that parent a child of it | `owner[p] = ⊥` under `.optional()` | `owner[p] := q` |
@@ -650,7 +653,14 @@ rule 9, with the reasons in its answer 1. A modeler who needs one handler run pe
 `Tick`. Its guard is `now < m` and its effect is `now := now + 1`. A Date or DateTime column
 is a point on that clock: `sets(UC, E.due == 3)` places it at 3.
 
-*Implemented by* `ActionOrigin::Clock` and `build/vars.rs::Builder::tick`.
+A length of time (`days(14)`, `hours(4)`, `minutes(30)`) is a number of marks. Let `g` be the greatest
+common divisor of the lengths, in minutes, that move a column read as a number (D2), and `L` the longest. Where `L ≤ 4g`, a length
+`l` is `marks(l) = l / g` marks. Otherwise `marks(l)` is the rank of `l` among the lengths, the shortest 1:
+the marks keep the order of the lengths, not their sums. `now` in a `sets` line, or in a `@default(now())`, brings
+the clock in too where its column is read as a number (D2).
+
+*Implemented by* `ActionOrigin::Clock`, `build/vars.rs::Builder::tick` and `starts_at_now`, and
+`crates/rdra-ish-core/src/model/clock.rs::ClockMarks`.
 
 ## The transition system
 

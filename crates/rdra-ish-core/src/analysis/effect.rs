@@ -4,10 +4,10 @@ use crate::analysis_diag::{push_error, push_error_cmp};
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::DiagCtxt;
 use crate::model::{
-    ColumnType, DerivedExpr, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
-    SemanticModel, SetValue, Variation, VariationKey,
+    ColumnType, DerivedExpr, Duration, EffectValue, EntityKey, ModelColumn, Number,
+    QualifiedModelColumnRef, SemanticModel, SetValue, TimeBase, Variation, VariationKey,
 };
-use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef};
+use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef, TimeUnit};
 use slotmap::SlotMap;
 
 use super::comparison::type_category;
@@ -212,6 +212,125 @@ pub(crate) fn resolve_copy(
     )))
 }
 
+/// `sets(UC, E.column == now)`, and `now`, the column itself or another date with a length of
+/// time after it (`+ days(14)`): the column and its value, or `None` when the comparison is
+/// none of these. `Err` after reporting an unknown column or a form no step can follow
+/// (`SetsDateUnsupported`): a column that is no date, a date of the other type, hours on a
+/// `Date`, or a date that may be null for a column that may not.
+pub(crate) fn resolve_time(
+    model: &SemanticModel,
+    entity: EntityKey,
+    statement: &str,
+    cmp: &Comparison,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<Option<(String, SetValue)>, ()> {
+    let amount = cmp.offset.as_ref().map(|o| &o.amount);
+    if cmp.rhs != Operand::Now && !matches!(amount, Some(Operand::Duration(_))) {
+        return Ok(None);
+    }
+    let refuse = |diags: &mut Vec<Diagnostic>, reason: String| {
+        let err = RdraError::SetsDateUnsupported {
+            statement: statement.to_string(),
+            reason,
+        };
+        push_error_cmp(ctx, diags, cmp, err);
+        Err(())
+    };
+    let entity_id = &model.entities[entity].id;
+    let column = match &cmp.lhs {
+        Operand::Column(name) => name.clone(),
+        Operand::QualifiedColumn(q) => q.column.clone(),
+        _ => return refuse(diags, "the left-hand side is not a column".to_string()),
+    };
+    if cmp.op != CmpOp::Eq {
+        let reason = "a step leaves one value, so the operator is `==`";
+        return refuse(diags, reason.to_string());
+    }
+    let Some(target) = find_entity_column(model, entity, &column, cmp.span.clone(), ctx, diags)
+    else {
+        return Err(());
+    };
+    let is_date = |c: &ModelColumn| matches!(c.col_type, ColumnType::Date | ColumnType::DateTime);
+    if !is_date(&target) {
+        let ty = type_text(model, &target);
+        let reason = format!("`{entity_id}.{column}` is {ty}, not a `Date` or `DateTime`");
+        return refuse(diags, reason);
+    }
+    if target.derived_expr.is_some() {
+        let reason = format!("`{entity_id}.{column}` is `@derived`, which no step writes");
+        return refuse(diags, reason);
+    }
+    let shift = match &cmp.offset {
+        None => None,
+        Some(offset) => {
+            let Operand::Duration(lit) = &offset.amount else {
+                let reason =
+                    "a date moves by a length of time: `days(14)`, `hours(4)`, `minutes(10)`";
+                return refuse(diags, reason.to_string());
+            };
+            // The parser reports a unit it does not know.
+            let Some(unit) = lit.unit() else {
+                return Err(());
+            };
+            let count = lit.count.parse().unwrap_or(i64::MAX);
+            let Some(shift) = Duration::new(count, unit, offset.op == ArithOp::Sub) else {
+                let most = Duration::MOST_MINUTES / unit.minutes();
+                let (unit, count) = (unit.as_str(), &lit.count);
+                let reason = format!("`{unit}({count})` is not from 1 to {most} {unit}");
+                return refuse(diags, reason);
+            };
+            if target.col_type == ColumnType::Date && unit != TimeUnit::Days {
+                let reason = format!(
+                    "`{entity_id}.{column}` is a `Date`, which holds no time of day: write `days(n)`, or make the column a `DateTime`"
+                );
+                return refuse(diags, reason);
+            }
+            Some(shift)
+        }
+    };
+    let base = match &cmp.rhs {
+        Operand::Now => TimeBase::Now,
+        Operand::QualifiedColumn(q)
+            if qref_id(&q.entity).as_ref() == Some(entity_id) && q.column == column =>
+        {
+            TimeBase::Own
+        }
+        Operand::QualifiedColumn(q) => {
+            let Some(source) = resolve_entity_qref(model, "sets", &q.entity, ctx, diags) else {
+                return Err(());
+            };
+            let found = find_entity_column(model, source, &q.column, q.span.clone(), ctx, diags);
+            let Some(read) = found else {
+                return Err(());
+            };
+            let text = format!("{}.{}", model.entities[source].id, q.column);
+            if read.col_type != target.col_type {
+                let (from, to) = (type_text(model, &read), type_text(model, &target));
+                let reason =
+                    format!("`{text}` is {from} and `{entity_id}.{column}` is {to}: a date moves within one type");
+                return refuse(diags, reason);
+            }
+            if read.is_nullable && !target.is_nullable {
+                let reason = format!(
+                    "`{text}` may be null and `{entity_id}.{column}` may not: mark it `@null` too"
+                );
+                return refuse(diags, reason);
+            }
+            TimeBase::Column(QualifiedModelColumnRef {
+                entity: source,
+                column: q.column.clone(),
+                given: false,
+            })
+        }
+        _ => {
+            let reason = "a length of time is added to `now` or to a date column";
+            return refuse(diags, reason.to_string());
+        }
+    };
+    Ok(Some((column, SetValue::Time { base, shift })))
+}
+
 /// `sets(UC, E.column == E.column + k)` or `- k`: the column and the addition (`k` negative for
 /// `- k`; a column of another row stands for `k` too), or `None` when the comparison has no
 /// offset. With two columns the base may be another column than the one written. `Err` after
@@ -323,6 +442,10 @@ pub(crate) fn resolve_offset(
         return refuse(
             diags,
             match value {
+                _ if matches!(target.col_type, ColumnType::Date | ColumnType::DateTime) => format!(
+                    "`{column}` is {}, which moves by a length of time: `days(14)`, `hours(4)`, `minutes(10)`",
+                    type_text(model, &target)
+                ),
                 SetValue::AddColumn { .. } => format!(
                     "`{column}` is {}, and an amount read from a column goes to an `Int`",
                     type_text(model, &target)

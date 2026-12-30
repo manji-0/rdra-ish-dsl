@@ -1,3 +1,4 @@
+mod clock;
 mod comparison;
 mod constraints;
 mod declared_index;
@@ -14,6 +15,7 @@ mod symbol;
 mod text_format;
 mod value_range;
 
+pub use clock::*;
 pub use comparison::*;
 pub use constraints::*;
 pub use declared_index::*;

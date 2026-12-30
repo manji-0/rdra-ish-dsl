@@ -438,6 +438,7 @@ fn lower_atom(model: &SemanticModel, cmp: &Comparison) -> Result<TemporalAtom, L
                 "`now` is not supported in temporal property atoms".into(),
             ));
         }
+        Operand::Duration(_) => unreachable!("a length of time is an amount alone"),
         Operand::Values(names) => TemporalRhs::Values(
             resolve_set_values(&model.variations, lhs, names).map_err(LowerError::Comparison)?,
         ),

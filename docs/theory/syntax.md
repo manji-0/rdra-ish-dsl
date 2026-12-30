@@ -122,7 +122,8 @@ andexpr      ← notexpr (("and" / "/\") notexpr)*
 notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
 comparison   ← operand ( cmpop operand offset? / membership )    comparison
-offset       ← ("+" / "-") ( INT / IDENT "." PATHWORD )
+offset       ← ("+" / "-") ( duration / INT / IDENT "." PATHWORD )
+duration     ← IDENT "(" INT ")"                                   duration
 membership   ← "not"? 'in' "(" ((PATHWORD / INT) ("," (PATHWORD / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
 operand      ← "now" / INT / 'given' "(" IDENT "." PATHWORD ")" / IDENT "." PATHWORD / PATHWORD   operand
@@ -194,6 +195,7 @@ it.
 | `predicate` | a `kwname` outside `index`, `unique`, `no_overlap` and `chooses` | `parser.rs::predicate_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
 | `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |
+| `duration` | a unit other than `days`, `hours` and `minutes` | `parser.rs::unknown_units` |
 | `operand` | a `given(...)` anywhere but in a comparison that is itself an argument of `holds(...)` | `parser.rs::misplaced_givens` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |

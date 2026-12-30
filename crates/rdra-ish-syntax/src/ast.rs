@@ -417,6 +417,57 @@ pub enum Operand {
     /// The values after `in` / `not in`, as written: bare words or integer literals. The
     /// parser builds it only on the right of `CmpOp::In` / `CmpOp::NotIn`, never empty.
     Values(Vec<std::string::String>),
+    /// `days(14)`: a length of time. The parser builds it only as the amount of an [`Offset`].
+    Duration(DurationLit),
+}
+
+/// `days(14)`, `hours(4)`, `minutes(10)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DurationLit {
+    /// The number as written.
+    pub count: std::string::String,
+    /// The unit as written. The parser reports one that `unit` does not know.
+    pub name: std::string::String,
+}
+
+impl DurationLit {
+    pub fn unit(&self) -> Option<TimeUnit> {
+        TimeUnit::from_name(&self.name)
+    }
+}
+
+/// The unit of a [`DurationLit`]. A month is none: its length depends on the month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TimeUnit {
+    Days,
+    Hours,
+    Minutes,
+}
+
+impl TimeUnit {
+    /// The name the DSL writes it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TimeUnit::Days => "days",
+            TimeUnit::Hours => "hours",
+            TimeUnit::Minutes => "minutes",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [TimeUnit::Days, TimeUnit::Hours, TimeUnit::Minutes]
+            .into_iter()
+            .find(|unit| unit.as_str() == name)
+    }
+
+    /// How many minutes one of it is. A day is 24 hours.
+    pub fn minutes(self) -> i64 {
+        match self {
+            TimeUnit::Days => 24 * 60,
+            TimeUnit::Hours => 60,
+            TimeUnit::Minutes => 1,
+        }
+    }
 }
 
 /// A column reference qualified by an entity id.
@@ -437,8 +488,8 @@ pub struct Comparison {
     pub lhs: Operand,
     pub op: CmpOp,
     pub rhs: Operand,
-    /// `+ k` or `- k` after the right operand: `Counter.n == Counter.n + 1`, or
-    /// `Product.stock == Product.stock - Line.qty`. The parser
+    /// `+ k` or `- k` after the right operand: `Counter.n == Counter.n + 1`,
+    /// `Product.stock == Product.stock - Line.qty`, or `Loan.due_on == now + days(14)`. The parser
     /// keeps it only in the second argument of `sets` and reports it anywhere else.
     pub offset: Option<Box<Offset>>,
     pub span: Span,
@@ -449,7 +500,8 @@ pub struct Comparison {
 pub struct Offset {
     /// `ArithOp::Add` or `ArithOp::Sub`; the parser admits nothing else.
     pub op: ArithOp,
-    /// `Operand::IntLit` or `Operand::QualifiedColumn`; the parser admits nothing else.
+    /// `Operand::IntLit`, `Operand::QualifiedColumn` or `Operand::Duration`; the parser admits
+    /// nothing else.
     pub amount: Operand,
     pub span: Span,
 }

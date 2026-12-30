@@ -25,7 +25,7 @@ use rdra_ish_core::lifecycle::{
 use rdra_ish_core::SemanticModel;
 
 use super::eval::{self, column_var};
-use super::{mark_text, owner_var, Cx, ID_BAND, TRACES_FORMAT};
+use super::{mark_text, owner_var, Cx, LeftOut, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
     Addend, Amount, Assigned, CondGuard, DomainModel, Expr, Field, FieldType, FnDecl, Lit, OutKind,
     PortArg, PortDecl, PortEntity, PortMethod, RowIds, RowOut, TimeOperand,
@@ -915,10 +915,11 @@ impl<'a> Trace<'a> {
                         })?;
                     self.wait(ts, second, &mut states, &mut actions)
                         .map_err(&outside)?;
-                    let here = states.last().expect("a path has a state").clone();
+                    // The clock may have moved on since the first call read.
+                    let then = states.last().expect("a path has a state").clone();
                     let target = sorted(&self.case.states[state]);
                     let (act, next, renamed) = self
-                        .call(ts, cx, &names, &here, second, Some(&target))
+                        .call(ts, cx, &names, &then, second, Some(&target))
                         .map_err(|e| e.into_outcome(&fault, &outside))?;
                     // The first call's write must find a row it read changed.
                     let m = self.method(first).expect("a call of the port");
@@ -976,7 +977,10 @@ impl<'a> Trace<'a> {
         };
         loop {
             let here = states.last().expect("a path has a state");
-            let at = eval::now(ts, here).ok_or("the model has no clock")?;
+            // No rule reads the clock: any time is as good.
+            let Some(at) = eval::now(ts, here) else {
+                return Ok(());
+            };
             let text = mark_text(self.domain, &m.inputs[k].ty, at);
             if text == *time {
                 return Ok(());
@@ -1050,6 +1054,7 @@ impl<'a> Trace<'a> {
         let mut reserved: Option<String> = None;
         let mut date: Option<String> = None;
         let mut unnamed = false;
+        let mut unmarked = false;
         let mut open: Option<String> = None;
         for (params, next) in ts.moves_of(here, act) {
             cx.rename = names.clone();
@@ -1083,6 +1088,10 @@ impl<'a> Trace<'a> {
                 }
                 continue;
             };
+            if !cx.dates_fit(act, &params, here, &next) {
+                unmarked = true;
+                continue;
+            }
             match self.bind_keys(cx, m, f, act, &params, args, here, &mut renamed) {
                 Ok(()) => {}
                 Err(KeyFault::Taken) => continue,
@@ -1126,6 +1135,21 @@ impl<'a> Trace<'a> {
                 "the model's {} writes the date {date}",
                 m.action
             )));
+        }
+        // The model holds a mark of the clock for some dates alone.
+        let moves_dates =
+            (cx.domain.fns.iter()).any(|f| f.action == m.action && !f.dates.is_empty());
+        if moves_dates && elsewhere.is_none() {
+            // A binding may run by one line of a date, and have no mark by another.
+            cx.refused_bindings(act, here, &|_| false, &mut |why, _| {
+                unmarked |= why == LeftOut::PastClock;
+            });
+            if unmarked {
+                return Err(CallFault::Outside(format!(
+                    "{} writes the date of no mark of the model's clock",
+                    m.action
+                )));
+            }
         }
         if unnamed && elsewhere.is_none() {
             return Err(CallFault::Outside(format!(

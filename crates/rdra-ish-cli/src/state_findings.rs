@@ -8,7 +8,7 @@ use rdra_ish_core::lifecycle::{
     Change, GuardWhy, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site, StateDiag,
     StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
 };
-use rdra_ish_core::model::{LinkKind, SetValue};
+use rdra_ish_core::model::LinkKind;
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use serde_json::{json, Value};
 
@@ -461,11 +461,9 @@ fn guard_text(model: &SemanticModel, why: GuardWhy, site: &Site) -> String {
                 .filter(|ce| {
                     (ce.origin, ce.entity, &ce.column) == (line.origin, line.entity, &line.column)
                 })
-                .filter_map(|ce| match (&ce.value, ce.guard) {
-                    (SetValue::Value(v), Some(ck)) => {
-                        Some(format!("{} when {}", v.literal(), model.conditions[ck].id))
-                    }
-                    _ => None,
+                .filter_map(|ce| {
+                    let value = ce.value.text(model, ce.entity, &ce.column);
+                    Some(format!("{value} when {}", model.conditions[ce.guard?].id))
                 })
                 .collect();
             format!(
@@ -1094,6 +1092,8 @@ violation_message(text, pattern_desc)
         | StateDiag::OffsetOnCreatedRow { .. }
         | StateDiag::StartOutsideRange { .. }
         | StateDiag::RangeNotExplored { .. }
+        | StateDiag::ClockTooShort { .. }
+        | StateDiag::MovedDateOrderOnly { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::UnwrittenConstrainedVar { .. }
         | StateDiag::PreExistingChildOfCreatedParent { .. }

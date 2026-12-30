@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 119 cases with 305 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 120 cases with 310 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -272,6 +272,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_derived_sets` | a `sets` writes the true value of a derived number: the step does not run where the Int range does not hold it, and taking a negative one away adds | `--int-range-max 2` | `Forbidden_Bill_0`, `Forbidden_Tank_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Bill_1` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Bill_2`, `Forbidden_Tank_3` cex, z3 refuted |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
+| `safety_moved_dates` | a date is the clock, or a column, moved by its marks; `.when` picks the length; `@default(now())` starts a row at the clock | `--int-range-max 3` | `Forbidden_Ticket_0`, `Forbidden_Ticket_1`, `Forbidden_Ticket_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Ticket_2`, `Forbidden_Ticket_3` cex, z3 refuted |
 | `safety_column_sums` | `sets(UC, E.n == E.n - F.n)` reads the amount off another row, also one the step creates and one per line of a `.many()` call; the explorer reads the sum as cases at the run's range, z3 as one equation |  | `Forbidden_Product_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Product_1`, `Forbidden_Bin_2` cex, z3 refuted; `Forbidden_Bin_3` ok, z3 unproved |
 | `safety_exactly_along` | Counts along a path, and `exactly` in a guard and a rule |  | `Quantifier_Member_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Member_1`, `Quantifier_Member_2` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Member_status_pending` cex |
 | `safety_given_value` | `given(E.col)` read on the state before the step | `--int-range-max 3` | `Forbidden_Lot_0` ok, z3 proved; `Forbidden_Lot_1`, `Forbidden_Lot_2` cex, z3 refuted |

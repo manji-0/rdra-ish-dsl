@@ -376,7 +376,8 @@ fn resolve_derived(
                 Operand::QualifiedColumn(_)
                 | Operand::Given(_)
                 | Operand::Now
-                | Operand::Values(_) => None,
+                | Operand::Values(_)
+                | Operand::Duration(_) => None,
             };
             let (lhs, rhs) = (operand(&arith.lhs), operand(&arith.rhs));
             Some(DerivedExpr::Arith(ArithExpr {

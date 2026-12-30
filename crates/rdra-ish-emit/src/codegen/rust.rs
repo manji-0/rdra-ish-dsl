@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
-    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step, UseCaseErrorDecl, SENSITIVE,
+    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
+    Limit, ListDecl, Local, Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step,
+    UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -87,6 +88,9 @@ pub(super) fn print(
         out.push_str(CALCULATE);
     }
     out.push_str(ORDER_OF_SCALARS);
+    if domain.moves_dates() {
+        out.push_str(MOVED);
+    }
 
     let ceilings = domain.ceilings();
     if !ceilings.is_empty() {
@@ -392,6 +396,35 @@ fn rdra_instant(text: &str) -> (i64, &str) {
     // A time without seconds ends where they would start.
     let second = if zone > 16 { num(17, 19) } else { 0 };
     (((days * 24 + num(11, 13)) * 60 + num(14, 16) - offset) * 60 + second, fraction)
+}
+
+"#;
+
+/// A date moved by some time, on the calendar of its own text.
+const MOVED: &str = r#"/// The date, or the date and time, `minutes` later than `text`, in the same offset: a day is 24
+/// hours. `None` where it leaves the years 1 to 9999.
+fn rdra_moved<T: ::core::convert::TryFrom<::std::string::String>>(text: &str, minutes: i64) -> ::core::option::Option<T> {
+    let num = |from: usize, to: usize| -> i64 {
+        text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
+    };
+    // Days on the proleptic Gregorian calendar, with a year that starts in March: day 0 is the first.
+    let march = (num(5, 7) + 9) % 12;
+    let from = num(0, 4) + 400 - i64::from(march >= 10);
+    let day = 365 * from + from / 4 - from / 100 + from / 400 + (153 * march + 2) / 5 + num(8, 10) - 1;
+    let at = ((day * 24 + num(11, 13)) * 60 + num(14, 16)).checked_add(minutes).filter(|at| *at >= 0)?;
+    let days = at / 1440;
+    // Eras of 400 years have the same days.
+    let in_era = days % 146_097;
+    let of_era = (in_era - in_era / 1460 + in_era / 36_524 - in_era / 146_096) / 365;
+    let of_year = in_era - (365 * of_era + of_era / 4 - of_era / 100);
+    let month = (5 * of_year + 2) / 153;
+    let year = of_era + 400 * (days / 146_097 - 1) + i64::from(month >= 10);
+    let date = ::std::format!("{year:04}-{:02}-{:02}", (month + 2) % 12 + 1, of_year - (153 * month + 2) / 5 + 1);
+    if text.len() == 10 {
+        return T::try_from(date).ok();
+    }
+    let rest = text.get(16..)?;
+    T::try_from(::std::format!("{date}T{:02}:{:02}{rest}", at / 60 % 24, at % 60)).ok()
 }
 
 "#;
@@ -1858,6 +1891,78 @@ fn local_value(
     format!("if let {some} {{ {OPTION}::Some({value}) }} else {{ {OPTION}::None }}")
 }
 
+/// The `let` of the date `d`, which returns the error `invalid` where it leaves the years a date
+/// holds.
+fn print_date(
+    d: &DateLocal,
+    read: &dyn Fn(usize, &Field) -> String,
+    input: &dyn Fn(usize) -> (String, bool),
+    test: &dyn Fn(&Expr) -> String,
+    invalid: &str,
+    out: &mut String,
+) {
+    let name = ident(&d.name);
+    let ty = match d.nullable {
+        true => format!("{OPTION}<{}>", d.ty.name()),
+        false => d.ty.name().to_string(),
+    };
+    let moves = d.moves();
+    // Each branch gives `Some` of the date, or `None` where it leaves the years.
+    let some = |v: String| match moves {
+        true => format!("{OPTION}::Some({v})"),
+        false => v,
+    };
+    let moved = |of: &str, minutes: i64| {
+        let of = of.trim_start_matches('&');
+        match (minutes, d.nullable) {
+            (0, false) => some(format!("{of}.clone()")),
+            (0, true) => some(format!("{OPTION}::Some({of}.clone())")),
+            (_, false) => format!("self::rdra_moved(&{of}.0, {minutes})"),
+            (_, true) => format!("self::rdra_moved(&{of}.0, {minutes}).map({OPTION}::Some)"),
+        }
+    };
+    let value_of = |line: &DateLine| {
+        let null = || some(format!("{OPTION}::None"));
+        let Some(base) = &line.base else {
+            return null();
+        };
+        let (at, wrapped) = match base {
+            Operand::Field { row, field } => (read(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (ident(name), false),
+            _ => unreachable!("a date starts from a date"),
+        };
+        if base.nullable() {
+            return format!(
+                "{}.map_or({}, |date| {})",
+                option_ref(at.trim_start_matches('*'), wrapped),
+                null(),
+                moved("date", line.minutes)
+            );
+        }
+        moved(&by_ref(&value(&at, wrapped)), line.minutes)
+    };
+    let of = match moves {
+        true => format!("{OPTION}<{ty}>"),
+        false => ty,
+    };
+    out.push_str(&format!("    let {name}: {of} = "));
+    for line in &d.lines {
+        let v = value_of(line);
+        match &line.when {
+            Some(when) => out.push_str(&format!("if {} {{\n        {v}\n    }} else ", test(when))),
+            None if d.lines.len() > 1 => out.push_str(&format!("{{\n        {v}\n    }}")),
+            None => out.push_str(&v),
+        }
+    }
+    out.push_str(";\n");
+    if moves {
+        out.push_str(&format!(
+            "    let {OPTION}::Some({name}) = {name} else {{\n        return {RESULT}::Err({invalid});\n    }};\n"
+        ));
+    }
+}
+
 /// The function `f`: its checks, conditions, and the result it builds.
 fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
@@ -1961,6 +2066,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             Step::Local(l) => {
                 let value = local_value(l, &read, &compared_input, &invalid(&l.message));
                 body.push_str(&format!("    let {} = {value};\n", ident(&l.name)));
+                continue;
+            }
+            Step::Date(d) => {
+                let test = |e: &Expr| expr(e, &row, &compared_input);
+                let invalid = invalid(&d.message);
+                print_date(d, &read, &compared_input, &test, &invalid, &mut body);
                 continue;
             }
         };

@@ -95,6 +95,24 @@ pub enum SetValue {
         amount: super::QualifiedModelColumnRef,
         minus: bool,
     },
+    /// `column == now + days(14)`: the date of `base` in the state before the step, moved by
+    /// `shift`. It is null where the date is, and a step whose date leaves the model's clock
+    /// does not run.
+    Time {
+        base: TimeBase,
+        shift: Option<super::Duration>,
+    },
+}
+
+/// The date a step moves, or copies: what `SetValue::Time` starts from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TimeBase {
+    /// The clock when the step runs.
+    Now,
+    /// The column the step writes, before the step.
+    Own,
+    /// Another column, read as a copy reads its source.
+    Column(super::QualifiedModelColumnRef),
 }
 
 impl SetValue {
@@ -112,7 +130,11 @@ impl SetValue {
         let (first, second) = match self {
             SetValue::Copy(source) => (Some(source), None),
             SetValue::AddColumn { base, amount, .. } => (base.as_ref(), Some(amount)),
-            SetValue::Value(_) | SetValue::Add(_) => (None, None),
+            SetValue::Time {
+                base: TimeBase::Column(source),
+                ..
+            } => (Some(source), None),
+            SetValue::Value(_) | SetValue::Add(_) | SetValue::Time { .. } => (None, None),
         };
         first.into_iter().chain(second)
     }
@@ -142,14 +164,42 @@ impl SetValue {
                 id(amount.entity),
                 amount.column
             ),
+            SetValue::Time { base, shift } => {
+                let from = match base {
+                    TimeBase::Now => "now".to_string(),
+                    TimeBase::Own => own(),
+                    TimeBase::Column(c) => format!("{}.{}", id(c.entity), c.column),
+                };
+                let shift = shift.map(|d| d.offset_text()).unwrap_or_default();
+                format!("{from}{shift}")
+            }
         }
+    }
+
+    /// The length of time it adds to a date.
+    pub fn shift(&self) -> Option<&super::Duration> {
+        match self {
+            SetValue::Time { shift, .. } => shift.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether it reads the clock.
+    pub fn reads_now(&self) -> bool {
+        matches!(
+            self,
+            SetValue::Time {
+                base: TimeBase::Now,
+                ..
+            }
+        )
     }
 
     /// The literal, or `None` for a copy or an addition.
     pub fn literal(&self) -> Option<&EffectValue> {
         match self {
             SetValue::Value(v) => Some(v),
-            SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => None,
+            _ => None,
         }
     }
 }

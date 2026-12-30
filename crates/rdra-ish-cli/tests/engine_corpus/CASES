@@ -66,6 +66,7 @@ safety_literal_keys
 safety_many_rows
 safety_many_totals
 safety_max_card_range
+safety_moved_dates
 safety_null_columns_cross
 safety_null_columns_eq
 safety_null_columns_ne

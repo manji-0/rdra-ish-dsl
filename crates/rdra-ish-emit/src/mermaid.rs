@@ -37,7 +37,7 @@ use crate::{
     collect_object_graph_nodes, is_relate, object_graph_layer, object_graph_rel_label,
     ObjectGraphLayer, OBJECT_GRAPH_LAYERS,
 };
-use rdra_ish_core::model::{NodeRef, RelKind, Relation, SemanticModel, SetValue};
+use rdra_ish_core::model::{NodeRef, RelKind, Relation, SemanticModel};
 use rdra_ish_core::{buc_members, state_key};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -294,14 +294,9 @@ fn guard_derivation(model: &SemanticModel, condition: &NodeRef, usecase: &NodeRe
         .column_effects
         .iter()
         .filter(|e| e.origin == *uk && e.guard == Some(*ck))
-        .filter_map(|e| match &e.value {
-            SetValue::Value(v) => Some(format!(
-                "sets {}.{} {}",
-                entity(e.entity),
-                e.column,
-                v.literal()
-            )),
-            SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => None,
+        .map(|e| {
+            let value = e.value.text(model, e.entity, &e.column);
+            format!("sets {}.{} {value}", entity(e.entity), e.column)
         });
     format!(
         "via {}",

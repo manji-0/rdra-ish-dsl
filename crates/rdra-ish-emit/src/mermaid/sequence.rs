@@ -11,7 +11,7 @@ use crate::{EmitError, Emitter, Scope, View};
 use rdra_ish_core::analysis::{applied_bodies, condition_body_display};
 use rdra_ish_core::business_flow::{buc_use_cases, bucs_of_use_case};
 use rdra_ish_core::model::{
-    EffectValue, EntityKey, NodeRef, RelKind, SemanticModel, SetValue, UseCaseKey,
+    EffectValue, EntityKey, NodeRef, RelKind, SemanticModel, SetValue, TimeBase, UseCaseKey,
 };
 use rdra_ish_core::{
     actors_for_usecase, infer_usecase_transactions, screen_navigations, triggered_use_cases,
@@ -106,6 +106,17 @@ fn write_label(
                         if *minus { '-' } else { '+' },
                         model.entities[amount.entity].id,
                         amount.column
+                    ),
+                    SetValue::Time { base, shift } => format!(
+                        "{}={}{}",
+                        e.column,
+                        match base {
+                            TimeBase::Now => "now".to_string(),
+                            TimeBase::Own => e.column.clone(),
+                            TimeBase::Column(c) =>
+                                format!("{}.{}", model.entities[c.entity].id, c.column),
+                        },
+                        shift.map_or_else(String::new, |d| d.offset_text().replace(' ', ""))
                     ),
                 };
                 // A `sets(..).when(Cond)` value, with its guard as a `chooses` value shows it.

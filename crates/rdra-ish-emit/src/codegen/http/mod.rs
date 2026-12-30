@@ -1043,24 +1043,28 @@ fn holds(test: &Test, texts: &[String]) -> bool {
     }
 }
 
-/// The day of the model's clock at a call: the runner sends the days of the traces as far from
+/// The minute of the model's clock at a call: the runner sends the times of the traces as far from
 /// the time of the request as they are from it.
 struct Now(i64);
 
 impl Now {
     fn of(plan: &Plan<'_>, step: &Step<'_>) -> Self {
         let clock = plan.args.iter().position(|(_, goes)| *goes == Goes::Clock);
-        Now(clock.and_then(|i| day(&step.args[i])).unwrap_or(0))
+        Now(clock.and_then(|i| minute(&step.args[i])).unwrap_or(0))
     }
 
     /// `text` of a column of type `ty` as the file spells it: a time by its distance.
     fn placed(&self, ty: &FieldType, text: &str) -> String {
-        match (ty, day(text)) {
-            (FieldType::Scalar(Scalar::Date), Some(day)) if text.len() == 10 => {
-                format!("{{{{d:{}}}}}", day - self.0)
+        const DAY: i64 = 24 * 60;
+        match (ty, minute(text)) {
+            (FieldType::Scalar(Scalar::Date), Some(at)) if text.len() == 10 => {
+                format!("{{{{d:{}}}}}", (at - self.0).div_euclid(DAY))
             }
-            (FieldType::Scalar(Scalar::DateTime), Some(day)) if text.ends_with("T00:00:00Z") => {
-                format!("{{{{dt:{}}}}}", day - self.0)
+            (FieldType::Scalar(Scalar::DateTime), Some(at)) if text.len() > 10 => {
+                match at - self.0 {
+                    apart if apart % DAY == 0 => format!("{{{{dt:{}}}}}", apart / DAY),
+                    apart => format!("{{{{m:{apart}}}}}"),
+                }
             }
             _ => text.to_string(),
         }
@@ -1096,6 +1100,20 @@ fn id_free<'t>(machine: &Machine<'_>, ty: &'t FieldType) -> &'t FieldType {
         (FieldType::Id(_), Some(Scalar::DateTime)) => &FieldType::Scalar(Scalar::DateTime),
         _ => ty,
     }
+}
+
+/// The minutes from the start of 2026, the first of the model's clock, to the date `text`, or to
+/// the time where it is a whole minute in UTC, as the traces spell one.
+fn minute(text: &str) -> Option<i64> {
+    let of_day = match text.len() {
+        10 => 0,
+        _ => {
+            let time = text.get(10..)?.strip_prefix('T')?.strip_suffix(":00Z")?;
+            let (hours, minutes) = time.split_once(':')?;
+            hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?
+        }
+    };
+    Some(day(text)? * 24 * 60 + of_day)
 }
 
 /// The days from 2026-01-01, the first of the model's clock, to the date `text` starts with.

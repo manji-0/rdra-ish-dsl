@@ -40,7 +40,8 @@ use dispatch::dispatchers;
 pub(super) use guards::reads_a_mark;
 use guards::{arm_conditions, fold_next, reads_only_created, NextRead, TagState};
 use input_names::InputNames;
-use lower::{function, ActionCx, ColumnArms, TagArms};
+pub(super) use lower::date_marks;
+use lower::{dated, function, untracked_dates, ActionCx, ColumnArms, DateWrite, TagArms};
 pub(super) use pred::expr;
 use pred::{remap_lists, set_clock, Quant};
 use values::{enum_lit, input_index, literal, start_literal, start_value, Write};
@@ -230,6 +231,17 @@ pub(super) fn add_functions(
     }
     domain.marks = marks;
     domain.events = events.into_values().collect();
+    let on_clock = |ty: super::ir::Scalar| {
+        (fns.iter()).any(|f| {
+            let now = f.clock().map(|i| &f.inputs[i].ty);
+            now == Some(&InputType::Value(FieldType::Scalar(ty)))
+                || f.dates.iter().any(|d| d.ty == ty)
+        })
+    };
+    domain.calendar = super::ir::Calendar::of(
+        model.clock_marks().as_ref(),
+        on_clock(super::ir::Scalar::Date),
+    );
     domain.fns = fns;
     domain.unstated = unstated::unstated_columns(model, ts, domain);
     domain.keys = (model.foreign_keys())
@@ -502,7 +514,7 @@ struct Built {
 }
 
 /// The type of the current time the action's guards read: that of the columns they compare it
-/// with. A Date and a DateTime do not compare without a time zone.
+/// with or write it to. A Date and a DateTime do not compare without a time zone.
 fn clock_type(
     model: &SemanticModel,
     ts: &TransitionSystem,
@@ -523,15 +535,23 @@ fn clock_type(
     let mut vars = Vec::new();
     for g in &action.guards {
         read(&g.pred, &mut vars);
+        if let Some(dated) = dated(model, ts, g)?.filter(|d| d.reads_now()) {
+            vars.push(dated.var());
+        }
     }
-    let mut types: Vec<_> = (vars.into_iter())
-        .filter_map(|v| time_column(model, ts, v))
-        .collect();
+    let mut types: Vec<_> =
+        (vars.into_iter())
+            .filter_map(|v| time_column(model, ts, v))
+            .chain((untracked_dates(model, ts, action).into_iter()).filter_map(
+                |((p, column), _)| time_type(model, ts, action.params[p].entity, &column),
+            ))
+            .collect();
+    types.sort_by_key(|t| t.name());
     types.dedup();
     match types.as_slice() {
         [] => Ok(None),
         [one] => Ok(Some(*one)),
-        _ => Err("conditions that compare `now` with a Date and with a DateTime".into()),
+        _ => Err("conditions that compare `now` with a Date and with a DateTime, or `sets` that write it to both: the function takes one".into()),
     }
 }
 
@@ -545,7 +565,17 @@ fn time_column(
     let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
         return None;
     };
-    let entity = &model.entities[ts.entity(*entity).key];
+    time_type(model, ts, *entity, column)
+}
+
+/// The type of the Date or DateTime column `column` of `entity`.
+fn time_type(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    entity: EntId,
+    column: &str,
+) -> Option<super::ir::Scalar> {
+    let entity = &model.entities[ts.entity(entity).key];
     match entity.columns.iter().find(|c| c.name == *column)?.col_type {
         ColumnType::Date => Some(super::ir::Scalar::Date),
         ColumnType::DateTime => Some(super::ir::Scalar::DateTime),

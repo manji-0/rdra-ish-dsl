@@ -43,7 +43,7 @@ one value per slot.
 | A run mark `<Parent>._run_<UC>` | `none`, `1` | `creates(UC, Child).many()`: the call adds a row under this parent ([Calls of several rows](#several-rows)) |
 | A raised mark `<E>._raised_<Ev>` | `false`, `true` | `E` is a mark entity of a tracked event ([Triggers](#triggers)) |
 | A counter `<E>._pending_<Ev>_<UC>` | `0`, `1`, .., `k`, `over` | As for a raised mark, for `triggers(Ev, UC).counted(k)` ([Counted triggers](#counted-triggers)) |
-| `now` | `0..5` | Something compares a column to `now` |
+| `now` | `0..5` | Something compares a column to `now`, or a `sets` or a `@default(now())` writes `now` to a date column that something compares |
 
 A `@derived` column is never a variable. A construct that reads a Bool `@derived` column reads
 its expression instead, and a derived column that expression reads is substituted the same
@@ -332,9 +332,13 @@ and the copy is not applied. The copy is a choice of the target's value filtered
 `col'[p] = src[q]` (`GuardWhy::Copy`). The analysis checks that every source value is a target
 value.
 
-**Clock.** When something compares a column to `now`, a `Tick` action adds one to `now` until
+**Clock.** When the model has a `now` ([Variables](#variables)), a `Tick` action adds one to `now` until
 the top of the Int range. A `Date` or `DateTime` column is a point on that clock:
-`sets(UC, E.due == 3)` places it at 3. A deadline that depends on the row is one guarded `sets`
+`sets(UC, E.due == 3)` places it at 3, and `sets(UC, E.due == now + days(14))` as many marks after `now`
+as 14 days have ([Dates and lengths of time](./language-reference.md#dates-and-lengths-of-time)). The latter is a
+choice of the column's value filtered by `due'[p] = now + marks` (`GuardWhy::Copy`), as a copy is; the lines of a
+column with `.when` are one guard, a disjunction of `due'[p] = date /\ Cond`. A created row's
+`@default(now())` date is filtered by `col'[p] = now`. A deadline that depends on the row is one guarded `sets`
 per case, and the timer's use case waits with a guard such as `holds(Due, E.due <= now)`
 ([A deadline that depends on a reason](./language-reference.md#a-deadline-that-depends-on-a-reason)).
 

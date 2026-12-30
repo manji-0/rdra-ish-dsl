@@ -802,6 +802,7 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         if case < 3 {
             inputs.push("holds(C, A.x in (1, 2)).along(S, G, {A, B}).role(r)".to_string());
             inputs.push("sets(U, A.x == A.x - 1)".to_string());
+            inputs.push("sets(U, A.x == now + days(2))".to_string());
             inputs.push("holds(C, given(A.x) > A.x, A.y <= given(A.x))".to_string());
             inputs.push("holds(C, A.in_run(U, 1))".to_string());
             inputs.push("reads(U, A).by(goal).order(step.desc)".to_string());

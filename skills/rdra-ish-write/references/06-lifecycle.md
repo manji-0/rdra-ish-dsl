@@ -93,9 +93,13 @@ nothing is `UnbindableCondition`.
 
 - `sets(UseCase, Entity.col == value)` for an Enum without `transitions`, a `Bool`, a
   `@null` column (`present` or `null`), an Int, or a Date. A `sets` on a column `transitions`
-  drives is an error unless the use case creates the entity. A Date takes a clock mark
-  (`sets(Issue, Coupon.expires_at == 3)`); a column stamped with the current time is `@null`
-  and set to `present`.
+  drives is an error unless the use case creates the entity.
+- A `Date` or `DateTime` takes the current time or a date worked out from it:
+  `sets(Open, Ticket.opened_at == now)`, `sets(Open, Ticket.due_at == now + hours(4))`,
+  `sets(Renew, Sub.ends_on == Sub.ends_on + days(30))`. The units are `days`, `hours` and `minutes`
+  (`days` alone on a `Date`); a month has no fixed length, so let the caller give such a date with
+  `chooses`. Do not write a number of the clock (`== 3`) for a deadline.
+  Read the `clock:` line of `verify`: on `ClockTooShort` raise `--int-range-max` as it says.
 - One `sets` per value with `.when(Cond)` lets the row pick:
   `sets(Extend, Extension.due_on == 3).when(ExpertInquiry)`. Keep the guards disjoint; an
   unguarded `sets` beside them is `ConflictingEffects`.

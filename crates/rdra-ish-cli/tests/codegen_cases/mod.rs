@@ -11,8 +11,9 @@ use rdra_ish_core::lifecycle::{
 };
 use rdra_ish_core::{load_project, Project, SemanticModel};
 use rdra_ish_emit::codegen::build;
+use rdra_ish_emit::codegen::conformance::eval::{now, Given};
 use rdra_ish_emit::codegen::conformance::trace_bounds;
-use rdra_ish_emit::codegen::ir::{DomainModel, FnDecl, OutKind};
+use rdra_ish_emit::codegen::ir::{DateLine, DomainModel, FnDecl, OutKind};
 
 #[path = "../common/samples.rs"]
 mod samples;
@@ -173,4 +174,27 @@ pub fn type_name(id: &str) -> String {
         }
     }
     out
+}
+
+/// `rows` with the clock of `state` and the dates `f` computes.
+pub fn clocked<'a>(
+    ts: &TransitionSystem,
+    f: &FnDecl,
+    mut rows: Rows<'a>,
+    state: &StateSlice,
+) -> Rows<'a> {
+    if let Some(clock) = f.clock() {
+        rows.give(clock, now(ts, state).map(Given::Number));
+    }
+    rows.dating(&f.dates)
+}
+
+/// Whether a date `f` writes on `rows` ([`clocked`]) may be one the clock has no mark for: BFS
+/// makes no move there, and the function runs.
+pub fn past_the_clock(ts: &TransitionSystem, f: &FnDecl, rows: &Rows<'_>) -> bool {
+    let marks = 0..=i64::from(ts.bounds.int_max);
+    let past = |(line, base): (&DateLine, Option<i64>)| {
+        base.is_some_and(|n| !marks.contains(&(n + line.marks)))
+    };
+    f.dates.iter().any(|d| rows.date(d).is_some_and(past))
 }

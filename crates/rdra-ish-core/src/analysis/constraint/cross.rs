@@ -61,7 +61,7 @@ fn resolve_cross_operand_column(
                 model_col,
             ))
         }
-        Operand::IntLit(_) | Operand::Now | Operand::Values(_) => None,
+        Operand::IntLit(_) | Operand::Now | Operand::Values(_) | Operand::Duration(_) => None,
     }
 }
 
@@ -208,6 +208,7 @@ fn resolve_cross_comparison(
             CrossCmpRhs::Now
         }
         Operand::Values(_) => unreachable!("a set is resolved above"),
+        Operand::Duration(_) => unreachable!("a length of time is an amount alone"),
     };
 
     Some(CrossComparisonProp {

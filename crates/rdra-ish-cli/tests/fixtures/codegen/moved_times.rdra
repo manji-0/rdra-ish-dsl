@@ -1,0 +1,58 @@
+// `sets` that move a time by hours: from the clock, from the column itself, from another column of
+// the row, and from the parent of a row the step creates, with a line for each of two conditions,
+// and to columns no rule reads
+// (codegen_builds.rs, codegen_differential.rs, codegen_pbt.rs, codegen_pbt_go.rs,
+// codegen_pbt_rust.rs, codegen_replay.rs).
+variation Priority "Priority" { urgent normal }
+
+entity Ticket "Ticket" {
+  id: Int @pk
+  priority: Priority
+  status: Enum(open, late) @default(open)
+  opened_at: DateTime @default(now())
+  due_at: DateTime
+  flagged_at: DateTime @null
+  note: String
+}
+
+entity Reminder "Reminder" {
+  id: Int @pk
+  at: DateTime
+  made_at: DateTime
+  expires_at: DateTime
+}
+relate(Reminder, Ticket, N:1)
+
+usecase Open "Open"
+creates(Open, Ticket)
+sets(Open, Ticket.due_at == now + hours(4)).when(Urgent)
+sets(Open, Ticket.due_at == now + hours(8)).when(Normal)
+
+usecase Extend "Extend"
+updates(Extend, Ticket)
+applies_to(InTime, Extend)
+sets(Extend, Ticket.due_at == Ticket.due_at + hours(4))
+
+usecase Flag "Flag"
+updates(Flag, Ticket)
+transitions(Flag, Ticket.status, open -> late).when(Overdue)
+sets(Flag, Ticket.flagged_at == now)
+
+usecase Remind "Remind"
+reads(Remind, Ticket)
+creates(Remind, Reminder)
+sets(Remind, Reminder.at == Ticket.due_at - hours(4))
+sets(Remind, Reminder.made_at == now)
+sets(Remind, Reminder.expires_at == now + days(400))
+
+condition Urgent "The ticket is urgent"
+holds(Urgent, Ticket.priority == urgent)
+condition Normal "The ticket is not urgent"
+holds(Normal, Ticket.priority == normal)
+condition InTime "The ticket is not late"
+holds(InTime, Ticket.status == open)
+condition Overdue "The time of the ticket is over"
+holds(Overdue, Ticket.due_at <= now)
+
+forbidden(Ticket, status == late, due_at > now)
+forbidden(Ticket, due_at <= opened_at)

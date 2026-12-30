@@ -747,6 +747,8 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
         "sum_columns",
         "derived_sets",
         "derived_copies",
+        "moved_times",
+        "moved_days",
         "created_copies",
         "given_values",
         "given_fields",

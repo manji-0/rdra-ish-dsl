@@ -11,7 +11,7 @@ use super::super::ir::{
     Assigned, Field, FieldType, OutKind, PortEntity, PortMethod, RowIds, Scalar, Track,
 };
 use super::super::service::computed::{self, Number};
-use super::machine::{open, Arg, Machine, Row, Verdict, NULL};
+use super::machine::{open, Arg, Machine, Row, Verdict, NULL, SOME};
 use super::vary;
 
 /// How a trace comes to a call: the rows it starts from, and the calls it makes before.
@@ -77,8 +77,11 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
     let mut out = Vec::new();
     let mut lost = Vec::new();
     let mut repeated = 0;
-    // The rows of the store; `None` from where a trace is not followed.
+    // The rows of the store of a service, which writes the time of its own clock; `None` from where
+    // a trace is not followed.
     let mut rows: Option<Vec<Row>> = None;
+    // The same rows with the time of the model's clock, as the traces give it.
+    let mut timed: Vec<Row> = Vec::new();
     let mut before = Before::default();
     let mut state = 0;
     for (n, line) in traces.lines().enumerate() {
@@ -115,6 +118,7 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     rows = None;
                     continue;
                 }
+                timed.clone_from(seeded);
                 before = Before {
                     rows: seeded.clone(),
                     calls: Vec::new(),
@@ -129,10 +133,10 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                 };
                 let mut args: Vec<String> = words.map(str::to_string).collect();
                 let refused = (kind == "X").then(|| next.unwrap_or_default().to_string());
-                let mut after = run(machine, method, here, &args);
+                let mut after = run_timed(machine, method, &timed, &args);
                 if let (None, Verdict::Runs(left)) = (&refused, &after) {
                     if clashes(model, machine, left).is_some() {
-                        match distinct_args(model, machine, method, here, &args) {
+                        match distinct_args(model, machine, method, &timed, &args) {
                             Some((changed, verdict)) => (args, after) = (changed, verdict),
                             None => {
                                 repeated += 1;
@@ -169,6 +173,11 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     more: Vec::new(),
                 });
                 if refused.is_none() {
+                    let left = match run(machine, method, here, &args) {
+                        Verdict::Runs(left) => Some(left),
+                        // It hangs on a time the service wrote.
+                        _ => None,
+                    };
                     before.calls.push((method, args));
                     state = number(next);
                     let Verdict::Runs(after) = after else {
@@ -181,7 +190,8 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     if is != want {
                         give_up(&mut rows, format!("the functions leave {is:?}"));
                     } else {
-                        rows = Some(after);
+                        timed = after;
+                        rows = left;
                     }
                 }
             }
@@ -199,8 +209,25 @@ fn number(word: Option<&str>) -> usize {
     word.and_then(|w| w.parse().ok()).unwrap_or_default()
 }
 
-pub(super) fn run(machine: &Machine<'_>, m: &PortMethod, rows: &[Row], args: &[String]) -> Verdict {
+/// The call at the time the traces give it.
+fn run_timed(machine: &Machine<'_>, m: &PortMethod, rows: &[Row], args: &[String]) -> Verdict {
     let args: Vec<Arg> = args.iter().map(|a| Arg::known(a)).collect();
+    machine.run(m, rows, &args, false)
+}
+
+/// The call of a service, whose clock is not at that time: a time it writes is open.
+pub(super) fn run(machine: &Machine<'_>, m: &PortMethod, rows: &[Row], args: &[String]) -> Verdict {
+    let first = args.len() - m.inputs.len() - m.choices.len();
+    let clock = m.inputs.iter().position(|i| i.clock).map(|i| first + i);
+    let args: Vec<Arg> = (args.iter().enumerate())
+        .map(|(i, a)| match Some(i) == clock {
+            true => Arg {
+                stored: SOME.to_string(),
+                ..Arg::known(a)
+            },
+            false => Arg::known(a),
+        })
+        .collect();
     machine.run(m, rows, &args, false)
 }
 
@@ -481,7 +508,7 @@ fn distinct_args(
     let first = args.len() - m.choices.len() - m.inputs.len();
     let mut args = args.to_vec();
     for k in 1..=16 {
-        let Verdict::Runs(after) = run(machine, m, rows, &args) else {
+        let Verdict::Runs(after) = run_timed(machine, m, rows, &args) else {
             return None;
         };
         let Some((entity, set)) = clashes(model, machine, &after) else {

@@ -49,6 +49,13 @@ pub trait CallRules {
     /// Whether the walk may take a move of `act`, and whether its patterns are to be covered.
     fn takes(&self, act: ActId) -> bool;
     fn covers(&self, act: ActId) -> bool;
+    /// Whether the code that runs `act` makes this move of it from `pre` to `post`. The walk
+    /// takes no other, has no pattern of one, and does not try the call as refused. The states
+    /// are the whole system's, with what no cone of `act` holds as an initial state has it.
+    fn makes(&self, act: ActId, params: &[u8], pre: &StateSlice, post: &StateSlice) -> bool {
+        let _ = (act, params, pre, post);
+        true
+    }
     /// The columns of the rows `act` binds that code which runs it reads though the model does
     /// not, each with its param: a function taken by the state of a row, where the model runs
     /// the action from every state.
@@ -83,6 +90,8 @@ pub struct CallCone {
     edges: Vec<CallEdge>,
     /// Per state, where its edges start in `edges`.
     first: Vec<usize>,
+    /// The moves the code does not make ([`CallRules::makes`]), by state.
+    unmade: HashSet<(u32, ActId, Box<[u8]>)>,
     index: HashMap<State, u32>,
     /// Per state the taken moves reach: the edge that found it, `None` for an initial state.
     parent: Vec<Option<Option<usize>>>,
@@ -165,11 +174,10 @@ impl CallCone {
         (*act, params)
     }
 
-    /// Whether `act` has a move at `params` from the state.
+    /// Whether `act` has a move at `params` from the state, one the code does not make too.
     pub fn moves(&self, at: u32, act: ActId, params: &[u8]) -> bool {
-        self.edges_from(at)
-            .iter()
-            .any(|e| self.call(e) == (act, params))
+        let made = (self.edges_from(at).iter()).any(|e| self.call(e) == (act, params));
+        made || (!self.unmade.is_empty()) && self.unmade.contains(&(at, act, params.into()))
     }
 
     /// The initial state and the calls of a shortest path to `at`.
@@ -353,6 +361,19 @@ impl TransitionSystem {
         self.explored_cones(BTreeMap::from([(vars, all)]), rules, cap)
     }
 
+    /// `base` with what a state of the cone of `vars` holds.
+    fn whole_state(&self, base: &State, vars: &VarSet, state: &State) -> State {
+        let mut out = base.clone();
+        let mut from = 0;
+        for &v in vars {
+            let width = self.slots_of(&self.var(v).kind);
+            let to = self.offset(v);
+            out.0[to..to + width].copy_from_slice(&state.0[from..from + width]);
+            from += width;
+        }
+        out
+    }
+
     fn explored_cones(
         &self,
         by_vars: BTreeMap<VarSet, Shared>,
@@ -360,6 +381,7 @@ impl TransitionSystem {
         cap: usize,
     ) -> CallCones<'_> {
         let caps = Caps::new(1, cap).without_views();
+        let base = self.initial_states().swap_remove(0);
         let cones = by_vars
             .into_iter()
             .map(|(vars, (keep, own))| {
@@ -371,11 +393,17 @@ impl TransitionSystem {
                 let mut interned: HashMap<(ActId, Box<[u8]>), u32> = HashMap::new();
                 let mut bindings = Vec::new();
                 let mut edges: Vec<CallEdge> = Vec::new();
+                let mut unmade = HashSet::new();
                 for edge in run.edges() {
                     let (act, params) = run.step(edge);
                     // The action in the whole system.
                     let act = run.system.actions()[act.index()].source;
                     if !rules.takes(act) {
+                        continue;
+                    }
+                    let whole = |s: u32| self.whole_state(&base, &vars, &states[s as usize]);
+                    if !rules.makes(act, params, &whole(edge.from), &whole(edge.to)) {
+                        unmade.insert((edge.from, act, params.into()));
                         continue;
                     }
                     let binding = *interned.entry((act, params.into())).or_insert_with(|| {
@@ -405,6 +433,7 @@ impl TransitionSystem {
                     bindings,
                     edges,
                     first,
+                    unmade,
                     index,
                     parent,
                 };
@@ -414,7 +443,7 @@ impl TransitionSystem {
             .collect();
         CallCones {
             ts: self,
-            base: self.initial_states().swap_remove(0),
+            base,
             cones,
         }
     }
@@ -490,15 +519,7 @@ impl<'a> CallCones<'a> {
     /// A state of the whole system that holds what state `at` of `cone` holds, and elsewhere
     /// what an initial state does. It need not be reachable.
     pub fn whole(&self, cone: &CallCone, at: u32) -> State {
-        let mut out = self.base.clone();
-        let mut from = 0;
-        for &v in &cone.vars {
-            let width = self.ts.slots_of(&self.ts.var(v).kind);
-            let to = self.ts.offset(v);
-            out.0[to..to + width].copy_from_slice(&cone.states[at as usize].0[from..from + width]);
-            from += width;
-        }
-        out
+        (self.ts).whole_state(&self.base, &cone.vars, &cone.states[at as usize])
     }
 
     fn at(&self, cone: &CallCone, state: &StateSlice) -> Option<u32> {
@@ -825,6 +846,10 @@ impl Walker<'_, '_> {
             for edge in path {
                 let next = cones.lift(&cones.cones[ci], &edge, &state)?;
                 let (act, params) = cones.cones[ci].call(&edge);
+                debug_assert!(
+                    self.rules.makes(act, params, &state, &next),
+                    "a cone holds what tells whether the code makes a move of an action in it"
+                );
                 let to = self.places_of(&next);
                 for (c, cone) in cones.cones.iter().enumerate() {
                     let (Some(from), Some(to)) = (at[c], to[c]) else {
@@ -889,7 +914,12 @@ impl Walker<'_, '_> {
             let mut met = 0;
             for _ in 0..VARIED_LENGTH {
                 let mut by_act: BTreeMap<ActId, Vec<Move>> = BTreeMap::new();
+                let mut unmade = Vec::new();
                 for m in ts.moves(&state).filter(|m| self.rules.takes(m.act)) {
+                    if !self.rules.makes(m.act, &m.params, &state, &m.next) {
+                        unmade.push((m.act, m.params));
+                        continue;
+                    }
                     by_act.entry(m.act).or_default().push((m.params, m.next));
                 }
                 let mut refused = Vec::new();
@@ -897,6 +927,7 @@ impl Walker<'_, '_> {
                     for &act in &cone.own {
                         let moves = |p: &[u8]| {
                             (by_act.get(&act)).is_some_and(|m| m.iter().any(|(q, _)| **q == *p))
+                                || unmade.iter().any(|(a, q)| *a == act && **q == *p)
                         };
                         let calls = self.rules.refused(act, &state, &moves);
                         refused.extend(calls.into_iter().map(|p| (act, p)));

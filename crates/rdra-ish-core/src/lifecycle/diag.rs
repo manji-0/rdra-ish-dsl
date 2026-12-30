@@ -482,6 +482,23 @@ pub enum StateDiag {
         left_out: RangeLeftOut,
         site: Site,
     },
+    /// The clock ends before the longest length of time the model adds to a date has passed.
+    ClockTooShort {
+        /// The length, `days(90)`, and the marks it takes.
+        length: String,
+        marks: i64,
+        max: u8,
+        site: Site,
+    },
+    /// `sets(UC, E.column == E.column + days(7))` where the marks keep only the order of the
+    /// model's lengths of time, so a date moved twice may pass one it does not pass in reality.
+    MovedDateOrderOnly {
+        usecase: String,
+        column: String,
+        /// The marks of each length (`ClockMarks::text`).
+        marks: String,
+        site: Site,
+    },
     /// `sets(UC, E.column == F.source)` where the step binds no one row of `F` to read.
     UnboundCopySource {
         usecase: String,
@@ -799,6 +816,10 @@ impl StateDiag {
                 usecase, column, ..
             } => with("StartOutsideRange", &[usecase, column]),
             StateDiag::RangeNotExplored { column, .. } => with("RangeNotExplored", &[column]),
+            StateDiag::ClockTooShort { .. } => with("ClockTooShort", &[]),
+            StateDiag::MovedDateOrderOnly {
+                usecase, column, ..
+            } => with("MovedDateOrderOnly", &[usecase, column]),
             StateDiag::AmbiguousOwnerLink { a, b, .. } => with("AmbiguousOwnerLink", &[a, b]),
             StateDiag::ContradictoryDrivenComparison {
                 usecase,
@@ -924,6 +945,8 @@ impl StateDiag {
             | StateDiag::OffsetOnCreatedRow { site, .. }
             | StateDiag::StartOutsideRange { site, .. }
             | StateDiag::RangeNotExplored { site, .. }
+            | StateDiag::ClockTooShort { site, .. }
+            | StateDiag::MovedDateOrderOnly { site, .. }
             | StateDiag::UnbindableCondition { site, .. }
             | StateDiag::UnwrittenConstrainedVar { site, .. }
             | StateDiag::UnsupportedComparison { site, .. }
@@ -1012,6 +1035,8 @@ impl StateDiag {
             | StateDiag::GuardReadsLaterStep { .. }
             | StateDiag::DeleteLeavesChildren { .. }
             | StateDiag::DeleteLeavesChildKeys { .. }
+            | StateDiag::ClockTooShort { .. }
+            | StateDiag::MovedDateOrderOnly { .. }
             | StateDiag::RangeNotExplored { .. }
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
             StateDiag::UnsupportedMany { .. }
@@ -1549,6 +1574,23 @@ impl fmt::Display for StateDiag {
             } => write!(
                 f,
                 "the {range} of {column} holds fractions between its bound and the next integer, and the column is explored in integers alone: a rule that only a fraction breaks is not found"
+            ),
+            StateDiag::ClockTooShort {
+                length, marks, max, ..
+            } => write!(
+                f,
+                "{length} takes {marks} mark{} of the clock, which ends at {max}: no run sees it pass. Check with `--int-range-max {}` or more",
+                if *marks == 1 { "" } else { "s" },
+                marks + 1
+            ),
+            StateDiag::MovedDateOrderOnly {
+                usecase,
+                column,
+                marks,
+                ..
+            } => write!(
+                f,
+                "{usecase} moves the date {column}, and the clock keeps only the order of the lengths of time: {marks}. A date moved more than once, or moved from another date, may come before or after one it does not in reality"
             ),
             StateDiag::UnboundCopySource {
                 usecase,

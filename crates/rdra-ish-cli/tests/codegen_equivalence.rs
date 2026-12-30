@@ -26,8 +26,8 @@ mod codegen_cases;
 use std::collections::HashSet;
 
 use codegen_cases::{
-    check_passes, column_var, enum_name, explore, matching, pick, row_slots, samples, type_name,
-    Explored, Rows,
+    check_passes, clocked, column_var, enum_name, explore, matching, past_the_clock, pick,
+    row_slots, samples, type_name, Explored, Rows,
 };
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, Value, VarKind,
@@ -68,7 +68,10 @@ fn functions_agree_with_the_transition_system() {
     let mut checked_keys = 0usize;
     let mut checked_events = 0usize;
     let mut failures: Vec<String> = Vec::new();
-    for sample in samples() {
+    // The dates of `sets` lines, which no sample moves by every kind of line.
+    let dates = ["moved_times", "moved_days"]
+        .map(|name| format!("crates/rdra-ish-cli/tests/fixtures/codegen/{name}.rdra"));
+    for sample in samples().into_iter().chain(dates) {
         if !check_passes(&sample) {
             continue;
         }
@@ -104,6 +107,7 @@ fn functions_agree_with_the_transition_system() {
                 slots.clone(),
                 f.elems.iter().map(|e| e.entity.clone()).collect(),
             );
+            let before = clocked(ts, f, before, pre);
             for c in &f.conditions {
                 if before.eval(&c.expr) == Some(false) {
                     failures.push(format!(
@@ -350,8 +354,17 @@ fn functions_agree_with_the_transition_system() {
                                 Assigned::ParentId { .. }
                                 | Assigned::MarkId { .. }
                                 | Assigned::EventId { .. }
-                                | Assigned::Derived { .. }
-                                | Assigned::Local { .. } => true,
+                                | Assigned::Derived { .. } => true,
+                                // The mark of a date; `codegen_differential` runs a number.
+                                Assigned::Local { name, .. } => {
+                                    let date = f.dates.iter().find(|d| d.name == *name);
+                                    let left = ts.var(var).domain.number(got);
+                                    date.and_then(|d| before.date(d))
+                                        .is_none_or(|(line, from)| {
+                                            from.map(|n| n + line.marks) == left
+                                                || ts.var(var).domain == Domain::Nullable
+                                        })
+                                }
                                 Assigned::Written { .. } => false,
                             };
                             if !ok {
@@ -472,6 +485,9 @@ fn functions_agree_with_the_transition_system() {
                         .all(|c| rows.eval(&c.expr) != Some(false))
                         && rows.checks_pass(f);
                     if !allowed {
+                        continue;
+                    }
+                    if past_the_clock(ts, f, &clocked(ts, f, rows, &state)) {
                         continue;
                     }
                     checked_rows += 1;

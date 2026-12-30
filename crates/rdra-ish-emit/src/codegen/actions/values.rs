@@ -29,6 +29,8 @@ pub(super) enum Write {
         amount: Box<Amount>,
         minus: bool,
     },
+    /// A date the function computes, by the `sets` lines of the column.
+    Date(Vec<DateWrite>),
 }
 
 /// The write of a literal value of `domain`.
@@ -79,6 +81,7 @@ pub(super) fn start_literal(
         | Write::Copy(..)
         | Write::Add(_)
         | Write::AddOf { .. }
+        | Write::Date(_)
         | Write::Switch(_) => None,
     }
 }
@@ -120,6 +123,7 @@ pub(super) fn input_index(
         wrapped: false,
         doc,
         marks: Vec::new(),
+        clock: false,
         limit: None,
         listed: Vec::new(),
     });

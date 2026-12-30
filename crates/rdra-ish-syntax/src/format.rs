@@ -806,6 +806,7 @@ fn format_operand(operand: &Operand) -> String {
         Operand::IntLit(value) => value.clone(),
         Operand::Now => "now".to_string(),
         Operand::Values(values) => format!("({})", values.join(", ")),
+        Operand::Duration(DurationLit { count, name }) => format!("{name}({count})"),
     }
 }
 

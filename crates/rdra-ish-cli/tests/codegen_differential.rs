@@ -31,7 +31,8 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use codegen_cases::{
-    check_passes, column_var, enum_name, explore, matching, pick, samples, Explored, Rows,
+    check_passes, clocked, column_var, enum_name, explore, matching, past_the_clock, pick,
+    row_slots, samples, Explored, Rows,
 };
 use rdra_ish_core::lifecycle::{
     Action, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, TransitionSystem, Value, VarKind,
@@ -40,7 +41,7 @@ use rdra_ish_core::model::{
     ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, DerivedExpr, EffectValue, ModelColumn,
 };
 use rdra_ish_core::SemanticModel;
-use rdra_ish_emit::codegen::conformance::eval::now;
+use rdra_ish_emit::codegen::conformance::eval::{now, Given};
 use rdra_ish_emit::codegen::ir::{
     Adapt, Amount, Assigned, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit,
     MarkSource, Operand, OutKind, Scalar,
@@ -606,7 +607,7 @@ fn expected(
     action: &Action,
     params: &[u8],
     args: &[Json],
-    post: &StateSlice,
+    (pre, post): (&StateSlice, &StateSlice),
 ) -> Vec<(String, Json, Known)> {
     let ts = c.ts;
     let entity_of = |p: usize| ts.entity(action.params[p].entity).id.clone();
@@ -616,6 +617,23 @@ fn expected(
     let n_event = usize::from(f.event_in.is_some());
     let input_arg = |i: usize| &args[n_rows + n_marks + n_event + i];
     let row_arg = |r: usize, wire: &str| args[r].get(wire).cloned().unwrap_or(Json::Null);
+    let slots = row_slots(ts, action, params, f);
+    let elems = f.elems.iter().map(|e| e.entity.clone()).collect();
+    let mut rows = clocked(ts, f, Rows::new(ts, c.model, pre, slots, elems), pre);
+    for (i, _) in (f.inputs.iter().enumerate()).filter(|(i, _)| f.clock() != Some(*i)) {
+        let given = match input_arg(i) {
+            Json::String(text) => Given::Text(text.clone()),
+            Json::Bool(b) => Given::Bool(*b),
+            Json::Number(n) => Given::Number(n.as_i64().expect("a whole number")),
+            Json::Null => Given::Null,
+            _ => continue,
+        };
+        rows.give(i, Some(given));
+    }
+    let date = |name: &str| {
+        let read = |r: usize, wire: &str| row_arg(r, wire);
+        date_value(f, name, &rows, &read, &|i| input_arg(i).clone())
+    };
     let local = |name: &str| {
         let read = |r: usize, wire: &str| row_arg(r, wire);
         local_value(f, name, &read, &|i| input_arg(i).clone())
@@ -678,7 +696,18 @@ fn expected(
                     ) {
                         bfs = json!(n);
                     }
+                    let assigned =
+                        (fields.iter().find(|(t, _)| t.wire == field.wire)).map(|(_, a)| a);
+                    // The date itself, where BFS holds a mark of the clock.
+                    let dated = match assigned {
+                        Some(Assigned::Input { input, .. }) => f.clock() == Some(*input),
+                        Some(Assigned::Local { name, .. }) => {
+                            f.dates.iter().any(|d| d.name == *name)
+                        }
+                        _ => false,
+                    };
                     match known {
+                        Known::Exact if dated => {}
                         Known::Exact => {
                             out.push((path, bfs, known));
                             continue;
@@ -740,6 +769,7 @@ fn expected(
                                 .unwrap_or(Json::Null),
                             Assigned::MarkId { mark, .. } => args[n_rows + *mark].clone(),
                             Assigned::Null => Json::Null,
+                            Assigned::Local { name, .. } if dated => date(name),
                             Assigned::Local { name, .. } => {
                                 local(name).map_or(Json::Null, |n| number_of(&target.ty, n))
                             }
@@ -801,6 +831,68 @@ fn expected(
         }
     }
     out
+}
+
+/// The date `f` computes as `name`: of the line that holds on `rows`, from what `row` and `input`
+/// say it is given.
+fn date_value(
+    f: &FnDecl,
+    name: &str,
+    rows: &Rows<'_>,
+    row: &dyn Fn(usize, &str) -> Json,
+    input: &dyn Fn(usize) -> Json,
+) -> Json {
+    let d = (f.dates.iter().find(|d| d.name == name)).expect("a row holds a date of its function");
+    let (line, _) = rows.date(d).expect("the rows tell which line holds");
+    let base = match &line.base {
+        None => Json::Null,
+        Some(Operand::Field { row: r, field }) => row(*r, &field.wire),
+        Some(Operand::Input { input: i, .. }) => input(*i),
+        Some(Operand::Local { name, .. }) => date_value(f, name, rows, row, input),
+        Some(other) => panic!("{}: a date starts from {other:?}", f.name),
+    };
+    base.as_str()
+        .map_or(Json::Null, |text| json!(later(text, line.minutes)))
+}
+
+/// The date, or the date and time, `minutes` after `text`, by the calendar, a day at a time.
+fn later(text: &str, minutes: i64) -> String {
+    let n = |at: std::ops::Range<usize>| text[at].parse::<i64>().expect("digits");
+    let (mut year, mut month, mut day) = (n(0..4), n(5..7), n(8..10));
+    let time = match text.len() {
+        10 => 0,
+        _ => n(11..13) * 60 + n(14..16),
+    };
+    let days_of = |year: i64, month: i64| match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let (days, left) = (
+        (time + minutes).div_euclid(1440),
+        (time + minutes).rem_euclid(1440),
+    );
+    for _ in 0..days.abs() {
+        day += days.signum();
+        if day == 0 {
+            month -= 1;
+            if month == 0 {
+                (year, month) = (year - 1, 12);
+            }
+            day = days_of(year, month);
+        } else if day > days_of(year, month) {
+            (month, day) = (month + 1, 1);
+            if month == 13 {
+                (year, month) = (year + 1, 1);
+            }
+        }
+    }
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    match text.len() {
+        10 => date,
+        _ => format!("{date}T{:02}:{:02}{}", left / 60, left % 60, &text[16..]),
+    }
 }
 
 /// The whole number `v` holds, as the text of a Money too.
@@ -1005,7 +1097,7 @@ fn cases(sample: &str, x: &Explored) -> (Vec<Case>, Vec<String>) {
             moved.insert((edge.from, fi, params[0]));
         }
         let args = arguments(&c, f, action, params, pre, Some(post));
-        let expect = Expect::Ran(expected(&c, f, action, params, &args, post));
+        let expect = Expect::Ran(expected(&c, f, action, params, &args, (pre, post)));
         push(
             Case {
                 f: fi,
@@ -1050,6 +1142,7 @@ fn cases(sample: &str, x: &Explored) -> (Vec<Case>, Vec<String>) {
                 );
                 if matching(std::slice::from_ref(f), &f.action, &rows).is_empty()
                     || !rows.checks_pass(f)
+                    || past_the_clock(ts, f, &clocked(ts, f, rows, &state))
                 {
                     continue;
                 }
@@ -1879,6 +1972,16 @@ fn printed_code_computes_the_derived_columns() {
 fn printed_code_checks_conditions_on_derived_numbers() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_conditions.rdra".to_string(),
+    ]);
+}
+
+/// `sets` that move a date by a length of time, over the ends of months and in another time zone
+/// (tests/fixtures/codegen/moved_times.rdra, moved_days.rdra).
+#[test]
+fn printed_code_moves_dates() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/moved_times.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/moved_days.rdra".to_string(),
     ]);
 }
 

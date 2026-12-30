@@ -48,6 +48,9 @@ pub(super) fn print_plan(
     budget: Duration,
 ) {
     println!("{line}");
+    if let Some(marks) = model.clock_marks() {
+        println!("clock: {}", marks.text());
+    }
     let checked = |pick: fn(&Target) -> bool| selection.targets.iter().filter(|t| pick(t)).count();
     println!(
         "cones: {cones} for {} invariant(s) and {} after-assert(s)",
