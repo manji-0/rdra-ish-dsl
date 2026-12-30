@@ -1004,7 +1004,7 @@ func confHttpItems(body, member string) ([]json.RawMessage, string) {
 		return nil, "the body has no list: it is null, as a nil slice is in JSON"
 	}
 	var list []json.RawMessage
-	null := ""
+	nulls := []string{}
 	for name, raw := range members {
 		if member != "*" && member != name {
 			continue
@@ -1015,8 +1015,13 @@ func confHttpItems(body, member string) ([]json.RawMessage, string) {
 			}
 			list = items
 		} else if string(raw) == "null" {
-			null = ", and null is what a nil slice is in JSON"
+			nulls = append(nulls, "`"+name+"`")
 		}
+	}
+	null := ""
+	if len(nulls) > 0 {
+		sort.Strings(nulls)
+		null = fmt.Sprintf(": %s is null, as a nil slice is in JSON", strings.Join(nulls, ", "))
 	}
 	switch {
 	case list != nil:

@@ -1538,7 +1538,7 @@ if page := request.Page; page != nil {
 ```
 
 A list ends where `send` returns `HttpResponse::end()`, in TypeScript the `httpEnd` of the harness and in Go the error `ErrHttpEnd`, or with a page of no items.
-In Go a list with no items has to be `[]`: a nil slice becomes `null`, which is no list. A service that takes an offset needs `page.size` and `page.skip` alone.
+In Go a list with no items has to be `[]` too: `encoding/json` writes a nil slice as `null`, which is no list. A service that takes an offset needs `page.size` and `page.skip` alone.
 A file written by an earlier version has no such function, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
 The run names the lists with a `.page` that were checked on the first page alone.
 

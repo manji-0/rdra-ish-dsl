@@ -1079,7 +1079,7 @@ fn a_mistake_in_a_go_list_fails_the_run() {
         &dir,
         &[
             ("nil_list", "ListShowsApi", nil),
-            ("nil_list", "ListOrdersApi", nil),
+            ("nil_list", "ListOrdersApi", "`items`"),
         ],
     );
 
