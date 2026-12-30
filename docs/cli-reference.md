@@ -163,7 +163,7 @@ The consistency checks cover:
 | `--pbt[=<N>]` | `pbt_cases` of the table, else `200` | Experimental. With `--code=run` only (else exit 1): run the model-based property test (`[code.ts]`, `[code.rust]`, `[code.go]`) of every table on `N` generated cases (at least 1), and fail a table that names no `pbt` file. Without it, the tables that name one run theirs anyway. Write the number with `=`. See [The property test](#the-property-test---pbt). |
 | `--no-pbt` | off | With `--code=run` only (else exit 1), not with `--pbt` or `--pbt-seed` (exit 2): run no property test; the traces and the self-check run as without a `pbt` key. |
 | `--pbt-seed <SEED>` | `pbt_seed` of the table, else `0` | With `--code=run` only (else exit 1): the seed of the generated cases, `0` to `4294967295`. The same model and seed generate the same cases. |
-| `--deny-incomplete` | off | With `--code=run` only (else exit 1; without `--code`, exit 2): fail when a table's traces are not complete: their BFS stopped at `conformance_states`, they leave refusals of the model untried, or they never run a use case of the port; and when calls reached the unimplemented port or the run did not say (`CodeUnimplemented`). See [What a run covers](#what-a-run-covers). |
+| `--deny-incomplete` | off | With `--code=run` only (else exit 1; without `--code`, exit 2): fail when a table's traces are not complete: their BFS stopped at `conformance_states`, they leave refusals of the model untried, or they never run a use case of the port; when calls reached the unimplemented port or the run did not say (`CodeUnimplemented`); and when the HTTP check can call no API (`CodeHttpUncalled`) or no call ran of one (`CodeHttpNeverRan`). See [What a run covers](#what-a-run-covers). |
 | `--max-patterns <N>` | 2^(10 + 8·(n − 1)) for n = `--instance-count` (`1024`, `262144`, ...) | Cap on each entity's distinct patterns in its view's cone. Past it: the `PatternCapReached` error. A cone of a rule gathers no pattern, so the cap does not stop it. |
 | `--max-states <N>` | none | Cap on the joint states of one cone. Past it: the `StateCapReached` error, which names what the states vary in. |
 | `--memory <SIZE>` | `memory` under `[check]`, else none | The most the process may hold. Past it the run ends at once with an error. See [Memory limit](#memory-limit). |
@@ -383,6 +383,7 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodeTestDatabase` | error | `run`: the tests need a PostgreSQL server, and `TEST_DATABASE_URL` is not set, names one that does not answer, or the image of `test_database` did not start. The first two are found before the traces, all of them before the build. See [The database of the tests](#the-database-of-the-tests). |
 | `CodeSkeletonOther` | error | The file `http_test` names is not the one `codegen --code` writes for [the HTTP check](#the-http-check): it lacks `SETS_CLOCK`, `send` or `status` (`setsClock` in TypeScript; `httpSetsClock`, `httpSend` and `httpStatus` in Go). |
 | `CodeHttpUncalled` | warning | `http_test` is set and the HTTP check can call no API. An error with `--deny-incomplete`. |
+| `CodeHttpNeverRan` | warning | `run`: the service refused every call that the model runs of an API, or every one with several items in its list, as it may for a value it picks itself. An error with `--deny-incomplete`. |
 | `CodeSkeletonUnwritten` | warning | Files of `skeletons` with a function nobody has written. An error with `--deny-incomplete`. |
 | `CodeSkeletonLeftOver` | warning | A file `codegen` once wrote for a use case or an entity the model no longer has, or a validator of a DTO that `validate` no longer names, which nothing calls. |
 | `CodeSqlcStale` | error | With [`stores = "sqlc"`](#generated-stores), `sqlcgen` lacks the Go code of a statement, holds the code of an older one or of older types, or has a file whose query file is gone. Run `sqlc generate`. |
@@ -1368,7 +1369,7 @@ The answer has to be:
 
 A condition or a `@range` on a value the service picks itself, such as a total that has to be within the credit of the account,
 has no answer in the model. Such a call may run, or be refused for that condition with the rows unchanged. The run counts the
-refused ones by API, and names an API of which no call ran:
+refused ones by API:
 
 ```text
   http: 7 calls that run, 8 refused and 0 without a caller, through 2 APIs; refused for a value of the service's own, which the model cannot tell: PartyApi 2
@@ -1442,6 +1443,10 @@ It calls an API that exactly one use case `invokes`. These calls are not sent, a
 
 In TypeScript and Go a request with no answer within 10 seconds is a fault and ends the check, and so is one that leaves the database busy: a handler that begins a transaction inside another
 waits for good on the one connection of the test database.
+
+A handler that refuses every request with that status gives the same answers. So an API of which no call ran is the warning
+`CodeHttpNeverRan`, and an error with `--deny-incomplete`. The calls with several items in their list count by themselves, since a handler
+may refuse those alone. Where the service is right to refuse them all, make it accept some of the rows and values of the calls.
 
 Where no API can be called, the run says so in the warning `CodeHttpUncalled`, and with `--deny-incomplete` it fails.
 

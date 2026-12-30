@@ -288,6 +288,35 @@ fn finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {
     });
 }
 
+/// The handler refuses every order of several lines, as it may for a total, which the model cannot
+/// tell: the run passes, with a warning.
+fn warns_of_several(dir: &Path) {
+    let (ok, all) = rdra(dir, &["check", "model", "--code=run"], "several_refused");
+    assert!(ok, "{all}");
+    let says = "]: no call ran of PlaceOrderApi with several items: ";
+    let finding = all.split("warning[CodeHttpNeverRan]").nth(1);
+    assert!(finding.is_some_and(|f| f.contains(says)), "{all}");
+}
+
+/// The cases without the calls of several items that the model runs.
+fn no_several_runs(cases: &str) -> String {
+    let (format, rest) = cases.split_once('\n').unwrap();
+    let mut out = format!("{format}\n");
+    let mut case = String::new();
+    for line in rest.lines() {
+        case.push_str(line);
+        case.push('\n');
+        if line == "C" || line.starts_with("C ") || line.starts_with("X ") {
+            let several = case.lines().any(|l| l.starts_with("N "));
+            if !(several && line.starts_with('C')) {
+                out.push_str(&case);
+            }
+            case.clear();
+        }
+    }
+    out
+}
+
 /// Each mistake, the API it is reported for, and what the report says.
 const LINE_FAULTS: [(&str, &str, &str); 8] = [
     (
@@ -301,11 +330,7 @@ const LINE_FAULTS: [(&str, &str, &str); 8] = [
         "the store has no new OrderLine",
     ),
     ("first_qty", "PlaceOrderApi", "and the model has"),
-    (
-        "first_product",
-        "PlaceOrderApi",
-        "and the model runs the call",
-    ),
+    ("first_product", "PlaceOrderApi", "OrderLine.product_id is"),
     ("first_text", "PlaceOrderApi", "OrderLine.text is"),
     (
         "refused_line_dropped",
@@ -331,8 +356,42 @@ fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
     let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
     assert!(!all.contains("so a handler that"), "{all}");
     finds_each(&dir, &LINE_FAULTS);
+    warns_of_several(&dir);
+
+    // The use cases that no API of the model invokes stand as written: a run that denies what is
+    // not complete stops there first.
+    for file in ["place_order", "receive_product"] {
+        let file = dir.join(format!("src/service/{file}.rs"));
+        replace(&file, "\"rdra-ish unimplemented port\"", "");
+    }
+    let deny = ["check", "model", "--code=run", "--deny-incomplete"];
+    let (ok, all) = rdra(&dir, &deny, "several_refused");
+    assert!(!ok, "{all}");
+    assert!(all.contains("error[CodeHttpNeverRan]"), "{all}");
+    assert!(!all.contains("--deny-incomplete fails"), "{all}");
+
+    // Where no such call is sent, that none ran is not the fault of the handler.
+    let cases = dir.join("tests/rdra_traces_http.txt");
+    let text = std::fs::read_to_string(&cases).unwrap();
+    std::fs::write(&cases, no_several_runs(&text)).unwrap();
+    let out = Command::new("cargo")
+        .current_dir(&dir)
+        .args(["test", "--test", "rdra_contract", "--", "--nocapture"])
+        .env("FAULT", "several_refused")
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    let all = text_slashed(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(
+        all.contains("cannot tell: PlaceOrderApi with several items "),
+        "{all}"
+    );
+    assert!(!all.contains("no call ran of"), "{all}");
 }
 
 /// Each mistake in a handler, as [`LINE_FAULTS`] has those of the lines.
@@ -410,6 +469,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
     let (ok, all) = rdra(&dir, &check, "");
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
     assert!(
         all.contains(" refused and 6 without a caller, through 7 APIs"),
         "{all}"
@@ -430,6 +490,7 @@ fn a_mistake_in_a_handler_fails_the_run() {
         all.contains("PlaceOrderApi ") && all.contains(", and no call ran of PlaceOrderApi"),
         "{all}"
     );
+    assert!(all.contains("warning[CodeHttpNeverRan]"), "{all}");
 
     // The cases are generated: an edited file is one of another model.
     let cases = dir.join("tests/rdra_traces_http.txt");
@@ -503,6 +564,7 @@ fn a_mistake_in_a_typescript_handler_fails_the_run() {
     let (ok, all) = rdra(&dir, &check, "total_negative");
     assert!(ok, "{all}");
     assert!(all.contains(", and no call ran of PlaceOrderApi"), "{all}");
+    assert!(all.contains("warning[CodeHttpNeverRan]"), "{all}");
 
     // The service answers 500 for the error of a function that nobody has written.
     let (ok, all) = rdra(&dir, &check, "pay_unwritten");
@@ -548,7 +610,9 @@ fn a_mistake_in_the_lines_of_a_typescript_request_fails_the_run() {
     let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
     ts_finds_each(&dir, &LINE_FAULTS);
+    warns_of_several(&dir);
 }
 
 #[test]
@@ -636,6 +700,7 @@ fn a_mistake_in_a_go_handler_fails_the_run() {
     let (ok, all) = rdra(&dir, &check, "total_negative");
     assert!(ok, "{all}");
     assert!(all.contains(", and no call ran of PlaceOrderApi"), "{all}");
+    assert!(all.contains("warning[CodeHttpNeverRan]"), "{all}");
     let (ok, all) = rdra(&dir, &check, "pay_unwritten");
     assert!(ok, "{all}");
     assert!(
@@ -699,7 +764,9 @@ fn a_mistake_in_the_lines_of_a_go_request_fails_the_run() {
     let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
     assert!(ok, "{all}");
     assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
     finds_each(&dir, &LINE_FAULTS);
+    warns_of_several(&dir);
 }
 
 /// [`finds_each`] in TypeScript: the check itself for the first mistake alone, since each would run

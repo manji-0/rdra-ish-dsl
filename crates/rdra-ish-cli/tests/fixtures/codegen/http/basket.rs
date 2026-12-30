@@ -19,6 +19,9 @@ pub fn answer(
     let Ok(request) = serde_json::from_str::<dto::OrderRequest>(body) else {
         return (400, "request".to_string());
     };
+    if fault("several_refused") && request.lines.len() > 1 {
+        return (422, "Range_Order_total".to_string());
+    }
     match place(db, request.note, request.lines) {
         Ok(order) => (201, order),
         Err(e) => {
@@ -65,6 +68,8 @@ fn place(
         Ok::<_, PlaceOrderError>(PlaceOrderValues {
             order_id: None,
             order_note: note.clone(),
+            // A total is the service's own: the model says nothing of it.
+            order_total: 1,
             order_line_id: None,
             order_line_qty: first.qty,
             order_line_text: first.text,

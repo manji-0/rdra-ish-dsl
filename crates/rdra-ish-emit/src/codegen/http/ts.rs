@@ -6,7 +6,9 @@ use super::super::skeleton::{Skeleton, HEADER};
 use super::super::ts::property;
 use super::super::ts_port::{reader, CONF_DECIMAL};
 use super::super::{string_literal, CodegenError};
-use super::{refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN, SENDER};
+use super::{
+    refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_NEVER_RAN, HTTP_OK, HTTP_UNWRITTEN, SENDER,
+};
 
 /// The names the section exports.
 const NAMES: [&str; 3] = ["HttpRequest", "HttpResponse", "conformHttp"];
@@ -114,6 +116,7 @@ pub(in crate::codegen) fn add(
         .replace("{format}", &string_literal(CASES_FORMAT))
         .replace("{fault}", HTTP_FAULT)
         .replace("{ok}", HTTP_OK)
+        .replace("{never}", HTTP_NEVER_RAN)
         .replace("{unwritten}", HTTP_UNWRITTEN)
         .replace("{table}\n", &section);
     code.push_str(&runner);
@@ -279,6 +282,8 @@ export async function conformHttp<D>(
   const atClock = new Map<string, number>();
   const called = new Set<string>();
   const ran = new Set<string>();
+  // Of which a call that the model runs is refused for a value of the service's own.
+  const denied = new Set<string>();
   let [runs, refused, callerless] = [0, 0, 0];
   const count = (calls: Map<string, number>, api: string): void => {
     calls.set(api, (calls.get(api) ?? 0) + 1);
@@ -344,6 +349,9 @@ export async function conformHttp<D>(
           called.add(it.api);
           if (got.kind === "own") {
             count(own, of);
+            if (answer === null) {
+              denied.add(of);
+            }
           } else if (answer === "caller") {
             callerless += 1;
           } else if (answer !== null) {
@@ -372,9 +380,9 @@ export async function conformHttp<D>(
   }
   if (own.size > 0) {
     line += `; refused for a value of the service's own, which the model cannot tell: ${each(own)}`;
-    const never = [...own.keys()].filter((api) => !ran.has(api)).sort();
+    const never = [...denied].filter((api) => !ran.has(api)).sort();
     if (never.length > 0) {
-      line += `, and no call ran of ${never.join(", ")}`;
+      line += `{never}${never.join(", ")}`;
     }
   }
   if (unwritten.size > 0) {

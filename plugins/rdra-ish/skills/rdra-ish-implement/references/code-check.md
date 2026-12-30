@@ -160,6 +160,8 @@ tries each API that has an `auth` without a caller: `request.caller` is none (`n
 
 - Add each `maps_field` line that the `http:` lines of the run ask for. An API without one gets no call.
 - A warning `CodeHttpUncalled` means that no API has what it takes, so no handler was checked.
+- A warning `CodeHttpNeverRan` means that the service refused every call the model runs of the API it names, or every one with
+  several items. Look for a handler that refuses them by mistake.
 - A line `one value in every call that runs` names the fields a handler can ignore and still pass. Test
   those by hand.
 - A field of a response is compared where a `maps_field` ties it to a column of the row the call is about.

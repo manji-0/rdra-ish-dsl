@@ -80,7 +80,8 @@
   with the model. It tries each API that has an `auth` without a caller too. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or
   answered 200 for a refused call passed. A use case with `creates(..).many()` gets requests with several items in their list. `codegen --code` writes the file once, with the function that gives a request to
   the router, and names the `maps_field` lines an API lacks to be called
-  ([The HTTP check](docs/cli-reference.md#the-http-check)).
+  ([The HTTP check](docs/cli-reference.md#the-http-check)). A service that refuses every call the model runs
+  of an API, or every one with several items, gets the warning `CodeHttpNeverRan`.
 - `check --code=run` runs the tests of your values functions (`value_tests`) after the model's traces, so one
   command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
   traces, which hold the values themselves, passed it. The coverage statement names the functions with no test,

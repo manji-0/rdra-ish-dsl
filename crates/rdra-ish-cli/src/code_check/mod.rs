@@ -31,7 +31,9 @@ use rdra_ish_emit::codegen::conformance::{
     STORES_OK, TRACES_ENV, UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::dto::route_names;
-use rdra_ish_emit::codegen::http::{HTTP_FAULT, HTTP_OK, HTTP_REPORT, HTTP_UNWRITTEN};
+use rdra_ish_emit::codegen::http::{
+    HTTP_FAULT, HTTP_NEVER_RAN, HTTP_OK, HTTP_REPORT, HTTP_UNWRITTEN,
+};
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
 use rdra_ish_emit::codegen::unlocked::{open_lists, OpenLists};
@@ -478,7 +480,10 @@ fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
                     }
                 }
                 match http_lines(t, &format!("{stdout}\n{stderr}")) {
-                    Some(said) => lines.extend(said),
+                    Some(said) => {
+                        found.extend(said.iter().find_map(|line| never_ran(t, line)));
+                        lines.extend(said);
+                    }
                     None => found.push(no_http_result(t)),
                 }
                 found.extend(no_http_call(t));
@@ -546,6 +551,29 @@ fn no_http_call(t: &Target<'_>) -> Option<CodeDiagnostic> {
         code: None,
         fix: Some(
             "add what the `no call of` lines of the coverage name, such as a maps_field; --deny-incomplete fails the check on it"
+                .to_string(),
+        ),
+        warning: true,
+    })
+}
+
+const NEVER_RAN_FINDING: &str = "CodeHttpNeverRan";
+
+/// The finding for `line`, the result of the HTTP check, where it names an API of which no call
+/// ran: a handler that refuses every request passes so.
+fn never_ran(t: &Target<'_>, line: &str) -> Option<CodeDiagnostic> {
+    let (_, rest) = line.split_once(HTTP_NEVER_RAN)?;
+    let apis = rest.split(';').next().unwrap_or(rest);
+    Some(CodeDiagnostic {
+        name: NEVER_RAN_FINDING.to_string(),
+        message: format!(
+            "[code.{}]: no call ran of {apis}: the service refused each one that the model runs, as it may for a value it picks itself, so what the handler does with them is not checked",
+            t.name
+        ),
+        model: None,
+        code: None,
+        fix: Some(
+            "see whether the handler refuses them all by mistake; where it is right to, such as for a total past a limit, make the service accept some of the rows and values of the calls; --deny-incomplete fails the check on it"
                 .to_string(),
         ),
         warning: true,
@@ -1591,7 +1619,8 @@ pub(crate) fn run(
                     let (mut found, ran) = result?;
                     if at == CodeLevel::Run && deny_incomplete {
                         for d in found.iter_mut().filter(|d| {
-                            [UNIMPLEMENTED_FINDING, UNCALLED_FINDING].contains(&d.name.as_str())
+                            [UNIMPLEMENTED_FINDING, UNCALLED_FINDING, NEVER_RAN_FINDING]
+                                .contains(&d.name.as_str())
                         }) {
                             d.warning = false;
                             d.fix = d.fix.take().map(|f| {

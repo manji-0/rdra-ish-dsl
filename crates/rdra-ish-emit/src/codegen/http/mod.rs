@@ -46,6 +46,10 @@ pub const HTTP_FAULT: &str = "http: ";
 /// What it prints when it found none, with what it called.
 pub const HTTP_OK: &str = "rdra-ish http: ok, ";
 
+/// In that line: the APIs of which the service refused each call that the model runs, for a value
+/// of its own. Names with `, ` between them, up to a `;` or the end of the line.
+pub const HTTP_NEVER_RAN: &str = ", and no call ran of ";
+
 /// What it prints where the service does not send yet.
 pub const HTTP_UNWRITTEN: &str = "rdra-ish http: not run: ";
 
