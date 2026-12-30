@@ -44,9 +44,16 @@ fn order(row: &OrderRow) -> Value {
     item
 }
 
+/// The number in the query under `name`.
+fn asked(path: &str, name: &str) -> Option<usize> {
+    let (_, query) = path.split_once('?')?;
+    query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('=')?.parse().ok())
+}
+
 /// Answers a `GET`: `caller` is whose session it has, and `account` the id in it.
 pub fn answer(db: &mut Database, path: &str, caller: Option<&str>, account: Option<&str>) -> (u16, String) {
-    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    let segments: Vec<&str> = path.split('?').next().unwrap().split('/').skip(1).collect();
+    let limit = asked(path, "limit");
     if caller.is_none() && segments != ["shows"] && !fault("anyone") {
         return (401, "who is it?".to_string());
     }
@@ -64,9 +71,12 @@ pub fn answer(db: &mut Database, path: &str, caller: Option<&str>, account: Opti
             if fault("last_left_out") {
                 rows.pop();
             }
-            if fault("page_of_5") {
-                rows.truncate(5);
-            }
+            // The pages by a number of rows to pass over.
+            let offset = asked(path, "offset").unwrap_or(0);
+            let offset = if fault("offset_ignored") { 0 } else { offset };
+            let offset = if fault("offset_by_one") && offset > 1 { offset + 1 } else { offset };
+            let limit = limit.unwrap_or(if fault("page_of_5") { 5 } else { 100 });
+            rows = rows.into_iter().skip(offset).take(limit).collect();
             if fault("empty_404") && rows.is_empty() {
                 return (404, String::new());
             }
@@ -87,7 +97,24 @@ pub fn answer(db: &mut Database, path: &str, caller: Option<&str>, account: Opti
             if !fault("oldest_first") {
                 rows.reverse();
             }
-            json!({"next": "a \"[cursor]\", {", "items": rows.iter().map(order).collect::<Vec<_>>()})
+            // The pages by the key of the row before.
+            let after = asked(path, "after").filter(|_| !fault("after_ignored"));
+            let at = after.map_or(0, |id| rows.iter().position(|r| r.id.to_string() == id.to_string()).unwrap() + 1);
+            let at = if fault("ties_left_out") && at > 0 {
+                let last = rows[at - 1].placed_at.clone();
+                rows.iter().position(|r| r.placed_at.as_str() < last.as_str()).unwrap_or(rows.len())
+            } else {
+                at
+            };
+            let limit = limit.unwrap_or(20) + usize::from(fault("one_too_many") && limit.is_some());
+            let more = rows.len() > at + limit && !fault("no_next");
+            let page: Vec<&OrderRow> = rows.iter().skip(at).take(limit).collect();
+            let of_next = if fault("next_is_first") { page.first() } else { page.last() };
+            let next = of_next.filter(|_| more).map(|r| r.id.to_string());
+            if fault("page_500") && after.is_some() {
+                return (500, String::new());
+            }
+            json!({"note": "a \"[text]\", {", "next": next, "items": page.into_iter().map(order).collect::<Vec<_>>()})
         }
         ["shows", show, "orders"] => {
             // Correct too: a show that is not there has no list.

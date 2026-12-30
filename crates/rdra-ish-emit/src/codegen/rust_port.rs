@@ -865,8 +865,12 @@ fn http_check(
     ));
     w.line(&format!("            {send}"));
     w.line("        };");
+    let pages = match http.pages {
+        true => "Some(http_test::sends_pages)",
+        false => "None",
+    };
     w.line(&format!(
-        "        match {module}::conform_http(|| -> Service {{ {new} }}, cases, http_test::SETS_CLOCK, status, send) {{"
+        "        match {module}::conform_http(|| -> Service {{ {new} }}, cases, http_test::SETS_CLOCK, {pages}, status, send) {{"
     ));
     w.line("            Ok(line) => println!(\"{line}\"),");
     w.line(&format!(
