@@ -433,6 +433,11 @@ impl RefModel {
             if a.params.len() != 1 {
                 return Err("a step of a split use case that writes two entities".into());
             }
+            // The Lean model's steps each write an entity of their own.
+            let ent = a.params[0].ent;
+            if a.params[0].again || r.earlier.contains(&ent) {
+                return Err("a split use case that writes one entity in two steps".into());
+            }
             let steps = splits[r.split]["steps"].as_array_mut().expect("steps");
             if steps.len() != r.step {
                 return Err("split steps out of order".into());
