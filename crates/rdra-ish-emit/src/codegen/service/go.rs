@@ -1581,7 +1581,8 @@ func (c *svcCheck) reset() {
 }
 
 // svcStoreCheck is what svcCheckStore needs of one entity's store: number, update and remove are
-// nil where no use case writes the entity so. number returns row with an id the store numbers.
+// nil where no use case writes the entity so. number returns row with an id the store numbers, and
+// again is whether the id of a deleted row may name another one.
 type svcStoreCheck[R any] struct {
 	entity  string
 	valid   func(row R) bool
@@ -1595,7 +1596,6 @@ type svcStoreCheck[R any] struct {
 	number  func(ctx context.Context, s @Stores, row R) (R, error)
 	update  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	remove  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
-	// again is whether the id of a deleted row may name another one.
 	again   bool
 	finders []svcFinder[R]
 @member}
