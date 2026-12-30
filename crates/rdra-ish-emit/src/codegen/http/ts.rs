@@ -620,6 +620,10 @@ async function $confHttpCase<D>(
       return fault(`is answered ${is}${said}, and the model ${it.list === null ? "runs the call" : `lists ${it.said.length} rows: 200`}`);
     }
     if (it.list !== null) {
+      const kept = unchanged("right");
+      if (kept.kind === "fault") {
+        return kept;
+      }
       const items = $confHttpList(before, it.said, it.list, response.body, paged);
       if (!items.ok) {
         return fault(`is answered ${is}, but ${items.error}`);
@@ -627,7 +631,7 @@ async function $confHttpCase<D>(
       if (paged && items.value === 0 && it.said.length > 0) {
         return fault(`is answered ${is}, but its list has 0 items, and the model has ${it.said.length}`);
       }
-      return unchanged("right");
+      return kept;
     }
     const want = it.after.map((line) => $confHttpTimes(line, now).split(" "));
     const why = $confHttpRows(after, want) ?? $confHttpBody(before, after, it.said.map((line) => $confHttpTimes(line, now)), response.body);

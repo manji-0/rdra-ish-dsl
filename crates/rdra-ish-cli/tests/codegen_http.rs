@@ -868,6 +868,14 @@ fn a_mistake_in_a_typescript_list_fails_the_run() {
     let no_function = format!("{alone}the file of `send` has no `sendsPages`; add ");
     assert!(ok && all.contains(&no_function), "{all}");
 
+    // Once the function is there, the probe is not the one to generate.
+    let old = std::fs::read_to_string(&sender).unwrap();
+    std::fs::write(&sender, &text).unwrap();
+    let (ok, all) = rdra(&dir, &run, "");
+    let again = "generate them again: rdra-ish codegen";
+    assert!(!ok && all.contains(again), "{all}");
+    std::fs::write(&sender, old).unwrap();
+
     // A `send` that reads no column of the list says where to look.
     replace(&sender, "\"account_id\"", "\"parent_account\"");
     let hint = "Has `send` put the value of `request.left`";
