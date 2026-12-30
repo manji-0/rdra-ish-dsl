@@ -402,7 +402,7 @@ func rdraCheckHttp(t *testing.T) {
 	rdraStatus := func(status int, code, detail string) int {
 		return httpStatus(rdraDto.ApiRefusal{Status: status, Code: code, Detail: detail})
 	}
-	rdraSent, rdraFaults := {dom}.ConformHttp(func() {dom}.{port} { return {db}.{port} }, string(rdraCases), httpSetsClock, rdraStatus, httpSend)
+	rdraSent, rdraFaults := {dom}.ConformHttp(func() {dom}.{port} { return {db}.{port} }, string(rdraCases), httpSetsClock, {pages}, rdraStatus, httpSend)
 	if len(rdraFaults) > 0 {
 		t.Fatal("{report}\n" + strings.Join(rdraFaults, "\n"))
 	}
@@ -410,6 +410,7 @@ func rdraCheckHttp(t *testing.T) {
 }"#
     .replace("{cases}", &string_literal(&http.cases))
     .replace("{dom}", dom)
+    .replace("{pages}", if http.pages { "httpSendsPages" } else { "nil" })
     .replace("{db}", &http.database)
     .replace("{port}", &super::service::port_name(domain))
     .replace("{report}", super::http::HTTP_REPORT)

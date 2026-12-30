@@ -1340,9 +1340,11 @@ In `[code.go]` it is a test file in the directory of the `probe`, `http_test = "
 
 ```go
 func httpSend(ctx context.Context, db domain.TestDb, request domain.HttpRequest) (domain.HttpResponse, error) {
+	// The account of the session: an argument of a use case, or a column of a list.
+	account := cmp.Or(request.Left["parent_account"], request.Left["account_id"])
 	r := httptest.NewRequestWithContext(ctx, request.Method, request.Path, strings.NewReader(request.Body))
 	if request.Caller != "" {
-		r.Header.Set("Authorization", "Bearer "+tokenFor(request.Caller, request.Left["parent_account"]))
+		r.Header.Set("Authorization", "Bearer "+tokenFor(request.Caller, account))
 	}
 	w := httptest.NewRecorder()
 	app.Router(db).ServeHTTP(w, r)
@@ -1357,7 +1359,7 @@ func httpSend(ctx context.Context, db domain.TestDb, request domain.HttpRequest)
 | `api`, `method`, `path`, `body` | The request, with the body as JSON text |
 | `caller` | The actor that performs the use case. Add what says who that is. None (`null`, in Go empty) in the request that tries the API without a caller |
 | `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account`. For a list, the `.by` columns that the path does not hold, by their own names. Empty without a caller |
-| `page` | In Rust and TypeScript: the page of a list to ask for, for the APIs that `sends_pages` (`sendsPages`) names. None (`null`) otherwise |
+| `page` | The page of a list to ask for, for the APIs that `sends_pages` (`sendsPages`, `httpSendsPages`) names. None (`null`, `nil`) otherwise |
 | `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
 | `now` | The time the times of the rows are told from |
 
@@ -1440,7 +1442,7 @@ where the check finds values for them; one that starts above 20 gets no request.
 The lines say which of these requests an API did not get. A response is not
 compared in a field about the items, since it does not say of which.
 
-**Lists (Rust and TypeScript).** A `GET` API of a use case that changes no row is asked for its list where one
+**Lists.** A `GET` API of a use case that changes no row is asked for its list where one
 [declared read](language-reference.md#query-shapes) says which rows it shows: a `reads` line with `.by`, `.where`,
 `.order` or `.page`, of the API itself or of the use case that invokes it.
 
@@ -1510,13 +1512,39 @@ if (request.page !== null) {
 }
 ```
 
-A list ends where `send` returns `HttpResponse::end()`, in TypeScript the `httpEnd` of the harness, or with a page of no items. A service that takes an offset needs `page.size` and `page.skip` alone.
-A file written by an earlier version has no `sends_pages` or `sendsPages`, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
+In Go:
+
+```go
+func httpSendsPages(api string) bool {
+	return api == "ListShowsApi" || api == "ListOrdersApi"
+}
+```
+
+```go
+path := request.Path
+if page := request.Page; page != nil {
+	path += fmt.Sprintf("?limit=%d", page.Size)
+	if page.Last != "" {
+		var last struct{ Next *string }
+		if err := json.Unmarshal([]byte(page.Last), &last); err != nil {
+			return domain.HttpResponse{}, err
+		}
+		if last.Next == nil {
+			return domain.HttpResponse{}, domain.ErrHttpEnd
+		}
+		path += "&after=" + *last.Next
+	}
+}
+```
+
+A list ends where `send` returns `HttpResponse::end()`, in TypeScript the `httpEnd` of the harness and in Go the error `ErrHttpEnd`, or with a page of no items.
+In Go a list with no items has to be `[]` too: `encoding/json` writes a nil slice as `null`, which is no list. A service that takes an offset needs `page.size` and `page.skip` alone.
+A file written by an earlier version has no such function, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
 The run names the lists with a `.page` that were checked on the first page alone.
 
 A list with a `.range`, `.count()` or `.sum(..)`, and a read of one row by its key, gets no request. The lines name what the
 rows do not show, so that a handler may leave it out: a sort by an enum or by nulls, which databases order each their own way, or the filter of
-rows marked as deleted, which the stores hold none of. In Go no list is asked for yet.
+rows marked as deleted, which the stores hold none of.
 
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 

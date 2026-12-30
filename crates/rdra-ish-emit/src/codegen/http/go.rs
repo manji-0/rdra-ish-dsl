@@ -11,7 +11,13 @@ use super::{
 };
 
 /// The names the section exports.
-const NAMES: [&str; 3] = ["HttpRequest", "HttpResponse", "ConformHttp"];
+const NAMES: [&str; 5] = [
+    "HttpPage",
+    "HttpRequest",
+    "HttpResponse",
+    "ConformHttp",
+    "ErrHttpEnd",
+];
 
 /// The packages that the section alone of the generated code imports.
 pub(in crate::codegen) const OWN: [&str; 4] = ["encoding/json", "regexp", "sync/atomic", "time"];
@@ -52,9 +58,16 @@ const httpSetsClock = false
 // httpSend gives a request of the model to the router of the service over db, in this process, and
 // returns what it answers: ServeHTTP with an httptest.ResponseRecorder. db is the database that
 // NewTestPort makes. Add what says who request.Caller is, such as a session or a token: request.Left
-// has the ids that the service then finds by itself, and request.Rows all rows.
+// has the ids that the service then finds by itself, for a list what .by names, and request.Rows all
+// rows.
 func httpSend(ctx context.Context, db domain.{db}, request domain.HttpRequest) (domain.HttpResponse, error) {{
 	return domain.HttpResponse{{}}, domain.ErrUnimplemented
+}}
+
+// httpSendsPages says whether httpSend asks api for the page that request.Page names. The list of
+// any other is checked on its first page alone, which has to hold all of up to 10 rows.
+func httpSendsPages(api string) bool {{
+	return false
 }}
 
 // httpStatus is the status the service answers a refusal with. The code of one by a condition is
@@ -198,7 +211,7 @@ const RUNNER: &str = r##"// ── Conformance: the HTTP check, the calls of the
 type HttpRequest struct {
 	// Api is the id of the `api` in the model.
 	Api string
-	// Method is such as POST.
+	// Method is POST, or GET for a list.
 	Method string
 	// Path is percent-encoded: /orders/101/pay.
 	Path string
@@ -209,12 +222,28 @@ type HttpRequest struct {
 	// service has to refuse since nobody says who calls: Left is empty then.
 	Caller string
 	// Left is what the use case takes that the request has no place for, by name: the id of a row
-	// that the service finds by itself, such as the account of a session.
+	// that the service finds by itself, such as the account of a session. For a list, each column
+	// that .by names and the path does not, by its own name: account_id.
 	Left map[string]string
+	// Page is the page of a list to ask for, where httpSendsPages says so of the API; nil for the
+	// page that the service shows by itself.
+	Page *HttpPage
 	// Rows is what the store holds.
 	Rows StoreSnapshot
 	// Now is the time the times of the rows are told from, in UTC: 2026-11-07T00:00:00Z.
 	Now string
+}
+
+// HttpPage is a page of a list. The function that sends a request puts it in the query as the
+// service reads it.
+type HttpPage struct {
+	// Size is the most items it may hold: the limit.
+	Size int
+	// Skip is how many items the pages before it had: the offset.
+	Skip int
+	// Last is the body of the page before, which may say where this one begins; empty for the first.
+	// Where it says that no page follows, return ErrHttpEnd.
+	Last string
 }
 
 // HttpResponse is what the router answers.
@@ -222,6 +251,10 @@ type HttpResponse struct {
 	Status int
 	Body   string
 }
+
+// ErrHttpEnd is returned in place of an answer, where the page before is the last one of the list. A
+// list also ends with a page of no items.
+var ErrHttpEnd = errors.New("the list has no further page")
 
 // confHttpUnwritten counts the use cases that ended at a function nobody has written.
 var confHttpUnwritten atomic.Int64
@@ -265,6 +298,8 @@ type confHttpCase struct {
 	clock, hasBody, several         bool
 	left                            [][2]string
 	before, after, said, maybe      []string
+	// For a list, how the body has it: the items are those of said.
+	list string
 }
 
 // confHttpSeconds is how long a request may take.
@@ -273,13 +308,16 @@ const confHttpSeconds = 10
 // ConformHttp sends the calls of cases (the file `codegen --code` writes) through send, each to a
 // fresh port of newPort that holds the rows of its state, and compares the status and the rows
 // stored with the model. setsClock says whether the service takes the time of a request for the
-// current one. status gives the status of a refusal from the generated one, its code and its text.
+// current one. sendsPages says of which APIs it asks for the further pages of a list; nil where the
+// file of the service has no such function. status gives the status of a refusal from the generated
+// one, its code and its text.
 // It returns a line that says what it called, or the first fault of each API, or what is wrong with
 // cases. A request with no answer ends the check.
 func ConformHttp(
 	newPort func() {port},
 	cases string,
 	setsClock bool,
+	sendsPages func(api string) bool,
 	status func(status int, code, detail string) int,
 	send func(ctx context.Context, db {db}, request HttpRequest) (HttpResponse, error),
 ) (string, []string) {
@@ -293,7 +331,9 @@ func ConformHttp(
 	called, ran := map[string]bool{}, map[string]bool{}
 	// Of which a call that the model runs is refused for a value of the service's own.
 	denied := map[string]bool{}
-	runs, refused, callerless := 0, 0, 0
+	// The lists with pages of which the first alone is asked for.
+	firstPage := map[string]bool{}
+	runs, lists, refused, callerless := 0, 0, 0, 0
 	late := false
 	for n, line := range lines {
 		// The one connection of a test database may be held for good after a request with no answer.
@@ -323,8 +363,11 @@ func ConformHttp(
 			next.maybe = append(next.maybe, rest)
 		case "A":
 			next.said = append(next.said, rest)
-		case "C", "X":
+		case "C", "X", "G":
 			it := next
+			if kind == "G" {
+				it.list = rest
+			}
 			next = confHttpCase{}
 			if _, ok := faults[it.api]; ok {
 				continue
@@ -338,7 +381,10 @@ func ConformHttp(
 			if it.several {
 				of += " with several items"
 			}
-			got, why := confHttpSend(newPort(), it, kind == "C", rest, status, send)
+			_, pages, _ := strings.Cut(it.list, " ")
+			hasPages := strings.HasPrefix(pages, "page ")
+			paged := hasPages && sendsPages != nil && sendsPages(it.api)
+			got, why := confHttpSend(newPort(), it, kind != "X", rest, paged, status, send)
 			switch got {
 			case confHttpNobody:
 				unwritten[it.api]++
@@ -347,6 +393,17 @@ func ConformHttp(
 				said := it.path
 				if it.hasBody {
 					said += " with " + it.body
+				}
+				if it.list != "" && len(it.left) > 0 {
+					by := make([]string, 0, len(it.left))
+					for _, left := range it.left {
+						by = append(by, left[0]+" "+left[1])
+					}
+					said += " for " + strings.Join(by, ", ") + " in `request.Left`"
+					// An httpSend of before there were lists puts none of them in the request.
+					if strings.Contains(why, " has 0 items") {
+						why += ". Has `httpSend` put the value of `request.Left` in the request?"
+					}
 				}
 				said = confHttpTimes(said, time.Now().Unix())
 				fault := fmt.Sprintf("{fault}%s: %s %s %s (case at line %d)", it.api, it.method, said, why, n+1)
@@ -360,7 +417,7 @@ func ConformHttp(
 			case confHttpOwn:
 				called[it.api] = true
 				own[of]++
-				if kind == "C" {
+				if kind != "X" {
 					denied[of] = true
 				}
 			case confHttpRight:
@@ -369,6 +426,11 @@ func ConformHttp(
 				case kind == "C":
 					ran[of] = true
 					runs++
+				case kind == "G":
+					lists++
+					if hasPages && !paged {
+						firstPage[it.api] = true
+					}
 				case rest == "caller":
 					callerless++
 				default:
@@ -399,7 +461,11 @@ func ConformHttp(
 		sort.Strings(all)
 		return strings.Join(all, ", ")
 	}
-	line := fmt.Sprintf("{ok}%d calls that run, %d refused and %d without a caller, through %d APIs", runs, refused, callerless, len(called))
+	asked := ""
+	if lists > 0 {
+		asked = fmt.Sprintf(", %d for a list", lists)
+	}
+	line := fmt.Sprintf("{ok}%d calls that run%s, %d refused and %d without a caller, through %d APIs", runs, asked, refused, callerless, len(called))
 	if len(atClock) > 0 {
 		line += "; not sent, since httpSetsClock is false: " + each(atClock)
 	}
@@ -415,6 +481,18 @@ func ConformHttp(
 			sort.Strings(never)
 			line += "{never}" + strings.Join(never, ", ")
 		}
+	}
+	if len(firstPage) > 0 {
+		apis := make([]string, 0, len(firstPage))
+		for api := range firstPage {
+			apis = append(apis, api)
+		}
+		sort.Strings(apis)
+		how := "`httpSendsPages` says false for it"
+		if sendsPages == nil {
+			how = "the file of `httpSend` has no `httpSendsPages`; add `func httpSendsPages(api string) bool` and run `codegen --code` again"
+		}
+		line += fmt.Sprintf("; checked on its first page alone: %s (%s)", strings.Join(apis, ", "), how)
 	}
 	if len(unwritten) > 0 {
 		line += "; stopped at a function that is not written: " + each(unwritten)
@@ -469,13 +547,83 @@ func confHttpAnswer(send func() (HttpResponse, error)) (response HttpResponse, e
 	return response, err
 }
 
-// confHttpSend sends one request, which the model runs, or refuses with answer. It returns how that
-// went, and what is wrong.
+// confHttpAsk is what send answers; or how that went, other than confHttpRight, and what is wrong,
+// with the error of send.
+func confHttpAsk(send func() (HttpResponse, error)) (HttpResponse, confHttpGot, string, error) {
+	made := confHttpUnwritten.Load()
+	type sent struct {
+		response HttpResponse
+		err      error
+	}
+	got, ok := confHttpWithin(func() sent {
+		response, err := confHttpAnswer(send)
+		return sent{response, err}
+	})
+	switch {
+	case !ok:
+		return got.response, confHttpLate, fmt.Sprintf("is not answered within %d seconds: a handler may wait for a second transaction inside its first", confHttpSeconds), nil
+	case confHttpUnwritten.Load() > made || errors.Is(got.err, ErrUnimplemented):
+		return got.response, confHttpNobody, "", got.err
+	case got.err != nil:
+		return got.response, confHttpWrong, got.err.Error(), got.err
+	}
+	return got.response, confHttpRight, "", nil
+}
+
+// confHttpCut is the beginning of a text that a report shows.
+func confHttpCut(text string) string {
+	if utf8.RuneCountInString(text) > 300 {
+		return string([]rune(text)[:300])
+	}
+	return text
+}
+
+// confHttpPages asks for a list by pages of one item, and of three, so that a page begins after each
+// of them: together they have to hold the items of said.
+func confHttpPages(rows StoreSnapshot, said [][]string, how string, ask func(HttpPage) (HttpResponse, error)) (confHttpGot, string) {
+	for _, size := range []int{1, 3} {
+		skip, last, first := 0, "", true
+		for {
+			at := fmt.Sprintf("by pages of %d, after %d items,", size, skip)
+			response, got, why, err := confHttpAsk(func() (HttpResponse, error) { return ask(HttpPage{Size: size, Skip: skip, Last: last}) })
+			if !first && errors.Is(err, ErrHttpEnd) {
+				break
+			}
+			if got != confHttpRight {
+				return got, at + " " + why
+			}
+			is := response.Status
+			if is < 200 || is > 299 {
+				return confHttpWrong, fmt.Sprintf("%s is answered %d %s, and the model lists %d more rows: 200", at, is, confHttpCut(response.Body), len(said)-skip)
+			}
+			items, why := confHttpList(rows, said[skip:], how, response.Body, true)
+			if why != "" {
+				return confHttpWrong, fmt.Sprintf("%s is answered %d, but %s", at, is, why)
+			}
+			if items > size {
+				return confHttpWrong, fmt.Sprintf("%s is answered %d, but its list has %d items", at, is, items)
+			}
+			if items == 0 {
+				break
+			}
+			skip += items
+			last, first = response.Body, false
+		}
+		if skip < len(said) {
+			return confHttpWrong, fmt.Sprintf("by pages of %d ends after %d items, and the model has %d: %s is missing", size, skip, len(said), confHttpName(said[skip]))
+		}
+	}
+	return confHttpRight, ""
+}
+
+// confHttpSend sends one request, which the model runs, or refuses with answer; it asks for a list
+// that is paged page by page too. It returns how that went, and what is wrong.
 func confHttpSend(
 	port {port},
 	it confHttpCase,
 	runs bool,
 	answer string,
+	paged bool,
 	status func(status int, code, detail string) int,
 	send func(ctx context.Context, db {db}, request HttpRequest) (HttpResponse, error),
 ) (confHttpGot, string) {
@@ -499,25 +647,25 @@ func confHttpSend(
 	if err != nil {
 		return confHttpWrong, "is not sent, since Snapshot fails: " + err.Error()
 	}
-	made := confHttpUnwritten.Load()
-	type sent struct {
-		response HttpResponse
-		err      error
+	response, got, why, _ := confHttpAsk(func() (HttpResponse, error) { return send(ctx, port.Db, request) })
+	if got != confHttpRight {
+		return got, why
 	}
-	got, ok := confHttpWithin(func() sent {
-		response, err := confHttpAnswer(func() (HttpResponse, error) { return send(ctx, port.Db, request) })
-		return sent{response, err}
-	})
-	if !ok {
-		return confHttpLate, fmt.Sprintf("is not answered within %d seconds: a handler may wait for a second transaction inside its first", confHttpSeconds)
+	is := response.Status
+	items := confHttpAll(it.said, now)
+	if it.list != "" && paged && is >= 200 && is <= 299 {
+		// A fault that the page of the service itself has is told of that one, below.
+		if held, why := confHttpList(before, items, it.list, response.Body, true); why == "" && (held > 0 || len(items) == 0) {
+			got, why := confHttpPages(before, items, it.list, func(page HttpPage) (HttpResponse, error) {
+				asked := request
+				asked.Page = &page
+				return send(ctx, port.Db, asked)
+			})
+			if got != confHttpRight {
+				return got, why
+			}
+		}
 	}
-	if confHttpUnwritten.Load() > made || errors.Is(got.err, ErrUnimplemented) {
-		return confHttpNobody, ""
-	}
-	if got.err != nil {
-		return confHttpWrong, got.err.Error()
-	}
-	is := got.response.Status
 	type held struct {
 		rows StoreSnapshot
 		err  error
@@ -533,10 +681,7 @@ func confHttpSend(
 		return confHttpWrong, fmt.Sprintf("is answered %d, but then Snapshot fails: %s", is, stored.err)
 	}
 	after := stored.rows
-	said := got.response.Body
-	if utf8.RuneCountInString(said) > 300 {
-		said = string([]rune(said)[:300])
-	}
+	said := confHttpCut(response.Body)
 	if said != "" {
 		said = " " + said
 	}
@@ -563,11 +708,28 @@ func confHttpSend(
 			return unchanged(confHttpOwn)
 		}
 		if is < 200 || is > 299 {
-			return confHttpWrong, fmt.Sprintf("is answered %d%s, and the model runs the call", is, said)
+			does := "runs the call"
+			if it.list != "" {
+				does = fmt.Sprintf("lists %d rows: 200", len(items))
+			}
+			return confHttpWrong, fmt.Sprintf("is answered %d%s, and the model %s", is, said, does)
+		}
+		if it.list != "" {
+			if kind, why := unchanged(confHttpRight); kind != confHttpRight {
+				return kind, why
+			}
+			held, why := confHttpList(before, items, it.list, response.Body, paged)
+			if why == "" && paged && held == 0 && len(items) > 0 {
+				why = fmt.Sprintf("its list has 0 items, and the model has %d", len(items))
+			}
+			if why != "" {
+				return confHttpWrong, fmt.Sprintf("is answered %d, but %s", is, why)
+			}
+			return confHttpRight, ""
 		}
 		why := confHttpRows(after, confHttpAll(it.after, now))
 		if why == "" {
-			why = confHttpBody(before, after, confHttpAll(it.said, now), got.response.Body)
+			why = confHttpBody(before, after, items, response.Body)
 		}
 		if why != "" {
 			return confHttpWrong, fmt.Sprintf("is answered %d, but %s", is, why)
@@ -810,6 +972,125 @@ func confHttpMatch(entity confHttpEntity, rows []confHttpRow, want [][]string) s
 		return fmt.Sprintf("the store has %d %s too many", len(rest), entity.name)
 	}
 	return ""
+}
+
+// confHttpName is the entity and the key that a line of the cases begins with.
+func confHttpName(words []string) string {
+	return strings.Join(words[:min(2, len(words))], " ")
+}
+
+// confHttpArray is the items of the array that raw is, or false where it is another value.
+func confHttpArray(raw json.RawMessage) ([]json.RawMessage, bool) {
+	var items []json.RawMessage
+	// null reads as a slice too.
+	ok := json.Unmarshal(raw, &items) == nil && items != nil
+	return items, ok
+}
+
+// confHttpItems is the items of the list that body is, or that is its member named member: with *,
+// its one array. The text says what is wrong, empty where nothing is.
+func confHttpItems(body, member string) ([]json.RawMessage, string) {
+	if !json.Valid([]byte(body)) {
+		return nil, "the body is no JSON"
+	}
+	if items, ok := confHttpArray(json.RawMessage(body)); ok && member == "*" {
+		return items, ""
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal([]byte(body), &members) != nil {
+		return nil, "the body has no list: it is no JSON object"
+	}
+	if members == nil {
+		return nil, "the body has no list: it is null, as a nil slice is in JSON"
+	}
+	var list []json.RawMessage
+	nulls := []string{}
+	for name, raw := range members {
+		if member != "*" && member != name {
+			continue
+		}
+		if items, ok := confHttpArray(raw); ok {
+			if list != nil {
+				return nil, "the body has several lists: name the one with a List(..) of the item in the response DTO"
+			}
+			list = items
+		} else if string(raw) == "null" {
+			nulls = append(nulls, "`"+name+"`")
+		}
+	}
+	null := ""
+	if len(nulls) > 0 {
+		sort.Strings(nulls)
+		null = fmt.Sprintf(": %s is null, as a nil slice is in JSON", strings.Join(nulls, ", "))
+	}
+	switch {
+	case list != nil:
+		return list, ""
+	case member == "*":
+		return nil, "the body has no list" + null
+	}
+	return nil, fmt.Sprintf("the body has no list `%s`%s", member, null)
+}
+
+// confHttpList compares the list that body holds with the items that the model says, the words of a
+// line of said for each. how has whether they come in an order, whether the list has pages, and the
+// member of the body that holds it: `ordered page items`, with * for its one array. With part the
+// body may hold the first of them alone. It returns how many it holds, and what is wrong.
+func confHttpList(rows StoreSnapshot, said [][]string, how, body string, part bool) (int, string) {
+	words := append(strings.SplitN(how, " ", 3), "", "")
+	items, why := confHttpItems(body, words[2])
+	if why != "" {
+		return 0, why
+	}
+	differs := func(words []string, item json.RawMessage) string {
+		var members map[string]json.RawMessage
+		if json.Unmarshal(item, &members) != nil || members == nil {
+			return "it is no JSON object"
+		}
+		return confHttpSaid(rows, rows, words, members)
+	}
+	size := len(items)
+	counts := fmt.Sprintf("its list has %d items, and the model has %d", size, len(said))
+	if part {
+		counts += " from there on"
+	}
+	short := ""
+	if words[1] == "page" {
+		short = ". The first page has to hold up to 10 rows: where it is smaller, let `httpSend` ask for more, or for the pages that `request.Page` names"
+	}
+	rest := append([]json.RawMessage{}, items...)
+	for i, line := range said {
+		if words[0] == "ordered" {
+			if len(rest) == 0 {
+				if part {
+					break
+				}
+				return 0, fmt.Sprintf("%s: %s is missing%s", counts, confHttpName(line), short)
+			}
+			if why := differs(line, rest[0]); why != "" {
+				if !part && size != len(said) {
+					why += "; " + counts
+				}
+				return 0, fmt.Sprintf("item %d of its list is not %s: %s", i+1, confHttpName(line), why)
+			}
+			rest = rest[1:]
+			continue
+		}
+		at := -1
+		for j, item := range rest {
+			if at < 0 && differs(line, item) == "" {
+				at = j
+			}
+		}
+		if at < 0 {
+			return 0, fmt.Sprintf("no item of its list is %s; %s%s", confHttpName(line), counts, short)
+		}
+		rest = append(rest[:at], rest[at+1:]...)
+	}
+	if len(rest) > 0 {
+		return 0, fmt.Sprintf("%s: %s is too many", counts, confHttpCut(string(rest[0])))
+	}
+	return size, ""
 }
 
 // confHttpBody compares what the body says of the rows, the words of a line of said for each, with
