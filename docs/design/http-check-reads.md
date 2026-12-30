@@ -52,7 +52,7 @@ The mistakes were planted in the handlers one at a time:
 | The place where the page starts is ignored | **not found** | found |
 | The next page is said to start at another row | **not found** | found |
 
-Two more results shape the design:
+Three more results shape the design:
 
 - **The parents have to be there.** One of the correct services looks up the show before it lists its ticket types. On
   the rows of the read alone it answered 404. With the shows stored too, it passed.
