@@ -6,9 +6,9 @@ use super::specs::write_whole_specs;
 use super::state_models::NOT_RUN;
 use super::tlc_tool::Tlc;
 use super::{WholeRun, WHOLE_MODEL_STATE_CAP};
+use crate::children::Listed;
 use crate::export::Modules;
 use crate::memory::TlcHeap;
-use crate::memory_watch::Listed;
 use crate::property_cone::{AfterPlain, ConeRun, Verdict};
 use crate::state_findings::{Finding, TraceSource};
 use crate::tlc_env::{current_user_heap, heap_from_states, tlc_env_sized, xmx, Heap, Jit};
@@ -503,14 +503,14 @@ fn run_cfg(
         command.arg("-continue");
     }
     let start = Instant::now();
-    let mut child = command
-        .args(["-config", cfg, &tla])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .with_context(|| format!("failed to execute {}", tlc.display()))?;
-    let listed = Listed::of(&child);
+    let (mut child, listed) = Listed::spawn(
+        command
+            .args(["-config", cfg, &tla])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null()),
+    )
+    .with_context(|| format!("failed to execute {}", tlc.display()))?;
     // Each stream is read whole on its own thread, so the log is stdout then stderr, as
     // `output()` gives them.
     let read = |stream: Option<Box<dyn std::io::Read + Send>>| {
@@ -601,14 +601,14 @@ fn run_whole(
 ) -> Result<Ran> {
     let tla = format!("{}.tla", job.module);
     let cfg = format!("{}.cfg", job.module);
-    let mut child = tlc_command(tlc, dir, &job.module, (heap, Jit::Tiered), workers)?
-        .args(["-config", &cfg, &tla])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .with_context(|| format!("failed to execute {}", tlc.display()))?;
-    let listed = Listed::of(&child);
+    let (mut child, listed) = Listed::spawn(
+        tlc_command(tlc, dir, &job.module, (heap, Jit::Tiered), workers)?
+            .args(["-config", &cfg, &tla])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null()),
+    )
+    .with_context(|| format!("failed to execute {}", tlc.display()))?;
     // stdout comes line by line, for the progress. stderr is read apart and joins the log at
     // the end, as in `run_cfg`: a line of it between two of a trace would cut the trace short.
     let (tx, rx) = mpsc::channel::<String>();

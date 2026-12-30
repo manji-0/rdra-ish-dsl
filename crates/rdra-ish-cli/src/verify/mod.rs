@@ -418,6 +418,12 @@ fn run_checks(
         true => Some(spec_dir(out)?),
         false => None,
     };
+    if with_tlc.is_some() {
+        if let (false, Some(dir)) = (keep, &dir) {
+            crate::children::work_in(dir.clone());
+        }
+        crate::children::end_on_signals();
+    }
     // The whole-model module with every property, for a run by hand; a property runs on it
     // only when its cone leaves it undecided.
     let whole =

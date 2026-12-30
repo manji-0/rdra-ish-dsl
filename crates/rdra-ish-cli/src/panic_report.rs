@@ -34,7 +34,7 @@ pub fn install() {
     std::panic::set_hook(Box::new(move |info| {
         if reader_gone(info) {
             // Not by an unwind, which would wait for the TLC runs of an enclosing scope.
-            crate::memory_watch::exit_with_children(READER_GONE, || {});
+            crate::children::exit_with_children(READER_GONE, || {});
         }
         if REPORTED.swap(true, Ordering::SeqCst) {
             return;

@@ -1,3 +1,3 @@
-fn main() {
-    rdra_ish_lsp::run_stdio();
+fn main() -> std::process::ExitCode {
+    rdra_ish_lsp::run_stdio().into()
 }

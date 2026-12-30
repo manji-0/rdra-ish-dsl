@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use rdra_ish_core::resolver::read_source;
 use rdra_ish_core::{analyze_project, load_project, Diagnostic, ProjectError, WorkspaceAnalysis};
 use tokio::sync::{Mutex, RwLock};
 use tower_lsp::jsonrpc::Result;
@@ -27,6 +28,7 @@ use crate::semantic_tokens::{semantic_tokens, TOKEN_MODIFIERS, TOKEN_TYPES};
 use crate::symbols::{document_symbols, workspace_symbols};
 use crate::uri::{watched_path_is_rdra, ClientUris};
 use rdra_ish_core::lifecycle::Bounds;
+use rdra_ish_syntax::ast::Ast;
 
 #[derive(Default)]
 struct ServerState {
@@ -70,6 +72,12 @@ impl ServerState {
         let found = self.document(uri)?;
         let offset = position_to_byte_offset(found.doc.text, position)?;
         Some((found, offset))
+    }
+
+    /// Whether the analysis read `source` as it is now, in the editor or else on disk. An edit
+    /// made from an older text lands at the wrong place.
+    fn is_current(&self, (path, text, _): &(PathBuf, String, Ast)) -> bool {
+        read_source(path, Some(&self.documents)).is_ok_and(|now| now == *text)
     }
 
     /// Drops the analysis and the findings of its background check.
@@ -453,7 +461,8 @@ impl LanguageServer for Backend {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Ok(path) = uri_to_path(&params.text_document.uri) {
-            if let Some(change) = params.content_changes.into_iter().next() {
+            // Each change holds the whole text, and they apply in order.
+            if let Some(change) = params.content_changes.into_iter().next_back() {
                 let mut state = self.state.write().await;
                 state.documents.insert(path, change.text);
             }
@@ -672,7 +681,23 @@ impl LanguageServer for Backend {
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
         let at = &params.text_document_position;
-        let state = self.state.read().await;
+        // A file that changed may hold a reference the analysis has not seen, so every one
+        // must be current. The refresh of a change just sent may still run, and a client need
+        // not report a file that changed on disk.
+        let current = |state: &ServerState| {
+            (state.analysis.iter())
+                .flat_map(|a| &a.program.sources)
+                .all(|source| state.is_current(source))
+        };
+        let mut state = self.state.read().await;
+        if !current(&state) {
+            drop(state);
+            self.refresh_analysis().await;
+            state = self.state.read().await;
+            if !current(&state) {
+                return Err(tower_lsp::jsonrpc::Error::content_modified());
+            }
+        }
         let Some((found, offset)) = state.cursor(&at.text_document.uri, at.position) else {
             return Ok(None);
         };
@@ -713,6 +738,9 @@ impl LanguageServer for Backend {
         let Some(found) = state.document(&params.text_document.uri) else {
             return Ok(None);
         };
+        if !state.is_current(&found.analysis.program.sources[found.doc.source_id]) {
+            return Err(tower_lsp::jsonrpc::Error::content_modified());
+        }
 
         let actions = code_actions(
             found.analysis,

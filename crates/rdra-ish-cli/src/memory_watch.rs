@@ -2,11 +2,12 @@
 //! that passes the limit it ends the process with an error. Nothing in a run reads the limit,
 //! so a run that stays under it goes as it would without one.
 
-use std::process::Child;
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::Once;
 use std::time::Duration;
 
 use rdra_ish_core::memory::MemorySize;
+
+use crate::children::exit_with_children;
 
 /// How often the watch reads the process's memory. A read takes some tens of microseconds, and
 /// in 10 ms a run was seen to grow by at most a few tens of MB.
@@ -40,60 +41,6 @@ pub(crate) fn watch(limit: MemorySize, over: impl Fn(u64) -> String + Send + 'st
 
 fn end(message: &str) -> ! {
     exit_with_children(1, || eprintln!("{message}"))
-}
-
-/// Kills the listed children, runs `last`, and ends the process with `code`.
-pub(crate) fn exit_with_children(code: i32, last: impl FnOnce()) -> ! {
-    // Held until the process is gone: a child started now waits in `Listed::of`.
-    let children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
-    for pid in children.iter() {
-        kill(*pid);
-    }
-    last();
-    std::process::exit(code)
-}
-
-/// The TLC processes that run now. One left behind would go on without its reader.
-static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-
-/// A child killed when `exit_with_children` ends the process, until this is dropped.
-pub(crate) struct Listed(u32);
-
-impl Listed {
-    pub(crate) fn of(child: &Child) -> Listed {
-        let mut children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
-        children.push(child.id());
-        Listed(child.id())
-    }
-}
-
-impl Drop for Listed {
-    fn drop(&mut self) {
-        let mut children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
-        children.retain(|pid| *pid != self.0);
-    }
-}
-
-#[cfg(unix)]
-fn kill(pid: u32) {
-    use std::os::raw::c_int;
-    extern "C" {
-        fn kill(pid: c_int, signal: c_int) -> c_int;
-    }
-    const SIGKILL: c_int = 9;
-    if let Ok(pid) = c_int::try_from(pid) {
-        // SAFETY: `kill` from the C library the standard library links; it takes two integers.
-        unsafe {
-            kill(pid, SIGKILL);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn kill(pid: u32) {
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/T", "/PID", &pid.to_string()])
-        .output();
 }
 
 /// The most memory this process has held (`VmHWM`, resident), so a peak between two reads

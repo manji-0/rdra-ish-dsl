@@ -306,7 +306,9 @@ fn resolve_import_path(dotted: &DottedName, include_paths: &[PathBuf]) -> Option
     None
 }
 
-fn read_source(
+/// The text of the file at `path`: its entry of `overlays`, unsaved editor text, or else what
+/// is on disk.
+pub fn read_source(
     path: &std::path::Path,
     overlays: Option<&HashMap<PathBuf, String>>,
 ) -> std::io::Result<String> {

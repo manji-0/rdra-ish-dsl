@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
 mod cache_dir;
+mod children;
 mod cli;
 mod code_check;
 mod codegen_cmd;
@@ -430,7 +431,7 @@ where
 
         Commands::Lsp => {
             panic_report::uninstall();
-            rdra_ish_lsp::run_stdio()
+            std::process::exit(rdra_ish_lsp::run_stdio().into())
         }
 
         Commands::Fmt {

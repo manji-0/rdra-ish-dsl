@@ -13,9 +13,9 @@ use super::bfs::{StateModelCone, StateModels};
 use super::schedule::{run_budgeted, Budget};
 use super::tlc::{clean_up, tlc_command};
 use super::tlc_tool::Tlc;
+use crate::children::Listed;
 use crate::export::Modules;
 use crate::memory::{tlc_workers, TlcHeap};
-use crate::memory_watch::Listed;
 use crate::tlc_env::{current_user_heap, Heap, Jit};
 use crate::tlc_output::{
     out_of_memory, readback_failed, Banner, InvariantScan, Outcome, READBACK_HINT,
@@ -397,14 +397,14 @@ fn scan_run(
     if continued {
         command.arg("-continue");
     }
-    let mut child = command
-        .args(["-config", cfg, &format!("{module}.tla")])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .with_context(|| format!("failed to execute {}", tlc.display()))?;
-    let listed = Listed::of(&child);
+    let (mut child, listed) = Listed::spawn(
+        command
+            .args(["-config", cfg, &format!("{module}.tla")])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null()),
+    )
+    .with_context(|| format!("failed to execute {}", tlc.display()))?;
     let mut stderr = child.stderr.take().expect("piped");
     let err = std::thread::spawn(move || {
         let mut text = String::new();

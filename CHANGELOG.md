@@ -425,6 +425,12 @@
   `--format json` already had both.
 - Output to a reader that closes early (`rdra-ish fmt model | head`) ends the run quietly with exit code 141. It was
   reported as a tool bug with exit code 101, and under `--with-tlc` the run went on until TLC ended.
+- A `verify --with-tlc` that gets SIGTERM, SIGHUP or SIGINT, or passes `--memory`, ends its TLC runs and removes its
+  temporary directory. After a signal to it alone, TLC ran on with about a gigabyte.
+- A rename in the editor edits the files as they are now. Right after a change, or when a file had changed on disk
+  unseen, it edited the wrong places. A quick fix asked for from an older text is refused, and the editor asks again.
+- The language server ends on `exit`, with exit code 0 after `shutdown` and 1 without. It ran on until its input closed.
+- The language server takes the last of several texts in one change notification. It took the first.
 - `check --code=build` and `--code=run` pass on a model with nothing to call yet, such as one of entities alone, and say so.
   With `probe` or `skeletons` in the table, `codegen --code` wrote no service, or a probe that named one that was not there, and
   the check failed with an error of the compiler about a missing file.

@@ -8,6 +8,7 @@ pub mod code_lens;
 pub mod completion;
 pub mod convert;
 pub mod document;
+pub mod exit;
 pub mod folding;
 pub mod hover;
 pub mod inlay_hints;
@@ -34,7 +35,9 @@ use rdra_ish_core::stack::STACK_SIZE;
 /// and the background check run. A request walks the model's expressions, which nest up to the
 /// parser's depth limit, and the caller's stack can be 1 MiB (a Windows process's first thread).
 /// A panic on the protocol's thread comes back to the caller.
-pub fn run_stdio() {
+///
+/// Returns the exit code of the process ([`exit::Asked::code`]).
+pub fn run_stdio() -> u8 {
     let server = rdra_ish_core::stack::thread()
         .name("main".into())
         .spawn(|| {
@@ -43,15 +46,21 @@ pub fn run_stdio() {
                 .thread_stack_size(STACK_SIZE)
                 .build()
                 .expect("start the tokio runtime");
+            let asked = exit::Asked::default();
             runtime.block_on(async {
                 let (service, socket) = tower_lsp::LspService::new(Backend::new);
-                tower_lsp::Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
-                    .serve(catch_panic::CatchPanic(service))
+                let stdin = exit::UntilExit(tokio::io::stdin(), asked.clone());
+                tower_lsp::Server::new(stdin, tokio::io::stdout(), socket)
+                    .serve(exit::Noted(catch_panic::CatchPanic(service), asked.clone()))
                     .await;
             });
+            // A read of stdin the client has not closed never returns.
+            runtime.shutdown_background();
+            asked.code()
         })
         .expect("failed to spawn the language server's thread");
-    if let Err(panic) = server.join() {
-        std::panic::resume_unwind(panic);
+    match server.join() {
+        Ok(code) => code,
+        Err(panic) => std::panic::resume_unwind(panic),
     }
 }
