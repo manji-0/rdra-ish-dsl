@@ -547,6 +547,40 @@ const LIST_FAULTS: [(&str, &str, &str); 17] = [
     ("anyone", "ListSalesApi", "the request has no caller"),
 ];
 
+/// The mistakes past the first page, and what the first page alone shows too.
+const PAGE_FAULTS: [(&str, &str, &str); 10] = [
+    (
+        "offset_ignored",
+        "ListShowsApi",
+        "by pages of 1, after 1 items",
+    ),
+    (
+        "offset_by_one",
+        "ListShowsApi",
+        "by pages of 1, after 2 items",
+    ),
+    ("last_left_out", "ListShowsApi", " is missing"),
+    ("reversed", "ListShowsApi", "item 1 of its list is not Show"),
+    (
+        "no_next",
+        "ListOrdersApi",
+        "ends after 1 items, and the model has",
+    ),
+    (
+        "after_ignored",
+        "ListOrdersApi",
+        "by pages of 1, after 1 items",
+    ),
+    (
+        "next_is_first",
+        "ListOrdersApi",
+        "by pages of 3, after 3 items",
+    ),
+    ("ties_left_out", "ListOrdersApi", "by pages of 1, after "),
+    ("one_too_many", "ListOrdersApi", "but its list has 2 items"),
+    ("page_500", "ListOrdersApi", "is answered 500"),
+];
+
 #[test]
 fn a_mistake_in_a_list_fails_the_run() {
     if !tools(&["cargo"], CODEGEN) {
@@ -571,12 +605,63 @@ fn a_mistake_in_a_list_fails_the_run() {
     }
     finds_each(&dir, &LIST_FAULTS);
 
-    // A `send` that reads no column of the list says where to look.
+    // The further pages, once `send` asks for them.
+    let sender = dir.join("tests/support/http.rs");
+    let run = ["check", "model", "--code=run"];
+    let alone = "; checked on its first page alone: ListOrdersApi, ListShowsApi (";
+    let says_false = format!("{alone}`sends_pages` says false for it)");
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    assert!(ok && all.contains(&says_false), "{all}");
     replace(
-        &dir.join("tests/support/http.rs"),
-        "\"account_id\"",
-        "\"parent_account\"",
+        &sender,
+        "    let (status, body) = ticket",
+        r#"    let mut path = request.path.clone();
+    if let Some(page) = &request.page {
+        path += &format!("?limit={}", page.size);
+        if request.api == "ListShowsApi" {
+            path += &format!("&offset={}", page.skip);
+        } else if let Some(last) = &page.last {
+            let last: serde_json::Value = serde_json::from_str(last).unwrap();
+            match last["next"].as_str() {
+                Some(next) => path += &format!("&after={next}"),
+                None => return HttpResponse::end(),
+            }
+        }
+    }
+    let (status, body) = ticket"#,
     );
+    replace(&sender, "answer(db, &request.path,", "answer(db, &path,");
+    let pages = "[\"ListShowsApi\", \"ListOrdersApi\"].contains(&api)\n";
+    replace(&sender, "let _ = api;\n    false\n", pages);
+    for correct in ["", "strict", "page_of_5"] {
+        let (ok, all) = rdra(&dir, &run, correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(!all.contains("first page alone"), "{all}");
+    }
+    finds_each(&dir, &PAGE_FAULTS);
+
+    // A file written before there were pages has no such function, and stands as it is.
+    let text = std::fs::read_to_string(&sender).unwrap();
+    let from = text.find("/// Whether `send` asks `api`").unwrap();
+    let to = text.find("/// The status the service answers").unwrap();
+    std::fs::write(&sender, format!("{}{}", &text[..from], &text[to..])).unwrap();
+    generate(&dir);
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    let no_function = format!("{alone}the file of `send` has no `sends_pages`; add ");
+    assert!(ok && all.contains(&no_function), "{all}");
+
+    // Once the function is there, the probe is not the one to generate.
+    let old = std::fs::read_to_string(&sender).unwrap();
+    std::fs::write(&sender, &text).unwrap();
+    let (ok, all) = rdra(&dir, &run, "");
+    assert!(
+        !ok && all.contains("generate them again: rdra-ish codegen"),
+        "{all}"
+    );
+    std::fs::write(&sender, old).unwrap();
+
+    // A `send` that reads no column of the list says where to look.
+    replace(&sender, "\"account_id\"", "\"parent_account\"");
     finds_each(
         &dir,
         &[(

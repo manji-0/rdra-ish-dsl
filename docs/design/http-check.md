@@ -180,7 +180,7 @@ each place, and the list backwards.
 ## What it does not show
 
 - **Reads.** The model declares a list and its order, but no query parameters, so it cannot write the request for the second page.
-  [The check of the lists](./http-check-reads.md) asks for the first one, in Rust.
+  [The check of the lists](./http-check-reads.md) asks for the lists, in Rust: the service writes the query of a page in `send`.
 - **Workers.** A use case with no API is still tested by its function alone.
 - **Rules that the model does not have,** such as whose order it is.
 - **What a socket adds:** limits of a body, timeouts, and calls at the same time. The test database has one

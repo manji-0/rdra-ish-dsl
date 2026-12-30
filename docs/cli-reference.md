@@ -1356,6 +1356,7 @@ func httpSend(ctx context.Context, db domain.TestDb, request domain.HttpRequest)
 | `api`, `method`, `path`, `body` | The request, with the body as JSON text |
 | `caller` | The actor that performs the use case. Add what says who that is. None (`null`, in Go empty) in the request that tries the API without a caller |
 | `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account`. For a list, the `.by` columns that the path does not hold, by their own names. Empty without a caller |
+| `page` | In Rust: the page of a list to ask for, for the APIs that `sends_pages` names. None otherwise |
 | `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
 | `now` | The time the times of the rows are told from |
 
@@ -1461,7 +1462,36 @@ where the API has an `auth`, without a caller.
   `dto SalesView "Sales" { orders: List(OrderView)  warnings: List(Warning) }`.
 - The items have to be those of the model, in its order where the read has an `.order`, or in any order without. Rows that sort alike come by their key where the read has a
   `.page`, from the last on where the last column of the `.order` is `.desc`; without one the check makes no such rows. An item is compared in the fields that `maps_field` ties to a column of its entity.
-- Only the first page is asked for, and it has to hold all of up to 10 rows. Where a page of the service is smaller, let `send` ask for more.
+- The first page has to hold all of up to 10 rows, unless `send` asks for the further ones.
+
+The model does not name the query parameters of a page, so `send` writes them. Say in the same file for which APIs it does:
+
+```rust
+pub fn sends_pages(api: &str) -> bool {
+    ["ListShowsApi", "ListOrdersApi"].contains(&api)
+}
+```
+
+The check then asks for the page that the service shows by itself, which may hold fewer rows, and for the whole list by pages of one item and of three.
+`request.page` has the `size`, how many items the pages before had (`skip`), and the body of the page before (`last`), none for the first. With a cursor in the body:
+
+```rust
+let mut path = request.path.clone();
+if let Some(page) = &request.page {
+    path += &format!("?limit={}", page.size);
+    if let Some(last) = &page.last {
+        let last: serde_json::Value = serde_json::from_str(last).unwrap();
+        match last["next"].as_str() {
+            Some(next) => path += &format!("&after={next}"),
+            None => return HttpResponse::end(),
+        }
+    }
+}
+```
+
+A list ends where `send` returns `HttpResponse::end()`, or with a page of no items. A service that takes an offset needs `page.size` and `page.skip` alone.
+A file written by an earlier version has no `sends_pages`, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
+The run names the lists with a `.page` that were checked on the first page alone.
 
 A list with a `.range`, `.count()` or `.sum(..)`, and a read of one row by its key, gets no request. The lines name what the
 rows do not show, so that a handler may leave it out: a sort by an enum or by nulls, which databases order each their own way, or the filter of

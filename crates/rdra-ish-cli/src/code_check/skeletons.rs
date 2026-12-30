@@ -180,6 +180,7 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             cases,
             dto: String::new(),
             database: test_db(t)?,
+            pages: false,
         });
     }
     if t.request.lang == Lang::Go {
@@ -189,6 +190,7 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             cases: relative(&probe_dir, &normalize(&t.path(&t.target.http_cases()?))),
             dto,
             database: test_db(t)?.strip_suffix(".Db")?.to_string(),
+            pages: false,
         });
     }
     let [_, dto, _] = http_modules(t)?;
@@ -201,6 +203,9 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             Stores::ByHand | Stores::Memory => format!("{own}port.0"),
             _ => "port.0.database()".to_string(),
         },
+        // The file is the service's: one that is not there yet is written with the function.
+        pages: std::fs::read_to_string(t.path(file))
+            .map_or(true, |text| text.contains("fn sends_pages")),
     })
 }
 
