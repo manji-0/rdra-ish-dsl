@@ -935,11 +935,14 @@ impl SqlxStore<'_> {
         }
         if e.delete {
             let delete_values = self.given(&sql.delete, None);
-            let bury_values = self.given(&sql.bury, None);
+            let buried = sql.bury.as_ref().map(|bury| {
+                let run = rust.executed(bury, &self.given(bury, None));
+                format!("        if deleted {{\n{}        }}\n", indented(&run))
+            });
             out.push(format!(
-                "{}        if deleted {{\n{}        }}\n        Ok(deleted)\n",
+                "{}{}        Ok(deleted)\n",
                 rust.found("deleted", &sql.delete, &delete_values),
-                indented(&rust.executed(&sql.bury, &bury_values))
+                buried.unwrap_or_default()
             ));
         }
         if let Some(q) = &sql.read {

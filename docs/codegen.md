@@ -1041,9 +1041,10 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
   key over several columns and names the entity.
 - Where the traces hold one row of an entity, they do not create a row with a key over several
   columns after a row with that key was deleted. The model creates no row twice, but such a key
-  names a fact that may hold again (a student enrolls, withdraws, and enrolls again). The
-  generated cases of `--pbt` do create it again, unless a run mark or a raise still names the
-  deleted row.
+  names a fact that may hold again (a student enrolls, withdraws, and enrolls again). With
+  more rows they do, but not while a run mark is on the deleted row, and they leave out a refusal that
+  only a raise on it tells. The generated cases of `--pbt` create it again, unless a run mark or a
+  raise still names the deleted row.
 - In the service layer of `skeletons`, a later step of a split use case answers `NotFound` where an
   earlier step deleted a row it names.
 - Use cases outside the printed vocabulary get no function (see

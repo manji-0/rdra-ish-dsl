@@ -56,6 +56,12 @@ pub trait CallRules {
         let _ = (act, params, pre, post);
         true
     }
+    /// What [`CallRules::makes`] reads of a state for `act` that no step of `act` reads: every cone
+    /// with `act` in it holds these.
+    fn makes_by(&self, act: ActId) -> Vec<VarId> {
+        let _ = act;
+        Vec::new()
+    }
     /// The columns of the rows `act` binds that code which runs it reads though the model does
     /// not, each with its param: a function taken by the state of a row, where the model runs
     /// the action from every state.
@@ -334,7 +340,16 @@ impl TransitionSystem {
         let keep = if dropped("call_cone_writers") {
             own
         } else {
-            self.keep_writers(&mut seed, own, true)
+            let mut keep = own;
+            loop {
+                seed.extend(keep.iter().flat_map(|a| rules.makes_by(*a)));
+                let held = seed.len();
+                keep = self.keep_writers(&mut seed, keep, true);
+                let asked = keep.iter().flat_map(|a| rules.makes_by(*a));
+                if seed.len() == held && asked.into_iter().all(|v| seed.contains(&v)) {
+                    break keep;
+                }
+            }
         };
         (self.cone(&seed, &keep), keep)
     }

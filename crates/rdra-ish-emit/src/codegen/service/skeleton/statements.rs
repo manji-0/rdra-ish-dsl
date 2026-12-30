@@ -35,8 +35,8 @@ pub(super) struct Statements {
     pub next_id: TypedQuery,
     pub update: TypedQuery,
     pub delete: TypedQuery,
-    /// Keeps the id of the row that `delete` deleted.
-    pub bury: TypedQuery,
+    /// Keeps the id of the row that `delete` deleted ([`EntityStore::buries`]).
+    pub bury: Option<TypedQuery>,
     /// The ones on several rows, for a call that adds several: PostgreSQL's alone, since SQLite runs
     /// in the process and a statement there takes no trip to a server.
     pub several: Several,
@@ -116,7 +116,8 @@ impl Statements {
             out.push(&mut self.update);
         }
         if e.delete {
-            out.extend([&mut self.delete, &mut self.bury]);
+            out.push(&mut self.delete);
+            out.extend(self.bury.as_mut());
         }
         out.extend(self.several.queries_mut());
         out
@@ -139,7 +140,8 @@ impl Statements {
             out.push(&self.update);
         }
         if e.delete {
-            out.extend([&self.delete, &self.bury]);
+            out.push(&self.delete);
+            out.extend(&self.bury);
         }
         out.extend(self.several.queries());
         out
@@ -223,10 +225,13 @@ impl Own {
             widths.sum::<usize>()
         });
         Self {
-            deleted: (service.entities.iter())
-                .filter(|e| e.delete)
-                .map(|e| e.port.key.parts.len())
-                .max(),
+            // As wide as any deleted row's key, kept or not: a table that is there keeps its columns.
+            deleted: (service.entities.iter().any(|e| e.buries))
+                .then(|| {
+                    let deleted = service.entities.iter().filter(|e| e.delete);
+                    deleted.map(|e| e.port.key.parts.len()).max()
+                })
+                .flatten(),
             marks: marks.max(),
             events: events.max(),
             mark_texts,
@@ -858,7 +863,7 @@ impl EntityQueries<'_> {
                     let (names, values): (Vec<&str>, Vec<String>) = written
                         .map(|(i, c)| (c.name.as_str(), given(c, &cells.text(Source::Column(i)))))
                         .unzip();
-                    let new = match self.e.delete {
+                    let new = match self.e.buries {
                         true => format!(
                             " WHERE NOT EXISTS (SELECT 1 FROM rdra_deleted WHERE {})",
                             buried(cells, &own)
@@ -877,7 +882,7 @@ impl EntityQueries<'_> {
                     )
                 })
             }),
-            reused: (batch.insert && self.e.delete).then(|| {
+            reused: (batch.insert && self.e.buries).then(|| {
                 query("reused_many", Some(vec![found()]), &|from, cells| {
                     format!(
                         "SELECT {} FROM rdra_deleted, {from} WHERE {}",
@@ -1044,7 +1049,7 @@ pub(super) fn statements(
     let values: Vec<String> = written()
         .map(|(i, c)| match q.column(&mut b, i) {
             // A `SELECT` takes no type from the table it is inserted into.
-            at if e.delete
+            at if e.buries
                 && dialect == Dialect::Postgres
                 && (wire == Wire::Native || wire == Wire::Sqlx && c.plain) =>
             {
@@ -1074,12 +1079,12 @@ pub(super) fn statements(
     // stores look at the deleted ids after the insert.
     let values_alone = matches!(wire, Wire::Sqlc | Wire::Reylo);
     let looks = dialect == Dialect::Postgres || values_alone;
-    let reused = (e.delete && looks).then(|| {
+    let reused = (e.buries && looks).then(|| {
         let mut b = q.query();
         let sql = format!("SELECT {one} {}", buried(&mut b));
         b.done(named("reused"), Cardinality::Optional, sql, vec![found()])
     });
-    let source = if e.delete && !values_alone {
+    let source = if e.buries && !values_alone {
         let buried = buried(&mut b);
         format!("SELECT {values} WHERE NOT EXISTS (SELECT 1 {buried})")
     } else {
@@ -1175,25 +1180,27 @@ pub(super) fn statements(
     };
     let sql = format!("{gone}{}", q.still(&mut b));
     let delete = writes(b, "delete", sql);
-    let mut b = q.query();
-    let ids: Vec<String> = (0..own.deleted.unwrap_or(0))
-        .map(|i| match key.get(i) {
-            Some(_) => q.own_id(&mut b, i, Source::Key(i)),
-            None => "''".to_string(),
-        })
-        .collect();
-    let bury = b.done(
-        named("bury"),
-        Cardinality::Exec,
-        format!(
-            "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {}){}",
-            id_columns(own.deleted.unwrap_or(0)),
-            ids.join(", "),
-            // A row whose mark was cleared by hand can be deleted again.
-            marker.map_or("", |_| " ON CONFLICT DO NOTHING")
-        ),
-        Vec::new(),
-    );
+    let bury = e.buries.then(|| {
+        let mut b = q.query();
+        let ids: Vec<String> = (0..own.deleted.unwrap_or(0))
+            .map(|i| match key.get(i) {
+                Some(_) => q.own_id(&mut b, i, Source::Key(i)),
+                None => "''".to_string(),
+            })
+            .collect();
+        b.done(
+            named("bury"),
+            Cardinality::Exec,
+            format!(
+                "INSERT INTO rdra_deleted (entity, {}) VALUES ({entity}, {}){}",
+                id_columns(own.deleted.unwrap_or(0)),
+                ids.join(", "),
+                // A row whose mark was cleared by hand can be deleted again.
+                marker.map_or("", |_| " ON CONFLICT DO NOTHING")
+            ),
+            Vec::new(),
+        )
+    });
     let next = next_id(domain, dialect, name, q.key[0], sequence, e, wire);
     let next_id = q.query().done(
         named("next_id"),
@@ -1373,7 +1380,7 @@ fn next_id(
     let mut after = vec![format!(
         "COALESCE((SELECT max({highest}) FROM {table}), 0) + 1"
     )];
-    if e.delete {
+    if e.buries {
         after.push(format!(
             "COALESCE((SELECT max({}) FROM rdra_deleted WHERE entity = {}), 0) + 1",
             number("id_1"),

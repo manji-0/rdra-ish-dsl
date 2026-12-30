@@ -1313,13 +1313,14 @@ fn print_check(domain: &DomainModel, service: &Service<'_>, out: &mut String) {
             .collect();
         let many = batch::checks(e, &at, &id);
         out.push_str(&format!(
-            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => globalThis.JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    finders: [{}],\n{many}  }});\n",
+            "  await $checkStore<{}, {}, E>(db, wrong, {{\n    entity: {},\n    rows: rows.{}.filter((r) => {valid}),\n    text: (r) => globalThis.JSON.stringify([{}]),\n    rekey: (r, k) => ({{ ...r, {} }}),\n    states: {states},\n    state: {state},\n    load: (s, r) => {at}.load({id}),\n    all: (s) => {at}.all(),\n    insert: (s, r) => {at}.insert(r),\n    number: {number},\n    update: {update},\n    delete: {delete},\n    again: {},\n    finders: [{}],\n{many}  }});\n",
             e.port.ty,
             state_ty,
             string_literal(&e.port.entity),
             property(&e.port.field),
             columns.join(", "),
             rekey.join(", "),
+            e.again(),
             finders.join(", ")
         ));
     }
@@ -1343,6 +1344,8 @@ type $StoreCheck<Row, State, E> = Readonly<{
   number: ((stores: @Stores<E>, row: Row) => Promise<Result<Row, E>>) | null;
   update: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
   delete: ((stores: @Stores<E>, row: Row, from: State) => Promise<Result<boolean, E>>) | null;
+  /** Whether the id of a deleted row may name another one. */
+  again: boolean;
 @members  finders: readonly Readonly<{ name: string; value: (row: Row) => unknown; find: (stores: @Stores<E>, row: Row) => Promise<Result<readonly Row[], E>>@looked_up_member }>[];
 }>;
 
@@ -1411,7 +1414,7 @@ async function $checkStore<Row, State, E>(db: @TestDb<E>, wrong: string[], c: $S
       await step("delete", (s) => remove(s, row, at), globalThis.String, "true");
       await holds("after delete", null, row);
       await step("delete of an absent row", (s) => remove(s, row, at), globalThis.String, "false");
-      await step("insert of a deleted row's id", (s) => c.insert(s, row), globalThis.String, "false");
+      await step("insert of a deleted row's id", (s) => c.insert(s, row), globalThis.String, globalThis.String(c.again));
       if (number !== null) {
         await step("insert of the next id after a delete", (s) => numbered(s, (r) => c.insert(s, r)), globalThis.String, "true");
       }

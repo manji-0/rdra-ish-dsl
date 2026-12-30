@@ -1,0 +1,27 @@
+// Fixture of the store tests: an Item is removed after an event was raised on it, and created again
+// under its key. No store can tell that the raise is not on the new row.
+entity Order "Order" { order_id: Int @pk }
+entity Product "Product" { product_id: Int @pk }
+entity Item "Item" {
+  order_id: Int
+  product_id: Int
+  status: Enum(ordered, picked) @default(ordered) @end(ordered, picked)
+  note: String @null
+  @pk(order_id, product_id)
+}
+relate(Item, Order, N:1).key(order_id)
+relate(Item, Product, N:1).key(product_id)
+usecase AddProduct "Add a product"
+usecase Place "Place an order"
+usecase Remove "Remove an item"
+creates(AddProduct, Product)
+creates(Place, Order)
+creates(Place, Item).many()
+deletes(Remove, Item)
+usecase Flag "Flag"
+event EvFlagged "flagged"
+updates(Flag, Item)
+raises(Flag, EvFlagged)
+usecase Check "Check"
+triggers(EvFlagged, Check)
+sets(Check, Item.note == present)

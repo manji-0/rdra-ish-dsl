@@ -116,6 +116,9 @@ pub(super) struct EntityStore<'d> {
     pub hold: bool,
     pub update: bool,
     pub delete: bool,
+    /// Whether the id of a deleted row names no other row, so that the store keeps it. A key over
+    /// several columns is a fact that may hold again: a student enrolls, withdraws, and enrolls again.
+    pub buries: bool,
     /// Whether some action loads a row by its id and leaves it as it is ([`ActionPlan::writes`]).
     pub read: bool,
     /// Whether some action creates a row whose id the store numbers ([`ActionPlan::numbered`]).
@@ -130,6 +133,11 @@ pub(super) struct EntityStore<'d> {
 }
 
 impl EntityStore<'_> {
+    /// Whether the id of a deleted row may name another one.
+    pub fn again(&self) -> bool {
+        self.delete && !self.buries
+    }
+
     /// The states whose rows a finder leaves out, by its column.
     pub fn left_out(&self, finder: &Field) -> Vec<&str> {
         let (Some(sum), Some(counting)) = (self.sum, self.counting.get(&finder.wire)) else {
@@ -774,6 +782,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 hold: false,
                 update: false,
                 delete: false,
+                buries: false,
                 read: false,
                 numbers: (actions.iter().flat_map(|a| &a.numbered)).any(|n| n.entity == e.entity),
                 batch: None,
@@ -836,6 +845,8 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 // such write names the state the row must still be in.
                 assert!(store.sum.is_none() || expected != Expected::Present);
             }
+            // A row that is marked as deleted keeps its key.
+            store.buries = store.delete && (e.key.column().is_some() || e.marker.is_some());
             store
         })
         .collect();

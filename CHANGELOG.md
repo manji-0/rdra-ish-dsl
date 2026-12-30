@@ -4,6 +4,8 @@
 
 ### Breaking
 
+- `check --code=run` fails on a store written by hand that refuses a key over several columns for good once its row was deleted. It asked
+  for that refusal. Drop the check for deleted ids from `insert` of such an entity, unless it has a `@soft_delete` column.
 - A use case that `creates` and `updates` one entity, or `updates` and `deletes` it, is the error
   `ConflictingEffects`, as one that creates and deletes it already was; so is an API with two such
   lines. `check` and `verify` kept the create, or the delete, and dropped the update without a
@@ -414,6 +416,11 @@
 - `check --code=build` and `--code=run` pass on a model with nothing to call yet, such as one of entities alone, and say so.
   With `probe` or `skeletons` in the table, `codegen --code` wrote no service, or a probe that named one that was not there, and
   the check failed with an error of the compiler about a missing file.
+- The generated stores store a row again under a key over several columns whose row was deleted: a student who withdrew can enroll
+  again. They refused it for good, as they do an id of one column, and failed their own `check --code=run` where the traces held two
+  rows. Generate the code again; `rdra_deleted` keeps its columns. Under `@soft_delete` the key stays taken.
+- The traces no longer ask a service to refuse a call on such a new row for what only the deleted one had done, such as the next step
+  of a split use case: both rows have one key, so no service could tell. They create no such row while a run mark is on the deleted one.
 - A row a use case creates holds the time of its creation in a `@default(now())` column that a rule reads as a date.
   `check` and `verify` gave it the clock's first mark whatever the time, so `forbidden(Ticket, opened_at < due_at)`
   and the like got a wrong verdict. The generated function writes the current time there, and takes it as an argument.

@@ -1067,7 +1067,10 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 12] = [
+const MORE: [&str; 15] = [
+    "composite_key_many",
+    "composite_key_marks",
+    "composite_key_raised",
     "hidden_names",
     "self_key",
     "many",
@@ -1125,6 +1128,39 @@ fn a_model_with_nothing_to_call_has_no_probe() {
             let all = generate(&dir);
             assert!(all.contains("rdra_contract"), "{all}");
         }
+    }
+}
+
+/// A student enrolls, withdraws, and enrolls again: no store keeps a deleted key over several
+/// columns, but for a row that only a mark deletes, which is there still.
+#[test]
+fn a_key_over_several_columns_holds_again() {
+    for (name, column, again) in [
+        ("deleted", "", true),
+        ("marked", "gone: DateTime @null @soft_delete", false),
+    ] {
+        let dir = project(&format!("again-{name}"), &TS, "stores = \"postgres\"\n");
+        let model = format!(
+            "entity Student \"S\" {{ id: Int @pk }}\nentity Course \"C\" {{ id: Int @pk }}\n\
+             entity Seat \"Seat\" {{ student_id: Int course_id: Int {column} @pk(student_id, course_id) }}\n\
+             relate(Seat, Student, N:1).key(student_id)\nrelate(Seat, Course, N:1).key(course_id)\n\
+             usecase AddStudent \"a\"\nusecase AddCourse \"b\"\nusecase Enroll \"c\"\n\
+             usecase Withdraw \"d\"\nusecase Leave \"e\"\n\
+             creates(AddStudent, Student)\ncreates(AddCourse, Course)\ncreates(Enroll, Seat)\n\
+             deletes(Withdraw, Seat)\ndeletes(Leave, Student)\n"
+        );
+        std::fs::write(dir.join("model/shop.rdra"), model).unwrap();
+        generate(&dir);
+        let stores = std::fs::read_to_string(dir.join("src/svc/stores.ts")).unwrap();
+        assert_eq!(
+            !stores.contains("entity = 'Seat'"),
+            again,
+            "{name}: {stores}"
+        );
+        // A row with a key of one column is never created again, and the table that keeps the
+        // deleted ids has the columns that it had.
+        assert!(stores.contains("entity = 'Student'"), "{name}: {stores}");
+        assert!(stores.contains("id_2 TEXT NOT NULL"), "{name}: {stores}");
     }
 }
 

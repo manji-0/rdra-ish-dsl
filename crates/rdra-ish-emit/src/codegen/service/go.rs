@@ -1513,6 +1513,9 @@ impl Cx<'_> {
                 &write_params,
                 format!("Delete(ctx, {id}{from})"),
             ));
+            if e.again() {
+                out.push_str("\t\tagain: true,\n");
+            }
         }
         if !e.finders.is_empty() {
             out.push_str(&format!("\t\tfinders: []svcFinder[{row}]{{\n"));
@@ -1578,7 +1581,8 @@ func (c *svcCheck) reset() {
 }
 
 // svcStoreCheck is what svcCheckStore needs of one entity's store: number, update and remove are
-// nil where no use case writes the entity so. number returns row with an id the store numbers.
+// nil where no use case writes the entity so. number returns row with an id the store numbers, and
+// again is whether the id of a deleted row may name another one.
 type svcStoreCheck[R any] struct {
 	entity  string
 	valid   func(row R) bool
@@ -1592,6 +1596,7 @@ type svcStoreCheck[R any] struct {
 	number  func(ctx context.Context, s @Stores, row R) (R, error)
 	update  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
 	remove  func(ctx context.Context, s @Stores, row R, from string) (bool, error)
+	again   bool
 	finders []svcFinder[R]
 @member}
 @type
@@ -1716,7 +1721,7 @@ func svcCheckStore[R any](c *svcCheck, samples []R, k svcStoreCheck[R]) {
 			write("Delete", k.remove, row, at, true)
 			holds("after Delete", row)
 			write("Delete of an absent row", k.remove, row, at, false)
-			insert("Insert of a deleted row's id", row, false)
+			insert("Insert of a deleted row's id", row, k.again)
 			if k.number != nil {
 				step("Insert of the next id after a Delete", "true", func(ctx context.Context, s @Stores) (string, error) {
 					of, err := k.number(ctx, s, row)

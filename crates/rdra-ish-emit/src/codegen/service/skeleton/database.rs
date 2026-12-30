@@ -397,11 +397,14 @@ impl TypeScript<'_> {
             ));
         }
         if e.delete {
-            out.push_str(&format!(
-                "  delete: async (id{from}) => {{\n    const deleted = await run(tx, {}, wrote);\n    return deleted.ok && deleted.value ? run(tx, {}, () => true) : deleted;\n  }},\n",
-                given(&sql.delete, None),
-                given(&sql.bury, None)
-            ));
+            let delete = given(&sql.delete, None);
+            out.push_str(&match &sql.bury {
+                None => format!("  delete: (id{from}) => run(tx, {delete}, wrote),\n"),
+                Some(bury) => format!(
+                    "  delete: async (id{from}) => {{\n    const deleted = await run(tx, {delete}, wrote);\n    return deleted.ok && deleted.value ? run(tx, {}, () => true) : deleted;\n  }},\n",
+                    given(bury, None)
+                ),
+            });
         }
         let text = |sql: &str, given: &str| format!("{}, [{given}]", ts_sql(sql));
         let several = |q: &SeveralQuery, all: &str| text(&q.query.sql, &ts_rows(domain, e, q, all));
@@ -1187,11 +1190,14 @@ impl Rust<'_> {
             out.push(format!("{}{wrote}", rows(&sql.update)));
         }
         if e.delete {
-            out.push(format!(
-                "{}        if rows.is_empty() {{\n            return Ok(false);\n        }}\n        {};\n        Ok(true)\n",
-                rows(&sql.delete),
-                given(&sql.bury)
-            ));
+            let delete = rows(&sql.delete);
+            out.push(match &sql.bury {
+                None => format!("{delete}{wrote}"),
+                Some(bury) => format!(
+                    "{delete}        if rows.is_empty() {{\n            return Ok(false);\n        }}\n        {};\n        Ok(true)\n",
+                    given(bury)
+                ),
+            });
         }
         out.extend(sql.read.iter().map(one));
         let hold = sql.hold.iter().map(given);
@@ -1879,11 +1885,14 @@ impl Go<'_> {
             out.push(wrote(&sql.update));
         }
         if e.delete {
-            out.push(format!(
-                "\tdeleted, err := wrote({})\n\tif err != nil || !deleted {{\n\t\treturn false, err\n\t}}\n\t_, err = {}\n\treturn err == nil, err\n",
-                given(&sql.delete, None),
-                given(&sql.bury, None)
-            ));
+            out.push(match &sql.bury {
+                None => wrote(&sql.delete),
+                Some(bury) => format!(
+                    "\tdeleted, err := wrote({})\n\tif err != nil || !deleted {{\n\t\treturn false, err\n\t}}\n\t_, err = {}\n\treturn err == nil, err\n",
+                    given(&sql.delete, None),
+                    given(bury, None)
+                ),
+            });
         }
         out.extend(sql.read.iter().map(one));
         let hold = sql.hold.iter().map(|s| given(s, None));

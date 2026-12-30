@@ -1,0 +1,28 @@
+// Fixture of the store tests: an Item is removed while a run mark of Certify is on it, and another
+// is created. The traces do not take its key again, since a store finds the mark by the key.
+entity Order "Order" { order_id: Int @pk }
+entity Product "Product" { product_id: Int @pk }
+entity Item "Item" {
+  order_id: Int
+  product_id: Int
+  status: Enum(ordered, picked) @default(ordered) @end(ordered, picked)
+  note: String @null
+  @pk(order_id, product_id)
+}
+relate(Item, Order, N:1).key(order_id)
+relate(Item, Product, N:1).key(product_id)
+usecase AddProduct "Add a product"
+usecase Place "Place an order"
+usecase Remove "Remove an item"
+creates(AddProduct, Product)
+creates(Place, Order)
+creates(Place, Item).many()
+deletes(Remove, Item)
+usecase Certify "Certify"
+api AApi "a"
+api BApi "b"
+invokes(Certify, AApi)
+updates(AApi, Item)
+transitions(Certify, Item.status, ordered -> picked)
+invokes(Certify, BApi)
+updates(BApi, Item)
