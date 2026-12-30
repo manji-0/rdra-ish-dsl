@@ -318,7 +318,7 @@ fn no_several_runs(cases: &str) -> String {
 }
 
 /// Each mistake, the API it is reported for, and what the report says.
-const LINE_FAULTS: [(&str, &str, &str); 8] = [
+const LINE_FAULTS: [(&str, &str, &str); 9] = [
     (
         "first_alone",
         "PlaceOrderApi",
@@ -327,9 +327,14 @@ const LINE_FAULTS: [(&str, &str, &str); 8] = [
     (
         "equal_lines_once",
         "PlaceOrderApi",
-        "the store has no new OrderLine",
+        "422, Floor_Product_stock",
     ),
     ("first_qty", "PlaceOrderApi", "and the model has"),
+    (
+        "qty_one",
+        "PlaceOrderApi",
+        "OrderLine.qty is 1, and the model has",
+    ),
     ("first_product", "PlaceOrderApi", "OrderLine.product_id is"),
     ("first_text", "PlaceOrderApi", "OrderLine.text is"),
     (
@@ -341,12 +346,22 @@ const LINE_FAULTS: [(&str, &str, &str); 8] = [
     ("further_swapped", "PlaceOrderApi", "in the new OrderLine"),
 ];
 
+/// At this cap the traces of the basket take no number over 1, as those of a larger model do at the
+/// default one: the check itself has to find room for two unlike quantities.
+const SMALL_NUMBERS: &str = "conformance_states = 64\n";
+
+fn small_numbers(dir: &Path) {
+    let table = dir.join("model/rdra.toml");
+    let text = std::fs::read_to_string(&table).unwrap();
+    std::fs::write(table, format!("{text}{SMALL_NUMBERS}")).unwrap();
+}
+
 #[test]
 fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
     if !tools(&["cargo"], CODEGEN) {
         return;
     }
-    let dir = project_of("basket", "lines", "");
+    let dir = project_of("basket", "lines", SMALL_NUMBERS);
     generate(&dir);
     let send = r#"    let body = request.body.unwrap_or_default();
     let (status, body) = ticket::app::answer(db, &body, request.caller.as_deref());
@@ -600,6 +615,7 @@ fn a_mistake_in_the_lines_of_a_typescript_request_fails_the_run() {
         return;
     }
     let dir = ts_project_of("basket", "ts-lines");
+    small_numbers(&dir);
     generate(&dir);
     ts_finish(
         &dir,
@@ -752,6 +768,7 @@ fn a_mistake_in_the_lines_of_a_go_request_fails_the_run() {
         return;
     }
     let dir = go_project_of("basket", "go-lines");
+    small_numbers(&dir);
     generate(&dir);
     let send = r#"	r := httptest.NewRequestWithContext(ctx, request.Method, request.Path, strings.NewReader(request.Body))
 	r.Header.Set("X-Caller", request.Caller)

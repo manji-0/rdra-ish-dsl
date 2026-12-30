@@ -158,6 +158,12 @@ value after the other to one that the call still runs with. A second call starts
 values between them, such as those of an enum, differ in one of the calls. Where it finds none, the statement of the run says that an ignored
 field can pass.
 
+A stored number can leave no choice: the traces of a larger model stop at 1, and a stock of 1 has one quantity to order. So a third
+call starts from a store with room. It makes the calls of the trace before it again, each number in them as large as they take, and keeps
+the ones that leave the request more values: the ticket type is added with a stock of 59, and two lines order 3 and 1. The numbers of a row are not
+changed in place, since a row that no call leaves could break a rule of the model. A number that no call before takes as an
+input, such as a stock that starts at 0 and grows by 1, stays as the traces have it.
+
 ### Several rows in one request
 
 An order of three lines is one request but three calls of the model: the one of the use case, and one of the step that

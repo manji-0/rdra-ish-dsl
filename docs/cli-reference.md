@@ -1423,7 +1423,8 @@ and `codegen --code` prints the same lines:
 
 For each API up to two more calls hold values unlike each other and unlike the ones of the traces, such as `3.25` for a price, and two
 different rows where the use case takes two of one entity. Two fields with the same two values to choose from hold each other's in the
-second call. So a field that the handler ignores, rounds or swaps shows. Where no
+second call. Where the stored numbers leave a field one value, as a stock of 1 does a quantity, or the request has a list, one more call
+starts from a store whose rows were made with larger numbers. So a field that the handler ignores, rounds or swaps shows. Where no
 such call runs, the lines name the fields that hold one value, or the same one.
 
 A use case with `creates(..).many()` creates several rows in one call, so its request has a list:
