@@ -861,6 +861,8 @@ fn write_configured(loaded: &Loaded, inputs: &[PathBuf], probe_only: bool) -> Re
         let target = &crate::code_check::skeletons::bound(name, target, manifest)?;
         let request = configured_request(manifest, name, target, inputs)?;
         let generated = generate(loaded, &request)?;
+        let without_calls = crate::code_check::without_calls(target, &generated);
+        let target = without_calls.as_ref().unwrap_or(target);
         if nth == 0 {
             // Every language's functions write the same rows.
             warn_unchanged(&generated);

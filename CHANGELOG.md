@@ -411,6 +411,9 @@
 
 ### Fixed
 
+- `check --code=build` and `--code=run` pass on a model with nothing to call yet, such as one of entities alone, and say so.
+  With `probe` or `skeletons` in the table, `codegen --code` wrote no service, or a probe that named one that was not there, and
+  the check failed with an error of the compiler about a missing file.
 - A row a use case creates holds the time of its creation in a `@default(now())` column that a rule reads as a date.
   `check` and `verify` gave it the clock's first mark whatever the time, so `forbidden(Ticket, opened_at < due_at)`
   and the like got a wrong verdict. The generated function writes the current time there, and takes it as an argument.
