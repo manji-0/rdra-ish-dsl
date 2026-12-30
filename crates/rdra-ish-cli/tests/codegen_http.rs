@@ -786,6 +786,95 @@ fn a_mistake_in_the_lines_of_a_typescript_request_fails_the_run() {
 }
 
 #[test]
+fn a_mistake_in_a_typescript_list_fails_the_run() {
+    if !tools(&["tsc", "node"], CODEGEN) {
+        return;
+    }
+    let dir = ts_project_of("lists", "ts-lists");
+    let all = generate(&dir);
+    assert!(all.contains("through 3 of 3 APIs"), "{all}");
+    ts_finish(
+        &dir,
+        "lists.ts",
+        "  return answer(db, request.path, request.caller, request.left[\"account_id\"]);\n",
+    );
+    typed(&dir);
+    let run = ["check", "model", "--code=run"];
+    for correct in ["", "strict"] {
+        let (ok, all) = rdra(&dir, &run, correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(
+            all.contains(" for a list, 0 refused and 2 without a caller, through 3 APIs"),
+            "{all}"
+        );
+        assert!(!all.contains("so a handler that"), "{all}");
+    }
+    ts_finds_each(&dir, &LIST_FAULTS);
+
+    // The further pages, once `send` asks for them.
+    let sender = dir.join("tests/support/http.ts");
+    let alone = "; checked on its first page alone: ListOrdersApi, ListShowsApi (";
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    let says_false = format!("{alone}`sendsPages` says false for it)");
+    assert!(ok && all.contains(&says_false), "{all}");
+    replace(
+        &sender,
+        "  return answer(db, request.path,",
+        r#"  const { page } = request;
+  let path = request.path;
+  if (page !== null) {
+    path += `?limit=${page.size}`;
+    if (request.api === "ListShowsApi") {
+      path += `&offset=${page.skip}`;
+    } else if (page.last !== null) {
+      const { next } = JSON.parse(page.last);
+      if (next === null) {
+        return httpEnd;
+      }
+      path += `&after=${next}`;
+    }
+  }
+  return answer(db, path,"#,
+    );
+    replace(&sender, "import { type Http", "import { httpEnd, type Http");
+    replace(
+        &sender,
+        "{\n  void api;\n  return false;\n}",
+        "[\"ListShowsApi\", \"ListOrdersApi\"].includes(api)",
+    );
+    typed(&dir);
+    for correct in ["", "strict", "page_of_5"] {
+        let (ok, all) = rdra(&dir, &run, correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(!all.contains("first page alone"), "{all}");
+    }
+    ts_finds_each(&dir, &PAGE_FAULTS);
+    let late = "by pages of 1, after 1 items, is not answered within 10 s";
+    ts_finds_each(
+        &dir,
+        &[
+            ("page_throws", "ListOrdersApi", "throws: Error: no such"),
+            ("page_never_answers", "ListOrdersApi", late),
+        ],
+    );
+
+    // A file written before there were pages has no such function, and stands as it is.
+    let text = std::fs::read_to_string(&sender).unwrap();
+    let from = text.find("/**\n * Whether `send` asks `api`").unwrap();
+    let to = text.find("/**\n * The status the service").unwrap();
+    std::fs::write(&sender, format!("{}{}", &text[..from], &text[to..])).unwrap();
+    generate(&dir);
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    let no_function = format!("{alone}the file of `send` has no `sendsPages`; add ");
+    assert!(ok && all.contains(&no_function), "{all}");
+
+    // A `send` that reads no column of the list says where to look.
+    replace(&sender, "\"account_id\"", "\"parent_account\"");
+    let hint = "Has `send` put the value of `request.left`";
+    ts_finds_each(&dir, &[("", "ListOrdersApi", hint)]);
+}
+
+#[test]
 fn a_use_case_may_have_a_name_of_the_typescript_check() {
     if !tools(&["tsc", "node"], CODEGEN) {
         return;

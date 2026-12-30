@@ -1328,7 +1328,8 @@ With Hono, in `[code.ts]` with `http_test = "../tests/support/http.ts"`:
 
 ```ts
 export const send = async (db: ReturnType<typeof openTestDb>, request: HttpRequest): Promise<HttpResponse> => {
-  const account = request.left["parent_account"] ?? "";
+  // The account of the session: an argument of a use case, or a column of a list.
+  const account = request.left["parent_account"] ?? request.left["account_id"] ?? "";
   const headers: Record<string, string> = request.caller === null ? {} : { authorization: `Bearer ${tokenFor(request.caller, account)}` };
   const said = await router(db).request(request.path, { method: request.method, headers, body: request.body });
   return { status: said.status, body: await said.text() };
@@ -1356,7 +1357,7 @@ func httpSend(ctx context.Context, db domain.TestDb, request domain.HttpRequest)
 | `api`, `method`, `path`, `body` | The request, with the body as JSON text |
 | `caller` | The actor that performs the use case. Add what says who that is. None (`null`, in Go empty) in the request that tries the API without a caller |
 | `left` | The ids of existing rows that the use case takes and the request has no place for, by the name of the function's argument: the account of the session, which `PlaceOrder` takes as `parent_account`. For a list, the `.by` columns that the path does not hold, by their own names. Empty without a caller |
-| `page` | In Rust: the page of a list to ask for, for the APIs that `sends_pages` names. None otherwise |
+| `page` | In Rust and TypeScript: the page of a list to ask for, for the APIs that `sends_pages` (`sendsPages`) names. None (`null`) otherwise |
 | `rows` | What the store holds, for a rule of the service's own, such as whose order it is |
 | `now` | The time the times of the rows are told from |
 
@@ -1439,7 +1440,7 @@ where the check finds values for them; one that starts above 20 gets no request.
 The lines say which of these requests an API did not get. A response is not
 compared in a field about the items, since it does not say of which.
 
-**Lists (Rust).** A `GET` API of a use case that changes no row is asked for its list where one
+**Lists (Rust and TypeScript).** A `GET` API of a use case that changes no row is asked for its list where one
 [declared read](language-reference.md#query-shapes) says which rows it shows: a `reads` line with `.by`, `.where`,
 `.order` or `.page`, of the API itself or of the use case that invokes it.
 
@@ -1489,13 +1490,33 @@ if let Some(page) = &request.page {
 }
 ```
 
-A list ends where `send` returns `HttpResponse::end()`, or with a page of no items. A service that takes an offset needs `page.size` and `page.skip` alone.
-A file written by an earlier version has no `sends_pages`, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
+In TypeScript:
+
+```ts
+export const sendsPages = (api: string): boolean => ["ListShowsApi", "ListOrdersApi"].includes(api);
+```
+
+```ts
+let path = request.path;
+if (request.page !== null) {
+  path += `?limit=${request.page.size}`;
+  if (request.page.last !== null) {
+    const { next } = JSON.parse(request.page.last);
+    if (next === null) {
+      return httpEnd;
+    }
+    path += `&after=${next}`;
+  }
+}
+```
+
+A list ends where `send` returns `HttpResponse::end()`, in TypeScript the `httpEnd` of the harness, or with a page of no items. A service that takes an offset needs `page.size` and `page.skip` alone.
+A file written by an earlier version has no `sends_pages` or `sendsPages`, and works as it is. Add the function to it, and run `codegen --code` again, so that the probe calls it.
 The run names the lists with a `.page` that were checked on the first page alone.
 
 A list with a `.range`, `.count()` or `.sum(..)`, and a read of one row by its key, gets no request. The lines name what the
 rows do not show, so that a handler may leave it out: a sort by an enum or by nulls, which databases order each their own way, or the filter of
-rows marked as deleted, which the stores hold none of. In TypeScript and Go no list is asked for yet.
+rows marked as deleted, which the stores hold none of. In Go no list is asked for yet.
 
 It calls an API that exactly one use case `invokes`. These calls are not sent, and the lines count them:
 
