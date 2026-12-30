@@ -89,9 +89,9 @@
   answered 200 for a refused call passed. A use case with `creates(..).many()` gets requests with several items in their list, whose quantities differ. `codegen --code` writes the file once, with the function that gives a request to
   the router, and names the `maps_field` lines an API lacks to be called
   ([The HTTP check](docs/cli-reference.md#the-http-check)). A service that refuses every call the model runs
-  of an API, or every one with several items, gets the warning `CodeHttpNeverRan`. In Rust the check asks a `GET` API with a
+  of an API, or every one with several items, gets the warning `CodeHttpNeverRan`. In Rust and TypeScript the check asks a `GET` API with a
   [declared read](docs/language-reference.md#query-shapes) for its list too, so one that forgets a filter, sorts the other way or shows the orders of
-  another member fails. It asks for the further pages where `sends_pages` in the file says that `send` puts `request.page` in the query; the first page of any other has to hold 10 rows. `request.left` has the columns of `.by` that the path does
+  another member fails. It asks for the further pages where `sends_pages` (`sendsPages`) in the file says that `send` puts `request.page` in the query; the first page of any other has to hold 10 rows. `request.left` has the columns of `.by` that the path does
   not, by their own names: have `send` put them in the request.
 - `check --code=run` runs the tests of your values functions (`value_tests`) after the model's traces, so one
   command tests the generated code with your values functions. A wrong total is the error `CodeServiceTest`; the
