@@ -705,6 +705,9 @@ restricted as `restrict_to` restricts it:
    - `Gt` and `Ge` become `Lt` and `Le` with the operands swapped, and a `Count` with `Ge`
      or `Gt` becomes the `Not` of one with `Lt` or `Le`;
    - `Term::Index(at)` names the entity of the param or quantifier `at` names;
+   - a comparison with arithmetic in it (`Term::Arith`) becomes `calc` of the slots, rows and
+     clock its sides read. Its value in `SymActions.lean` is some function of what they hold,
+     which the certificate does not name and no proof reads;
    - an optional owner holds `null` as value 0 and slot `k` as `k + 1`: its base, a literal
      compared with it, a literal written to it and a value chosen for it become `null` or
      `k`;
@@ -718,9 +721,10 @@ restricted as `restrict_to` restricts it:
    (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`,
    a Boolean function over numbers (`RdraIsh/SyntaxCert.lean`), on each certificate. It fails
    unless it accepts all of them.
-3. Seven faults are planted in copies of the dump: a guard's column moved to another
+3. Eight faults are planted in copies of the dump: a guard's column moved to another
    entity's, an outer quantifier's slot read at the innermost one (the reading of `At::Bound`
-   in the wrong order), an effect's column moved to another entity's, a `New` param's create
+   in the wrong order), a column that arithmetic reads moved to a param the action does not
+   have, an effect's column moved to another entity's, a `New` param's create
    dropped, a run mark compared with its base, a param's entity out of range, and an
    `outside` entry. Each must be rejected, and the rejection must name its clause
    (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `well-formed`,
@@ -933,8 +937,9 @@ transition system is a function of that syntax (`Sys.lts`). The model (`SymAct.S
   owner a value per slot, and the clock. An owner holds a parent slot or `null`;
 - terms, predicates and effects after `lifecycle/types.rs`. A term reads at a parameter, at
   a parameter's slot in the successor, or at a quantifier's slot. Quantifiers range over the
-  present slots of the pre-state. Effects are read pointwise: a location takes the last
-  write in the list;
+  present slots of the pre-state. A comparison with arithmetic in it (`Pred.calc`) is any
+  function of what its terms hold, so the proofs hold whatever it calculates. Effects are
+  read pointwise: a location takes the last write in the list;
 - a step binds each parameter by its role (`Existing`, `Parent`, `Triggered` a present slot,
   `New` the lowest absent slot, `Earlier` any slot), and each choice effect picks a value.
 

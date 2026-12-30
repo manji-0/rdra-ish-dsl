@@ -300,7 +300,7 @@ forbidden(Line, net < 0)
     assert!(proof.faults.is_empty(), "{:?}", proof.faults);
     let proof = dropping("prove_arith", solve);
     assert_eq!(proof.proved(), 0, "{proof:?}");
-    let says = "disagrees with the native comparison";
+    let says = "disagrees with the native arithmetic";
     assert!(
         proof.faults.iter().any(|f| f.contains(says)),
         "{:?}",

@@ -1048,6 +1048,15 @@ pub(crate) fn arith(op: ArithOp, lhs: i64, rhs: i64) -> i64 {
     }
 }
 
+/// What a walk of a term does at arithmetic under Kani. No harness builds arithmetic, and the
+/// proof checks that: this is a failed assertion where one gets here. CBMC cannot see it from
+/// the term, whose kind is symbolic, and would unwind the walk down both operands at each
+/// depth up to its bound.
+#[cfg(kani)]
+pub(crate) fn no_arithmetic() -> ! {
+    unreachable!("a harness built arithmetic")
+}
+
 /// The largest size of a value of a `Term::Arith`, or of one of its operands: the largest
 /// integer of TLC, the narrowest of the engines that work it out.
 pub(crate) const ARITH_MOST: i64 = i32::MAX as i64;
@@ -1097,6 +1106,9 @@ impl Term {
     /// `leaves`, without a stack on the heap.
     pub fn each_leaf<'t>(&'t self, f: &mut impl FnMut(&'t Term)) {
         match self {
+            #[cfg(kani)]
+            Term::Arith(_) => no_arithmetic(),
+            #[cfg(not(kani))]
             Term::Arith(a) => {
                 a.lhs.each_leaf(f);
                 a.rhs.each_leaf(f);

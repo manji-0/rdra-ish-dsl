@@ -355,6 +355,9 @@ impl TransitionSystem {
                 let now = self.now.expect("predicate reads now without a clock");
                 Operand::Number(i64::from(state.get(self, now, 0).0))
             }
+            #[cfg(kani)]
+            Term::Arith(_) => super::types::no_arithmetic(),
+            #[cfg(not(kani))]
             Term::Arith(a) => calculated(
                 a.op,
                 &self.operand(&a.lhs, state, env),

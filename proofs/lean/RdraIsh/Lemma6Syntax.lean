@@ -67,6 +67,7 @@ def termPs : Term E C O → List Nat
 def predPs : Pred E C O → List Nat
   | .cmp x _ y => termPs x ++ termPs y
   | .inn x ys => termPs x ++ ys.flatMap termPs
+  | .calc _ xs => xs.flatMap termPs
   | .not p => predPs p
   | .and p q => predPs p ++ predPs q
   | .or p q => predPs p ++ predPs q
@@ -92,6 +93,7 @@ def termNext : Term E C O → Bool
 def predNext : Pred E C O → Bool
   | .cmp x _ y => termNext x || termNext y
   | .inn x ys => termNext x || ys.any termNext
+  | .calc _ xs => xs.any termNext
   | .not p => predNext p
   | .and p q => predNext p || predNext q
   | .or p q => predNext p || predNext q
@@ -155,6 +157,10 @@ theorem eval_bind {s t : St E C O} {b b' : Nat → Nat} :
     exact any_congr_mem fun y hy => by
       rw [tval_bind env y (fun p hp => h p (List.mem_append_right _
         (List.mem_flatMap.2 ⟨y, hy, hp⟩)))]
+  | .calc f xs, env, h => by
+    simp only [eval]
+    exact congrArg f (List.map_congr_left fun x hx =>
+      tval_bind env x (fun p hp => h p (List.mem_flatMap.2 ⟨x, hx, hp⟩)))
   | .not p, env, h => by simp only [eval, eval_bind p env h]
   | .and p q, env, h => by
     simp only [eval, eval_bind p env (fun x hx => h x (List.mem_append_left _ hx)),
@@ -186,6 +192,11 @@ theorem eval_succ {s t t' : St E C O} {b : Nat → Nat} :
     simp only [eval, tval_succ (s := s) (t := t) (t' := t') (b := b) env x h.1]
     exact any_congr_mem fun y hy => by
       rw [tval_succ (s := s) (t := t) (t' := t') (b := b) env y (by simpa using h.2 y hy)]
+  | .calc f xs, env, h => by
+    simp only [predNext, List.any_eq_false] at h
+    simp only [eval]
+    exact congrArg f (List.map_congr_left fun x hx =>
+      tval_succ (s := s) (t := t) (t' := t') (b := b) env x (by simpa using h x hx))
   | .not p, env, h => by simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h]
   | .and p q, env, h => by
     simp only [predNext, Bool.or_eq_false_iff] at h
