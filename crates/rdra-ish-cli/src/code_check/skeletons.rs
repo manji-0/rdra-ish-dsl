@@ -194,7 +194,7 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             cases: relative(&probe_dir, &normalize(&t.path(&t.target.http_cases()?))),
             dto,
             database: test_db(t)?.strip_suffix(".Db")?.to_string(),
-            pages: false,
+            pages: has_pages("func httpSendsPages"),
         });
     }
     let [_, dto, _] = http_modules(t)?;

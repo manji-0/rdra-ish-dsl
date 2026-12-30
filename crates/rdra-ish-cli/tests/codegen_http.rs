@@ -1037,6 +1037,128 @@ fn a_mistake_in_the_lines_of_a_go_request_fails_the_run() {
     warns_of_several(&dir);
 }
 
+#[test]
+fn a_mistake_in_a_go_list_fails_the_run() {
+    if !tools(&["go"], CODEGEN) {
+        return;
+    }
+    let dir = go_project_of("lists", "go-lists");
+    let all = generate(&dir);
+    assert!(all.contains("through 3 of 3 APIs"), "{all}");
+    let send = r#"	path := request.Path
+	r := httptest.NewRequestWithContext(ctx, request.Method, path, strings.NewReader(request.Body))
+	r.Header.Set("X-Caller", request.Caller)
+	r.Header.Set("X-Account", request.Left["account_id"])
+	w := httptest.NewRecorder()
+	app.Router(db).ServeHTTP(w, r)
+	return domain.HttpResponse{Status: w.Code, Body: w.Body.String()}, nil
+"#;
+    let imports = "\t\"net/http/httptest\"\n\t\"strings\"\n";
+    go_finish(&dir, "lists.go", send, imports);
+    let run = ["check", "model", "--code=run"];
+    for correct in ["", "strict"] {
+        let (ok, all) = rdra(&dir, &run, correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(
+            all.contains(" for a list, 0 refused and 2 without a caller, through 3 APIs"),
+            "{all}"
+        );
+        assert!(!all.contains("so a handler that"), "{all}");
+    }
+    let says = |says: &'static str| match says {
+        "let `send` ask for more" => "let `httpSend` ask for more",
+        _ => says,
+    };
+    finds_each(
+        &dir,
+        &LIST_FAULTS.map(|(fault, api, text)| (fault, api, says(text))),
+    );
+    // A handler that appends to a nil slice answers null for a list with no items.
+    let nil = "a nil slice is in JSON";
+    finds_each(
+        &dir,
+        &[
+            ("nil_list", "ListShowsApi", nil),
+            ("nil_list", "ListOrdersApi", nil),
+        ],
+    );
+
+    // The further pages, once `httpSend` asks for them.
+    let sender = dir.join("service/http_test.go");
+    let alone = "; checked on its first page alone: ListOrdersApi, ListShowsApi (";
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    let says_false = format!("{alone}`httpSendsPages` says false for it)");
+    assert!(ok && all.contains(&says_false), "{all}");
+    replace(
+        &sender,
+        "\tpath := request.Path\n",
+        r#"	path := request.Path
+	if page := request.Page; page != nil {
+		path += fmt.Sprintf("?limit=%d", page.Size)
+		if request.Api == "ListShowsApi" {
+			path += fmt.Sprintf("&offset=%d", page.Skip)
+		} else if page.Last != "" {
+			var last struct{ Next *string }
+			if err := json.Unmarshal([]byte(page.Last), &last); err != nil {
+				return domain.HttpResponse{}, err
+			}
+			if last.Next == nil {
+				return domain.HttpResponse{}, domain.ErrHttpEnd
+			}
+			path += "&after=" + *last.Next
+		}
+	}
+"#,
+    );
+    replace(
+        &sender,
+        "\t\"net/http/httptest\"\n",
+        "\t\"encoding/json\"\n\t\"fmt\"\n\t\"net/http/httptest\"\n",
+    );
+    replace(
+        &sender,
+        "\treturn false\n",
+        "\treturn api == \"ListShowsApi\" || api == \"ListOrdersApi\"\n",
+    );
+    for correct in ["", "strict", "page_of_5"] {
+        let (ok, all) = rdra(&dir, &run, correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(!all.contains("first page alone"), "{all}");
+    }
+    finds_each(&dir, &PAGE_FAULTS);
+    let late = "by pages of 1, after 1 items, is not answered within 10 seconds";
+    finds_each(
+        &dir,
+        &[
+            ("page_panics", "ListOrdersApi", "panics: no such cursor"),
+            ("page_never_answers", "ListOrdersApi", late),
+        ],
+    );
+
+    // A file written before there were pages has no such function, and stands as it is.
+    let text = std::fs::read_to_string(&sender).unwrap();
+    let start = text.find("// httpSendsPages says").unwrap();
+    let end = text.find("// httpStatus is the status").unwrap();
+    let old = format!("{}{}", &text[..start], &text[end..]);
+    std::fs::write(&sender, &old).unwrap();
+    generate(&dir);
+    let (ok, all) = rdra(&dir, &run, "no_next");
+    let no_function = format!("{alone}the file of `httpSend` has no `httpSendsPages`; add ");
+    assert!(ok && all.contains(&no_function), "{all}");
+
+    // Once the function is there, the probe is not the one to generate.
+    std::fs::write(&sender, &text).unwrap();
+    let (ok, all) = rdra(&dir, &run, "");
+    let again = "generate them again: rdra-ish codegen";
+    assert!(!ok && all.contains(again), "{all}");
+    std::fs::write(&sender, old).unwrap();
+
+    // An `httpSend` that reads no column of the list says where to look.
+    replace(&sender, "\"account_id\"", "\"parent_account\"");
+    let hint = "Has `httpSend` put the value of `request.Left`";
+    finds_each(&dir, &[("", "ListOrdersApi", hint)]);
+}
+
 /// [`finds_each`] in TypeScript: the check itself for the first mistake alone, since each would run
 /// `tsc` again, and what it runs for all.
 fn ts_finds_each(dir: &Path, faults: &[(&str, &str, &str)]) {

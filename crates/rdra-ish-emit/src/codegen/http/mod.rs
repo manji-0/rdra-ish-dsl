@@ -233,12 +233,9 @@ pub fn cases(
     let (mut at_clock, mut capped) = (0, 0);
     let mut untold = Vec::new();
     // Only which rows a read is of is taken from here, which is the same for every database.
-    let declared = match lang {
-        Lang::Rust | Lang::TypeScript => declared_reads(model, Dialect::Postgres, Wire::Sqlx),
-        Lang::Go => Vec::new(),
-    };
+    let declared = declared_reads(model, Dialect::Postgres, Wire::Sqlx);
     for api in &boundary.apis {
-        if lang != Lang::Go && reads::only_reads(port, api) {
+        if reads::only_reads(port, api) {
             match reads::lists(model, &machine, &boundary, api, &declared) {
                 Ok(lists) => {
                     out.text.push_str(&lists.text);
