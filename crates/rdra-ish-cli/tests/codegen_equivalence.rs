@@ -336,7 +336,7 @@ fn functions_agree_with_the_transition_system() {
                                             let s = usize::from(params[o.param]);
                                             read(&ts.entity(e).id, &to.wire, s, post)
                                         }),
-                                        Amount::Local(_) | Amount::Written { .. } => None,
+                                        Amount::Local(_) => None,
                                     }
                                     };
                                     let (before, by) = (value(base), value(amount));
@@ -365,7 +365,6 @@ fn functions_agree_with_the_transition_system() {
                                                 || ts.var(var).domain == Domain::Nullable
                                         })
                                 }
-                                Assigned::Written { .. } => false,
                             };
                             if !ok {
                                 failures.push(format!(

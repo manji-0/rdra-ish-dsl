@@ -2260,7 +2260,6 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
                                 Amount::Number(n) => n.to_string(),
                                 Amount::Local(name) => ident(name),
-                                Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let v = super::ir::sum_text(
                                 &by(base),
@@ -2342,7 +2341,6 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 *w,
                             )
                         }
-                        Assigned::Written { .. } => unreachable!("lowering resolves it"),
                         Assigned::Null => format!("{OPTION}::None"),
                         Assigned::Derived { fails, wrap: w, .. } => {
                             wrap(derived(&o.name, &target.name), *w && fails.is_none())
@@ -2547,7 +2545,6 @@ fn expr(
         Amount::Input(i) => given(i),
         Amount::Number(n) => n.to_string(),
         Amount::Local(name) => ident(name),
-        Amount::Written { .. } => unreachable!("lowering resolves it"),
     };
     // The place of the one value a condition holds to a limit, and whether it is wrapped.
     let one = |o: &Operand| match o {

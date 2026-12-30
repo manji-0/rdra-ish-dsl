@@ -1823,12 +1823,12 @@ impl CmpOp {
 
 /// A row the function returns.
 #[derive(Clone, Debug)]
-pub struct RowOut {
+pub struct RowOut<A = Assigned> {
     /// The result field, snake_case.
     pub name: String,
     /// The action param this row is.
     pub param: usize,
-    pub kind: OutKind,
+    pub kind: OutKind<A>,
 }
 
 impl RowOut {
@@ -1839,12 +1839,12 @@ impl RowOut {
 }
 
 #[derive(Clone, Debug)]
-pub enum OutKind {
+pub enum OutKind<A = Assigned> {
     /// A written or created row: its type, its tag (for a state type), and every field.
     Row {
         ty: String,
         tag: Option<(String, EnumValue)>,
-        fields: Vec<(Field, Assigned)>,
+        fields: Vec<(Field, A)>,
         /// The type's columns that are null in this state.
         always_null: Vec<String>,
     },
@@ -1859,9 +1859,6 @@ pub enum Amount {
     Field { row: usize, field: Field },
     /// A value the caller passes, which the step also writes.
     Input(usize),
-    /// The column of the row the step writes for action param `param`. Lowering replaces it by
-    /// what the row's field holds, so no printer meets it.
-    Written { param: usize, column: String },
     /// The number the step writes to the column of a row it creates.
     Number(i64),
     /// A [`Local`] of the function.
@@ -1958,12 +1955,6 @@ pub enum Assigned {
         /// false: the column is null there.
         fails: Option<Box<Expr>>,
         wrap: bool,
-    },
-    /// What the step writes to `column` of the row it creates for action param `param`: a copy
-    /// of a number the function calculates. Lowering replaces it, so no printer meets it.
-    Written {
-        param: usize,
-        column: String,
     },
     /// A `@derived` number or a copy of one, which a [`Local`] holds, or a date, which a
     /// [`DateLocal`] does.

@@ -90,8 +90,8 @@ pub(super) fn function(
     let mut checks: Vec<ArgCheck> = Vec::new();
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
-    let mut outputs = f.outputs(&effects, &mut inputs, &mut checks)?;
-    let locals = f.calculate(&mut outputs, &mut inputs, &mut doc)?;
+    let drafts = f.outputs(&effects, &mut inputs, &mut checks)?;
+    let (outputs, locals) = f.calculate(drafts, &mut inputs, &mut doc)?;
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     // First, so that a value the model does not list is refused as one, not by the `.when` of
@@ -963,10 +963,9 @@ impl ActionCx<'_> {
                     Some(_) => Err(unsupported("a sum over rows the step does not bind")),
                     None => Err(unsupported("a sum of a term that is not a column")),
                 };
-                // `Written` names the row either way until `assign` finds the argument.
-                let side = |term: &Term| {
-                    column(term).map(|(param, column, _)| Amount::Written { param, column })
-                };
+                // `Side::Of` names the row either way until `assign` finds the argument.
+                let side =
+                    |term: &Term| column(term).map(|(param, column, _)| Side::Of { param, column });
                 let (p, to, _) = column(&sum.after)?;
                 let own = column(&sum.before)? == (p, to.clone(), false);
                 let created = self.action.params[p].role == ParamRole::New;
@@ -978,7 +977,7 @@ impl ActionCx<'_> {
                             let start = (var.domain.number(var.base)).ok_or_else(|| {
                                 unsupported("a sum of a column that is no number")
                             })?;
-                            Some(Box::new(Amount::Number(start)))
+                            Some(Box::new(Side::Held(Amount::Number(start))))
                         }
                         (true, _) => None,
                         (false, before) => Some(Box::new(side(before)?)),
@@ -1555,8 +1554,8 @@ impl Frame<'_> {
         effects: &Effects,
         inputs: &mut Vec<FnInput>,
         checks: &mut Vec<ArgCheck>,
-    ) -> Result<Vec<RowOut>, Skip> {
-        let mut outputs: Vec<RowOut> = Vec::new();
+    ) -> Result<Vec<RowOut<Draft>>, Skip> {
+        let mut outputs: Vec<RowOut<Draft>> = Vec::new();
         for (p, param) in self.cx.action.params.iter().enumerate() {
             // A parent, an earlier step's row, and the row an event was raised on are read only.
             if matches!(
@@ -1581,7 +1580,7 @@ impl Frame<'_> {
             for field in &target.fields {
                 // `calculate` gives a derived column its value, from what the others hold.
                 let assigned = if field.derived.is_some() {
-                    Assigned::Null
+                    Draft::Derived
                 } else {
                     self.assign(p, param, &entity, field, &effects.writes, inputs)?
                 };
@@ -1616,10 +1615,10 @@ impl Frame<'_> {
     /// value, each once those it reads have theirs. Returns the numbers the function calculates.
     fn calculate(
         &self,
-        outputs: &mut [RowOut],
+        outputs: Vec<RowOut<Draft>>,
         inputs: &mut Vec<FnInput>,
         doc: &mut Vec<String>,
-    ) -> Result<Vec<Local>, Skip> {
+    ) -> Result<(Vec<RowOut>, Vec<Local>), Skip> {
         let prefix = self.cx.local_prefix();
         let mut cells = Cells {
             frame: self,
@@ -1629,7 +1628,6 @@ impl Frame<'_> {
             prefix: &prefix,
             locals: Vec::new(),
             begun: BTreeSet::new(),
-            settled: BTreeSet::new(),
         };
         for derived in [false, true] {
             for o in 0..cells.outputs.len() {
@@ -1641,13 +1639,16 @@ impl Frame<'_> {
             }
         }
         let mut locals = cells.locals;
+        let outputs = (cells.outputs.into_iter())
+            .map(settled)
+            .collect::<Result<Vec<_>, _>>()?;
         // A test may have folded without one it was to read.
         while let Some(unread) =
-            (locals.iter()).position(|l| !read_local(&l.name, outputs, &locals))
+            (locals.iter()).position(|l| !read_local(&l.name, &outputs, &locals))
         {
             locals.remove(unread);
         }
-        Ok(locals)
+        Ok((outputs, locals))
     }
 
     /// The state and type row `p` ends in.
@@ -1830,7 +1831,7 @@ impl Frame<'_> {
         target: &Field,
         writes: &BTreeMap<(usize, String), Write>,
         inputs: &mut Vec<FnInput>,
-    ) -> Result<Assigned, Skip> {
+    ) -> Result<Draft, Skip> {
         let mut seen = BTreeSet::new();
         while let Some(Write::Copy(s, column)) = writes.get(&from) {
             if self.row_of.contains_key(s) {
@@ -1849,7 +1850,7 @@ impl Frame<'_> {
         let row = self.target(s, param, writes)?;
         if row.null.iter().any(|f| f.wire == column) {
             return if target.nullable {
-                Ok(Assigned::Null)
+                Ok(Assigned::Null.into())
             } else {
                 Err(Skip::Combination)
             };
@@ -1860,13 +1861,18 @@ impl Frame<'_> {
             return Err(unsupported("a copy between columns of different types"));
         }
         if source.derived.is_some() {
-            return Ok(Assigned::Written { param: s, column });
+            return Ok(Draft::Copy { param: s, column });
         }
         let mut value = self.assign(s, param, &self.cx.entity_id(s), source, writes, inputs)?;
         match (source.nullable, target.nullable) {
             (a, b) if a == b => Ok(value),
             (false, true) => {
-                match &mut value {
+                let Draft::Held(held) = &mut value else {
+                    return Err(unsupported(
+                        "a copy of a calculated value to a column that may be null",
+                    ));
+                };
+                match held {
                     Assigned::Lit { wrap, .. }
                     | Assigned::Input { wrap, .. }
                     | Assigned::ParentId { wrap, .. }
@@ -1897,9 +1903,9 @@ impl Frame<'_> {
         target: &Field,
         writes: &BTreeMap<(usize, String), Write>,
         inputs: &mut Vec<FnInput>,
-    ) -> Result<Assigned, Skip> {
+    ) -> Result<Draft, Skip> {
         let cx = self.cx;
-        Ok(match writes.get(&(p, target.wire.clone())) {
+        Ok(Draft::Held(match writes.get(&(p, target.wire.clone())) {
             Some(Write::Lit(lit)) => Assigned::Lit {
                 lit: lit.clone(),
                 wrap: target.nullable,
@@ -1971,14 +1977,14 @@ impl Frame<'_> {
                     Some(base) => base.as_ref().clone(),
                     None => {
                         let (row, field) = self.added_to(p, target)?;
-                        Amount::Field { row, field }
+                        Side::Held(Amount::Field { row, field })
                     }
                 };
-                Assigned::SumOf {
+                return Ok(Draft::Sum {
                     base,
                     amount: amount.as_ref().clone(),
                     minus: *minus,
-                }
+                });
             }
             Some(Write::Copy(s, from)) => {
                 let Some(&r) = self.row_of.get(s) else {
@@ -2015,17 +2021,17 @@ impl Frame<'_> {
                 let mut seen = BTreeSet::new();
                 while !self.row_of.contains_key(&cur_q) {
                     if let Some(field) = self.event_field_of(cur_q) {
-                        return Ok(Assigned::EventId {
+                        return Ok(Draft::Held(Assigned::EventId {
                             field,
                             param: cur_q,
                             wrap: target.nullable,
-                        });
+                        }));
                     }
                     if let Some(&mark) = self.mark_of.get(&cur_q) {
-                        return Ok(Assigned::MarkId {
+                        return Ok(Draft::Held(Assigned::MarkId {
                             mark,
                             wrap: target.nullable,
-                        });
+                        }));
                     }
                     if !seen.insert((cur_q, cur_col.clone())) {
                         return Err(unsupported("a cycle of created parent keys"));
@@ -2036,10 +2042,10 @@ impl Frame<'_> {
                             cur_col = next_col.clone();
                         }
                         Some(Write::Lit(lit)) => {
-                            return Ok(Assigned::Lit {
+                            return Ok(Draft::Held(Assigned::Lit {
                                 lit: lit.clone(),
                                 wrap: target.nullable,
-                            });
+                            }));
                         }
                         _ => {
                             let parent = cx.entity_id(cur_q);
@@ -2050,10 +2056,10 @@ impl Frame<'_> {
                                 format!("{parent}.{cur_col} of the created row."),
                             );
                             inputs[i].wrapped = target.wrapped;
-                            return Ok(Assigned::Input {
+                            return Ok(Draft::Held(Assigned::Input {
                                 input: i,
                                 wrap: target.nullable,
-                            });
+                            }));
                         }
                     }
                 }
@@ -2139,7 +2145,7 @@ impl Frame<'_> {
                     None => return Err(Skip::Combination),
                 }
             }
-        })
+        }))
     }
 
     /// A column the target state keeps null: what the action leaves there must be null.
@@ -2810,7 +2816,6 @@ fn signed(amount: &Amount, inputs: &[FnInput], locals: &[Local]) -> bool {
         Amount::Input(input) => takes_negatives(&inputs[*input].limit),
         Amount::Number(n) => *n < 0,
         Amount::Local(name) => signed_local(name, inputs, locals),
-        Amount::Written { .. } => false,
     }
 }
 
@@ -2830,22 +2835,86 @@ fn signed_local(name: &str, inputs: &[FnInput], locals: &[Local]) -> bool {
         .is_none_or(|l| l.op == ArithOp::Sub || side(&l.left) || side(&l.right))
 }
 
+/// What a column of a written row takes, before `Frame::calculate` works it out: a printer takes
+/// an [`Assigned`] alone.
+#[derive(Clone, Debug)]
+pub(super) enum Draft {
+    Held(Assigned),
+    /// The `base` less `amount`, or plus it.
+    Sum {
+        base: Side,
+        amount: Side,
+        minus: bool,
+    },
+    /// What the step writes to `column` of the row it creates for action param `param`.
+    Copy {
+        param: usize,
+        column: String,
+    },
+    /// A `@derived` column's value, from what the others hold.
+    Derived,
+}
+
+impl From<Assigned> for Draft {
+    fn from(held: Assigned) -> Self {
+        Self::Held(held)
+    }
+}
+
+/// A side of a sum, before `Cells::amount` finds it.
+#[derive(Clone, Debug)]
+pub(super) enum Side {
+    Held(Amount),
+    /// The column of the row of action param `param`.
+    Of {
+        param: usize,
+        column: String,
+    },
+}
+
+/// The row as it is printed; the function is refused where a column of it has no value.
+fn settled(row: RowOut<Draft>) -> Result<RowOut, Skip> {
+    let kind = match row.kind {
+        OutKind::Deleted { row, id } => OutKind::Deleted { row, id },
+        OutKind::Row {
+            ty,
+            tag,
+            fields,
+            always_null,
+        } => OutKind::Row {
+            ty,
+            tag,
+            fields: (fields.into_iter())
+                .map(|(f, draft)| match draft {
+                    Draft::Held(held) => Ok((f, held)),
+                    _ => Err(unsupported("a column the function does not calculate")),
+                })
+                .collect::<Result<_, _>>()?,
+            always_null,
+        },
+    };
+    Ok(RowOut {
+        name: row.name,
+        param: row.param,
+        kind,
+    })
+}
+
 /// The columns of the rows a function writes, as `Frame::calculate` gives them their values: a
 /// cell is the index of a row and of a field of it.
 struct Cells<'f, 'c> {
     frame: &'f Frame<'c>,
-    outputs: &'f mut [RowOut],
+    outputs: Vec<RowOut<Draft>>,
     inputs: &'f mut Vec<FnInput>,
     doc: &'f mut Vec<String>,
     /// What the names of the locals begin with.
     prefix: &'f str,
     locals: Vec<Local>,
     begun: BTreeSet<(usize, usize)>,
-    settled: BTreeSet<(usize, usize)>,
 }
 
 impl Cells<'_, '_> {
-    fn fields(&self, o: usize) -> &[(Field, Assigned)] {
+    fn fields(&self, o: usize) -> &[(Field, Draft)] {
         match &self.outputs[o].kind {
             OutKind::Row { fields, .. } => fields,
             OutKind::Deleted { .. } => &[],
@@ -2861,16 +2930,17 @@ impl Cells<'_, '_> {
 
     /// Gives `cell` its value, after those it reads.
     fn settle(&mut self, cell: (usize, usize)) -> Result<(), Skip> {
-        if self.settled.contains(&cell) {
+        let (o, i) = cell;
+        let (target, draft) = self.fields(o)[i].clone();
+        if matches!(draft, Draft::Held(_)) {
             return Ok(());
         }
         if !self.begun.insert(cell) {
             return Err(unsupported("calculated columns that read each other"));
         }
-        let (o, i) = cell;
-        let (target, assigned) = self.fields(o)[i].clone();
-        let value = match assigned {
-            _ if target.derived.is_some() => {
+        let value = match draft {
+            Draft::Held(kept) => kept,
+            Draft::Derived => {
                 let param = self.outputs[o].param;
                 for column in target.derived.iter().flat_map(|e| derived::reads(e)) {
                     if let Some(read) = self.cell(param, &column) {
@@ -2879,7 +2949,7 @@ impl Cells<'_, '_> {
                 }
                 self.derived(o, &target)
             }
-            Assigned::SumOf {
+            Draft::Sum {
                 base,
                 amount,
                 minus,
@@ -2887,13 +2957,11 @@ impl Cells<'_, '_> {
                 let (base, amount) = (self.amount(base)?, self.amount(amount)?);
                 self.sum(o, &target, (base, amount, minus))?
             }
-            Assigned::Written { param, column } => self.copy(&target, param, &column)?,
-            kept => kept,
+            Draft::Copy { param, column } => self.copy(&target, param, &column)?,
         };
         if let OutKind::Row { fields, .. } = &mut self.outputs[o].kind {
-            fields[i].1 = value;
+            fields[i].1 = Draft::Held(value);
         }
-        self.settled.insert(cell);
         Ok(())
     }
 
@@ -2958,9 +3026,10 @@ impl Cells<'_, '_> {
 
     /// Where a side of a sum comes from: the argument row's field, or for a row the step creates
     /// what the function writes to the column.
-    fn amount(&mut self, side: Amount) -> Result<Amount, Skip> {
-        let Amount::Written { param, column } = &side else {
-            return Ok(side);
+    fn amount(&mut self, side: Side) -> Result<Amount, Skip> {
+        let (param, column) = match &side {
+            Side::Held(amount) => return Ok(amount.clone()),
+            Side::Of { param, column } => (param, column),
         };
         let frame = self.frame;
         let refused = || unsupported("a sum of a column the function does not hold as a number");
@@ -2980,7 +3049,10 @@ impl Cells<'_, '_> {
             return Err(refused());
         }
         self.settle((o, i))?;
-        match self.fields(o)[i].1.clone() {
+        let Draft::Held(held) = self.fields(o)[i].1.clone() else {
+            return Err(refused());
+        };
+        match held {
             Assigned::Input { input, .. } if !self.inputs[input].nullable => {
                 Ok(Amount::Input(input))
             }
@@ -3064,7 +3136,10 @@ impl Cells<'_, '_> {
             )),
             false => Ok(target.nullable && !nullable),
         };
-        Ok(match self.fields(cell.0)[cell.1].1.clone() {
+        let Draft::Held(held) = self.fields(cell.0)[cell.1].1.clone() else {
+            return Err(refused());
+        };
+        Ok(match held {
             Assigned::Null if target.nullable => Assigned::Null,
             Assigned::Null => return Err(Skip::Combination),
             Assigned::Lit { lit, .. } => Assigned::Lit {

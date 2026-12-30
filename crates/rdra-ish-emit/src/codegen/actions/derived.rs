@@ -11,6 +11,7 @@ use rdra_ish_core::model::{
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{DateLine, DateLocal, Local, LocalOf};
+use super::lower::Draft;
 use super::*;
 
 /// What the function writes to one column the expression reads.
@@ -139,7 +140,7 @@ pub(super) struct RowValues<'a> {
     pub(super) row: &'a str,
     /// What the locals' names begin with, and no name of the model does.
     pub(super) prefix: &'a str,
-    pub(super) fields: &'a [(Field, Assigned)],
+    pub(super) fields: &'a [(Field, Draft)],
     pub(super) tag: Option<&'a (String, EnumValue)>,
     pub(super) null: &'a [String],
     pub(super) inputs: &'a [FnInput],
@@ -241,7 +242,6 @@ impl RowValues<'_> {
             },
             Amount::Number(n) => number(n),
             Amount::Local(name) => self.held(&name).operand(),
-            Amount::Written { .. } => unreachable!("lowering resolves it first"),
         }
     }
 
@@ -468,6 +468,9 @@ impl RowValues<'_> {
             .find(|(f, _)| f.wire == name)
             .cloned()
             .ok_or_else(|| format!("it reads {name}, which the row type holds no field for"))?;
+        let Draft::Held(assigned) = assigned else {
+            return Err(format!("it reads {name}, which is not calculated yet"));
+        };
         let is_tag =
             |f: &Field| matches!(f.ty, FieldType::Enum(_) | FieldType::Scalar(Scalar::Bool));
         Ok(match assigned {
@@ -537,7 +540,6 @@ impl RowValues<'_> {
                 self.stored(&column, of, digits)
             }
             Assigned::Derived { .. } => unreachable!("only a derived column holds one"),
-            Assigned::Written { .. } => unreachable!("lowering resolves it first"),
         })
     }
 

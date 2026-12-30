@@ -445,7 +445,12 @@ impl Frame<'_> {
                     .ok_or_else(|| unsupported("a date from a column with no field"))?;
                 same(field)?;
                 let from = self.cx.entity_id(s);
-                match self.assign(s, param, &from, field, writes, inputs)? {
+                let Draft::Held(held) = self.assign(s, param, &from, field, writes, inputs)? else {
+                    return Err(unsupported(
+                        "a date from a column the function does not hold",
+                    ));
+                };
+                match held {
                     Assigned::Null => Ok(None),
                     Assigned::Input { input: i, .. } => input(i, inputs),
                     Assigned::From {

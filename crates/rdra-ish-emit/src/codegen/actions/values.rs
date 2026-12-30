@@ -1,6 +1,7 @@
 //! Literal and input helpers `lower` shares: what a model value writes as, the start value of a
 //! state tag, and the inputs a function gains.
 
+use super::lower::Side;
 use super::*;
 
 /// What an effect writes to a column.
@@ -25,8 +26,8 @@ pub(super) enum Write {
     /// A base less (or plus) an amount (`sets(UC, E.col == E.col - F.n)`).
     AddOf {
         /// The column's own value where there is none.
-        base: Option<Box<Amount>>,
-        amount: Box<Amount>,
+        base: Option<Box<Side>>,
+        amount: Box<Side>,
         minus: bool,
     },
     /// A date the function computes, by the `sets` lines of the column.

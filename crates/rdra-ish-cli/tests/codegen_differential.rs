@@ -748,9 +748,6 @@ fn expected(
                                     }
                                     Amount::Input(i) => input_arg(*i).as_i64(),
                                     Amount::Local(name) => local(name),
-                                    Amount::Written { .. } => {
-                                        panic!("{}: lowering replaces it", f.name)
-                                    }
                                 };
                                 match (value(base), value(amount)) {
                                     (Some(n), Some(by)) if *minus => json!(n - by),
@@ -778,9 +775,6 @@ fn expected(
                             }
                             Assigned::Derived { .. } => {
                                 panic!("{}: {entity}.{} is printed as derived", f.name, field.wire)
-                            }
-                            Assigned::Written { .. } => {
-                                panic!("{}: lowering replaces it", f.name)
                             }
                         },
                     };

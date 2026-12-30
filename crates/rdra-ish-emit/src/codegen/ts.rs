@@ -1953,7 +1953,6 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                                 Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
                                 Amount::Number(n) => n.to_string(),
                                 Amount::Local(name) => local(name),
-                                Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let v = super::ir::sum_text(
                                 &by(base),
@@ -1992,7 +1991,6 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                         Assigned::MarkId { mark, .. } => {
                             format!("{}.id", local(&f.marks_in[*mark].name))
                         }
-                        Assigned::Written { .. } => unreachable!("lowering resolves it"),
                         Assigned::Null => "null".to_string(),
                         Assigned::Derived { expr: e, fails, .. } => {
                             let test = |e| expr(cx.domain, e, &row, &compared_input);
@@ -2163,7 +2161,6 @@ fn expr(
         Amount::Input(i) => given(*i, false),
         Amount::Number(n) => n.to_string(),
         Amount::Local(name) => local(name),
-        Amount::Written { .. } => unreachable!("lowering resolves it"),
     };
     // The one value a condition holds to a limit: what to test for null, and its value.
     let one = |o: &Operand| match o {

@@ -421,7 +421,6 @@ impl Call<'_, '_> {
             Amount::Field { row, field } => self.field(*row, field),
             Amount::Input(i) => self.input(*i),
             Amount::Local(name) => self.held(name),
-            Amount::Written { .. } => Val::Unknown,
             Amount::Number(n) => Val::Is(n.to_string()),
         }
     }
@@ -730,7 +729,6 @@ impl Call<'_, '_> {
             Assigned::EventId { field, .. } => self.event.get(field)?.stored.clone(),
             Assigned::MarkId { mark, .. } => self.marks.get(*mark)?.stored.clone(),
             Assigned::Null => NULL.to_string(),
-            Assigned::Written { .. } => return None,
             Assigned::Derived { expr, fails, .. } => {
                 match (self.eval(expr), fails.as_ref().map(|e| self.eval(e))) {
                     (Some(true), _) => "true".to_string(),

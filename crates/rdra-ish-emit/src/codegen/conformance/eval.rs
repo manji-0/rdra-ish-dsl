@@ -450,7 +450,6 @@ impl<'a> Rows<'a> {
             Amount::Input(input) => self.given_number(*input)?,
             Amount::Number(n) => Some(*n),
             Amount::Local(name) => self.local(name)?,
-            Amount::Written { .. } => None,
         }
     }
 
