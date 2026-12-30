@@ -857,6 +857,19 @@ fn a_list_that_cannot_be_asked_for_says_why() {
     assert!(none.contains("no row of Order was found"), "{none}");
 }
 
+/// No actor of the model performs the use case: the service still has to know whose list it is.
+#[test]
+fn a_list_no_actor_asks_for_has_its_values() {
+    let model = LISTS.replace("performs(Member, View)\n", "");
+    let cases = cases_from(&format!(
+        "{model}reads(View, Order).by(account_id, shop_id)\n"
+    ));
+    let case = (cases.text.split("\nH ViewApi").nth(2)).expect("the list is asked for");
+    assert!(case.lines().next().unwrap().ends_with(" ~"), "{case}");
+    assert!(case.contains("\nL account_id "), "{case}");
+    assert_eq!(cases.callerless, 0);
+}
+
 #[test]
 fn a_list_of_the_response_names_its_member() {
     let list = LISTS.replace(

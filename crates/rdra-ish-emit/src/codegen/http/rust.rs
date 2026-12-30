@@ -344,8 +344,14 @@ pub fn conform_http<Port: ConformancePort>(
                             let left: Vec<String> = case.left.iter().map(|(name, value)| format!("{name} {value}")).collect();
                             body = format!(" for {} in `request.left`", left.join(", "));
                         }
+                        // A `send` of before there were lists puts none of them in the request.
+                        let hint = if case.list.is_some() && !case.left.is_empty() && why.contains(" has 0 items") {
+                            ". Has `send` put the value of `request.left` in the request?"
+                        } else {
+                            ""
+                        };
                         let said = conf_http_times(&format!("{}{body}", case.path), conf_http_now());
-                        let fault = format!("{fault}{}: {} {said} {why} (case at line {})", case.api, case.method, n + 1);
+                        let fault = format!("{fault}{}: {} {said} {why}{hint} (case at line {})", case.api, case.method, n + 1);
                         // One line, whatever the service says.
                         let fault = fault.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
                         faults.insert(case.api, fault);

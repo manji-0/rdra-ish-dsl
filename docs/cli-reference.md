@@ -1290,6 +1290,7 @@ and with `"reylo"` Node needs `--import reylo/register`. In Rust, a `db.rs` that
 
 #### The HTTP check
 <!-- derived-from ./design/http-check.md -->
+<!-- derived-from ./design/http-check-reads.md -->
 
 The traces call the functions of the use cases, not the HTTP handlers in front of them. A handler that swaps two
 arguments, or answers 200 for a refused call, passes them. With `http_test`, `check --code=run`
@@ -1306,7 +1307,9 @@ the process of the test, so no server is started. With axum, a session in a toke
 
 ```rust
 pub async fn send(db: &Database, request: HttpRequest) -> HttpResponse {
-    let account = request.left.get("parent_account").cloned().unwrap_or_default();
+    // The account of the session: an argument of a use case, or a column of a list.
+    let account = ["parent_account", "account_id"].iter().find_map(|name| request.left.get(*name));
+    let account = account.cloned().unwrap_or_default();
     let mut to = axum::http::Request::builder()
         .method(request.method.as_str())
         .uri(request.path);
@@ -1452,12 +1455,12 @@ where the API has an `auth`, without a caller.
 
 - A `.by` column that `maps_field` ties to a parameter of the path goes there, directly or as the key of the row it names:
   `maps_field(ListSalesApi.show_id, Show.id)`. Any other is in `request.left` by its own name, such as `account_id`: `send` puts it in
-  the session, or in the query.
+  the session, or in the query. That is the name of the column, where a call that writes has the name of an argument, such as `parent_account`, so a `send` for both reads both.
 - The status has to be 200 to 299, for an empty list too, and the rows unchanged.
 - The list is the body itself, or its one member that is an array. With several, name it in the response DTO:
   `dto SalesView "Sales" { orders: List(OrderView)  warnings: List(Warning) }`.
 - The items have to be those of the model, in its order where the read has an `.order`, or in any order without. Rows that sort alike come by their key where the read has a
-  `.page`; without one the check makes no such rows. An item is compared in the fields that `maps_field` ties to a column of its entity.
+  `.page`, from the last on where the last column of the `.order` is `.desc`; without one the check makes no such rows. An item is compared in the fields that `maps_field` ties to a column of its entity.
 - Only the first page is asked for, and it has to hold all of up to 10 rows. Where a page of the service is smaller, let `send` ask for more.
 
 A list with a `.range`, `.count()` or `.sum(..)`, and a read of one row by its key, gets no request. The lines name what the

@@ -570,6 +570,21 @@ fn a_mistake_in_a_list_fails_the_run() {
         assert!(!all.contains("so a handler that"), "{all}");
     }
     finds_each(&dir, &LIST_FAULTS);
+
+    // A `send` that reads no column of the list says where to look.
+    replace(
+        &dir.join("tests/support/http.rs"),
+        "\"account_id\"",
+        "\"parent_account\"",
+    );
+    finds_each(
+        &dir,
+        &[(
+            "",
+            "ListOrdersApi",
+            "Has `send` put the value of `request.left`",
+        )],
+    );
 }
 
 /// Before `send` is written the check says so, and the rest of the run stands. The contracts are

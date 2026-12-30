@@ -21,7 +21,7 @@ const GENERATIONS: usize = 8;
 pub(super) struct Lists {
     pub text: String,
     pub requests: usize,
-    /// Whether one more has no caller; `None` where the API has no `auth`, or no actor calls it.
+    /// Whether one more has no caller: not where the API has no `auth`, or no actor calls it.
     pub callerless: bool,
     /// The fields of an item that are not compared.
     pub unsaid: Vec<String>,
@@ -137,7 +137,7 @@ pub(super) fn lists(
         }
         out.requests += 1;
         out.text
-            .push_str(&place.request(listing, caller.as_deref())?);
+            .push_str(&place.request(listing, caller.as_deref(), true)?);
         write_rows(&mut out.text, machine, &stored);
         for at in &listing.found {
             let e = &machine.port.entities[of_entity];
@@ -149,7 +149,7 @@ pub(super) fn lists(
         let has_auth = api.auth.as_deref().is_some_and(|auth| auth != "none");
         if has_auth && caller.is_some() && !rows.is_empty() && !out.callerless {
             out.callerless = true;
-            out.text.push_str(&place.request(listing, None)?);
+            out.text.push_str(&place.request(listing, None, false)?);
             write_rows(&mut out.text, machine, &stored);
             out.text.push_str("X caller\n");
         }
@@ -469,8 +469,14 @@ struct Place<'a> {
 }
 
 impl Place<'_> {
-    /// The lines of the request for `listing`. One with no caller has nothing beside the path.
-    fn request(&self, listing: &Listing, caller: Option<&str>) -> Result<String, String> {
+    /// The lines of the request for `listing`. One that tries the API without a caller is not
+    /// `whole`: it has nothing beside the path.
+    fn request(
+        &self,
+        listing: &Listing,
+        caller: Option<&str>,
+        whole: bool,
+    ) -> Result<String, String> {
         let api = self.api;
         let mut path = String::new();
         let mut rest = api.path.as_str();
@@ -489,9 +495,8 @@ impl Place<'_> {
         }
         path.push_str(rest);
         let mut out = format!("H {} GET {path} {}\n", api.id, caller.unwrap_or("~"));
-        let has_caller = caller.is_some() || api.auth.as_deref().is_none_or(|a| a == "none");
         for (i, column) in self.equal.iter().enumerate() {
-            if has_caller && !self.params.contains(&i) {
+            if whole && !self.params.contains(&i) {
                 out.push_str(&format!("L {column} {}\n", listing.equal[i]));
             }
         }

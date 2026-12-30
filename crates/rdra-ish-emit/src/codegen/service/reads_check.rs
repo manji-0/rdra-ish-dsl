@@ -805,7 +805,8 @@ impl Plan<'_> {
                 let mut values = values;
                 if self.rules.is_some() {
                     // As `hangs_on_database` leaves the others out.
-                    values.retain(|v| *v == base[at] || *v != NULL && !is_enum);
+                    let open = is_enum || base[at] == NULL;
+                    values.retain(|v| *v == base[at] || *v != NULL && !open);
                 }
                 (at, values.into_iter().take(3).collect::<Vec<_>>())
             })
@@ -971,8 +972,9 @@ impl Plan<'_> {
     fn hangs_on_database(&self, row: &Row, base: &Row) -> bool {
         self.asks.order.iter().any(|k| {
             let at = self.at(&k.column);
-            let open = row[at] == NULL || matches!(self.columns[at].ty, FieldType::Enum(_));
-            open && row[at] != base[at]
+            let is_null = [&row[at], &base[at]].iter().any(|v| *v == NULL);
+            let is_enum = matches!(self.columns[at].ty, FieldType::Enum(_));
+            (is_null || is_enum) && row[at] != base[at]
         })
     }
 
