@@ -82,6 +82,12 @@ impl Traces {
                 self.left_out.join(", ")
             ));
         }
+        if !self.unfit.is_empty() {
+            lines.push(format!(
+                "  left out (moves to a date the clock's marks do not tell from another): {}",
+                self.unfit.join(", ")
+            ));
+        }
         let kinds: Vec<String> = self
             .kinds
             .iter()
@@ -101,6 +107,12 @@ impl Traces {
         ));
         if self.untried.total() > 0 {
             lines.push(format!("  untried refusals: {}", self.untried_parts()));
+        }
+        if self.untried.past_clock > 0 {
+            lines.push(format!(
+                "  calls that write a date before the model's clock starts or after it ends: {} not tried (the model has the marks 0..{} alone, and the code runs them)",
+                self.untried.past_clock, self.int_max
+            ));
         }
         if self.untried.past_ceiling > 0 {
             lines.push(format!(
@@ -252,6 +264,7 @@ mod tests {
         t.untried = super::super::Untried {
             capped: 2,
             past_ceiling: 0,
+            past_clock: 0,
         };
         t.never_run = vec!["Audit".to_string()];
         t.never_refused = vec!["Place".to_string()];

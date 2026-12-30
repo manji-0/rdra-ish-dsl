@@ -602,15 +602,18 @@ func confHttpSend(
 	return confHttpWrong, fmt.Sprintf("is answered %d%s, and %s", is, said, wanted)
 }
 
-var confHttpTimed = regexp.MustCompile(`\{\{(dt?):(-?[0-9]+)\}\}`)
+var confHttpTimed = regexp.MustCompile(`\{\{(dt?|m):(-?[0-9]+)\}\}`)
 
 // confHttpTimes is text with its times: {{d:3}} is the date three days after now, {{dt:3}} the time
-// then.
+// then, {{m:3}} the time three minutes after now.
 func confHttpTimes(text string, now int64) string {
 	return confHttpTimed.ReplaceAllStringFunc(text, func(at string) string {
 		parts := confHttpTimed.FindStringSubmatch(at)
-		days, _ := strconv.ParseInt(parts[2], 10, 64)
-		then := confHttpTime(now + 86400*days)
+		count, _ := strconv.ParseInt(parts[2], 10, 64)
+		if parts[1] == "m" {
+			return confHttpTime(now + 60*count)
+		}
+		then := confHttpTime(now + 86400*count)
 		if parts[1] == "d" {
 			return then[:len("2026-11-07")]
 		}

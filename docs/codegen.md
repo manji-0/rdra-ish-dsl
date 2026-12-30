@@ -543,7 +543,7 @@ every language. The types do no arithmetic: convert the text to a decimal type o
 ### The current time
 
 A function reads no clock. When a condition of the use case compares a `Date` or `DateTime`
-column with `now`, the function and its contract take the current time as an input, `now`
+column with `now`, or a `sets` writes one from it (`sets(Read, Mail.read_at == now)`), the function and its contract take the current time as an input, `now`
 (`current_time` where the model has another input of that name), in the column's type:
 
 ```ts
@@ -555,12 +555,28 @@ Pass one reading of the clock per call. Two `DateTime`s compare as instants, wha
 offsets and the digits of their fractions, and two `Date`s as calendar days: the service
 chooses the time zone of today. A null column meets no comparison with `now` but `!=`.
 
+A function works out a date that a `sets` line moves by a length of time, on the calendar and with no
+library:
+
+```ts
+export function open({ ticketId, ticketPriority, now }: Readonly<{ .. }>): Result<OpenResult, OpenError> {
+  const writtenTicketDueAt = (ticketPriority === "urgent") ? $moved(DateTime, now, 240) : $moved(DateTime, now, 480);
+```
+
+A `DateTime` keeps the offset and the seconds of the one it starts from. A date outside the years 1 to
+9999 gives `InvalidArgument`. A row the use case creates gets the same `now` in a `@default(now())` column
+that a rule reads; in one that no rule reads, the caller passes the value.
+
 The model's clock counts marks, and a mark names no date. So a number the model writes to a
 `Date` or `DateTime` column (`sets(Issue, Coupon.expires_at == 3)`) is an input of the function,
 and the service passes the date, such as 30 days from now.
 
-In the traces, mark 0 is `2026-01-01`, each tick is one day, and a call passes the day the
-model's clock is at. The harness compares these columns by their text, so `snapshot` must return
+In the traces, mark 0 is `2026-01-01`, and a call passes the time the model's clock is at. Each tick is
+one day, or the length that one mark stands for in a model that writes lengths of time
+([Dates and lengths of time](./language-reference.md#dates-and-lengths-of-time)). Where the marks keep only the
+order of the lengths, no calendar fits every move: 14 days after 14 days is not 30 days. The traces leave
+those moves out, the coverage names their use cases (`left out (moves to a date ..)`), and the test of
+`--pbt` runs them. The harness compares these columns by their text, so `snapshot` must return
 a `DateTime` as the traces write it: in UTC, with seconds and `Z` (`2026-01-04T00:00:00Z`).
 
 ### Obligations

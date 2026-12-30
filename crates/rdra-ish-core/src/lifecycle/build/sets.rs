@@ -8,12 +8,12 @@ use crate::lifecycle::build::preds;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers, Param,
-    ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind, ARITH_MOST,
+    Arith, ArithOp, Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef,
+    Numbers, Param, ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind, ARITH_MOST,
 };
 use crate::model::{
-    CmpOpModel, CmpRhs, ColumnEffect, ConditionKey, CrossConstraintScope, EffectValue, EntityKey,
-    FkId, Join, QualifiedModelColumnRef, SetValue, UseCaseKey,
+    ClockMarks, CmpOpModel, CmpRhs, ColumnEffect, ConditionKey, CrossConstraintScope, DefaultFn,
+    EffectValue, EntityKey, FkId, Join, QualifiedModelColumnRef, SetValue, TimeBase, UseCaseKey,
 };
 
 impl<'m> Builder<'m> {
@@ -30,6 +30,10 @@ impl<'m> Builder<'m> {
             let SetValue::Value(value) = &ce.value else {
                 continue;
             };
+            // `time_effects` writes every line of such a column.
+            if self.dated(ce) {
+                continue;
+            }
             let Some(&e) = self.ent_of.get(&ce.entity) else {
                 continue;
             };
@@ -295,7 +299,8 @@ impl<'m> Builder<'m> {
     ) {
         let model = self.model;
         for (idx, ce) in model.column_effects.iter().enumerate() {
-            if ce.origin != uc || ce.value.sources().next().is_none() {
+            let copies = matches!(ce.value, SetValue::Copy(_) | SetValue::AddColumn { .. });
+            if ce.origin != uc || !copies {
                 continue;
             }
             let Some(&e) = self.ent_of.get(&ce.entity) else {
@@ -451,29 +456,303 @@ impl<'m> Builder<'m> {
                 );
                 continue;
             }
-            let domain = &self.ts.vars[var.index()].domain;
-            let size = domain.size(&self.ts);
-            a.effects.push(Effect::Choose {
-                var,
-                param: p,
-                numbers: domain.is_numeric().then(|| Numbers {
-                    from: Value(0),
-                    conds: Vec::new(),
-                    site: site.clone(),
-                }),
-                values: (0..size)
-                    .map(|i| Choice {
-                        value: Value::at(i),
-                        site: Some(site.clone()),
-                        conds: Vec::new(),
-                    })
-                    .collect(),
-            });
+            self.choose_any(a, (p, var), &site);
             a.guards.push(Guard {
                 pred: copy,
                 why,
                 site,
             });
+        }
+    }
+
+    /// Whether the use case of `ce` sets its column to a date that a line works out
+    /// (`SetValue::Time`).
+    fn dated(&self, ce: &ColumnEffect) -> bool {
+        self.model.column_effects.iter().any(|other| {
+            matches!(other.value, SetValue::Time { .. })
+                && (other.origin, other.entity) == (ce.origin, ce.entity)
+                && other.column == ce.column
+        })
+    }
+
+    /// `sets(UC, E.column == now + days(14))`: as a copy, a choice of the column's value that a
+    /// successor guard pins to the date, the clock or a column moved by the marks of the length of
+    /// time ([`SemanticModel::clock_marks`]). A date past the Int range has no value, so the step
+    /// does not run there. With `.when(Cond)` on each line of the column, one
+    /// `GuardWhy::ArmCondition` guard lists the lines, each with its date or its literal, as
+    /// `arm_guards` does for literals alone.
+    pub(super) fn time_effects(
+        &mut self,
+        uc: UseCaseKey,
+        a: &mut ActionDraft,
+        groups: &[Vec<EntityKey>],
+    ) {
+        let model = self.model;
+        let mut done: Vec<(EntityKey, &str)> = Vec::new();
+        for ce in &model.column_effects {
+            let column = (ce.entity, ce.column.as_str());
+            if ce.origin != uc || !self.dated(ce) || done.contains(&column) {
+                continue;
+            }
+            done.push(column);
+            let lines: Vec<(usize, &ColumnEffect)> = (model.column_effects.iter().enumerate())
+                .filter(|(_, l)| {
+                    (l.origin, l.entity, l.column.as_str()) == (uc, column.0, column.1)
+                })
+                .collect();
+            self.dated_column(uc, a, groups, &lines);
+        }
+    }
+
+    /// What the `lines` of `time_effects` write to their one column.
+    fn dated_column(
+        &mut self,
+        uc: UseCaseKey,
+        a: &mut ActionDraft,
+        groups: &[Vec<EntityKey>],
+        lines: &[(usize, &ColumnEffect)],
+    ) {
+        let model = self.model;
+        let ce = lines[0].1;
+        let site_of =
+            |(idx, ce): &(usize, &ColumnEffect)| Site::new(ModelRef::ColumnEffect(*idx), &ce.site);
+        let Some(&e) = self.ent_of.get(&ce.entity) else {
+            return;
+        };
+        let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, ce.column.clone())))
+        else {
+            return;
+        };
+        let sites: Vec<Site> = lines.iter().map(site_of).collect();
+        let alone = lines.len() == 1;
+        let unguarded = lines.iter().any(|(_, l)| l.guard.is_none());
+        let deleted = a.effects.contains(&Effect::Delete { param: p });
+        // A line without `.when` beside another is a second write, and so is a write of a row
+        // the step deletes, which resets the column (D8).
+        let clash = match prior_write(a, var, p) {
+            Some(old) => Some(std::iter::once(old).chain(sites.clone()).collect()),
+            None => (deleted || (unguarded && !alone)).then(|| sites.clone()),
+        };
+        if let Some(sites) = clash {
+            let diag = StateDiag::ConflictingEffects {
+                usecase: model.use_cases[uc].id.clone(),
+                column: self.ts.var_name(var),
+                sites,
+            };
+            self.diag(vec![ce.entity], diag);
+            return;
+        }
+        let mut arms = Vec::new();
+        for (line, site) in lines.iter().zip(&sites) {
+            let Some(pred) = self.dated_line(uc, a, groups, line.1, (p, var), site) else {
+                return;
+            };
+            arms.push((pred, line.1.guard, site.clone()));
+        }
+        self.choose_any(a, (p, var), &sites[0]);
+        if let [(pred, None, site)] = arms.as_slice() {
+            a.guards.push(Guard {
+                pred: pred.clone(),
+                why: GuardWhy::Copy,
+                site: site.clone(),
+            });
+            return;
+        }
+        let (Some(cond), site) = (arms[0].1, arms[0].2.clone()) else {
+            unreachable!("every line has a condition here");
+        };
+        let mut any = Vec::new();
+        for (pred, guard, site) in arms {
+            let cond = guard.expect("every line has a condition here");
+            let body = self.body_pred(uc, cond, &a.params, &site);
+            any.push(Pred::And(vec![pred, body]));
+        }
+        a.guards.push(Guard {
+            pred: Pred::Or(any),
+            why: GuardWhy::ArmCondition { cond },
+            site,
+        });
+    }
+
+    /// What one line of `dated_column` leaves in the var, as a predicate of the successor; `None`
+    /// after a report.
+    fn dated_line(
+        &mut self,
+        uc: UseCaseKey,
+        a: &mut ActionDraft,
+        groups: &[Vec<EntityKey>],
+        ce: &ColumnEffect,
+        (p, var): (u8, VarId),
+        site: &Site,
+    ) -> Option<Pred> {
+        let model = self.model;
+        let next = Term::Slot {
+            var,
+            at: At::Next(p),
+        };
+        let is = |value| Pred::Cmp(next.clone(), CmpOp::Eq, value);
+        let domain = self.ts.vars[var.index()].domain.clone();
+        let (base, shift) = match &ce.value {
+            SetValue::Time { base, shift } => (base, shift),
+            SetValue::Value(value) => {
+                return match self.effect_value(&domain, value, site, ce.entity) {
+                    EffectRhs::Value(v) => Some(is(Term::Lit(v))),
+                    EffectRhs::AnyNonNull => {
+                        Some(Pred::Cmp(next, CmpOp::Ne, Term::Lit(Value::NULL)))
+                    }
+                    EffectRhs::None => None,
+                };
+            }
+            // `ConflictingEffects`, or `SetsWhenOnCopy` in the analysis.
+            SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => return None,
+        };
+        let from = match base {
+            // Of a column that no rule reads as a date, only that it is there.
+            TimeBase::Now if !domain.is_numeric() => return Some(is(Term::Lit(Value::PRESENT))),
+            TimeBase::Now => Term::Now,
+            // A created row starts at the clock (`default_times`).
+            TimeBase::Own
+                if a.params[usize::from(p)].role == ParamRole::New
+                    && (model.entities[ce.entity].columns.iter())
+                        .any(|c| c.name == ce.column && c.default_fn == Some(DefaultFn::Now)) =>
+            {
+                Term::Now
+            }
+            TimeBase::Own => {
+                let columns = &model.entities[ce.entity].columns;
+                let starts =
+                    (columns.iter()).any(|c| c.name == ce.column && c.default_val.is_some());
+                if a.params[usize::from(p)].role == ParamRole::New && !starts {
+                    let diag = StateDiag::OffsetOnCreatedRow {
+                        usecase: model.use_cases[uc].id.clone(),
+                        column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
+                        site: site.clone(),
+                    };
+                    self.diag(vec![ce.entity], diag);
+                    return None;
+                }
+                Term::Slot {
+                    var,
+                    at: At::Param(p),
+                }
+            }
+            TimeBase::Column(source) => {
+                let at = match self.copy_source(a, p, source.entity, &ce.by, groups) {
+                    Ok(at) => at,
+                    Err(miss) => {
+                        self.missed_source(uc, ce, source, miss, site.clone());
+                        return None;
+                    }
+                };
+                self.slot(source.entity, &source.column, at)?.0
+            }
+        };
+        let Some(shift) = shift else {
+            return Some(is(from));
+        };
+        let clock = (self.clock.clone()).expect("a date that is read has marks");
+        self.clock_reports(uc, ce, base, &clock, site);
+        let marks = clock.of_duration(shift);
+        Some(is(Term::Arith(Box::new(Arith {
+            column: String::new(),
+            lhs: from,
+            op: if marks < 0 {
+                ArithOp::Sub
+            } else {
+                ArithOp::Add
+            },
+            rhs: Term::Int(marks.abs()),
+        }))))
+    }
+
+    /// `ClockTooShort` at a line with the longest length of time, and `MovedDateOrderOnly` at one
+    /// that moves another date than the clock's by marks that keep only the order.
+    fn clock_reports(
+        &mut self,
+        uc: UseCaseKey,
+        ce: &ColumnEffect,
+        base: &TimeBase,
+        clock: &ClockMarks,
+        site: &Site,
+    ) {
+        let model = self.model;
+        let Some(shift) = ce.value.shift() else {
+            return;
+        };
+        let marks = clock.of_duration(shift).abs();
+        let max = self.bounds.int_max;
+        if marks == clock.longest() && marks >= i64::from(max) {
+            let diag = StateDiag::ClockTooShort {
+                length: shift.text(),
+                marks,
+                max,
+                site: site.clone(),
+            };
+            self.diag(vec![ce.entity], diag);
+        }
+        if clock.exact().is_none() && *base != TimeBase::Now {
+            let diag = StateDiag::MovedDateOrderOnly {
+                usecase: model.use_cases[uc].id.clone(),
+                column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
+                marks: clock.text(),
+                site: site.clone(),
+            };
+            self.diag(vec![ce.entity], diag);
+        }
+    }
+
+    /// Lets the step leave any value in the column, for a successor guard to pin.
+    fn choose_any(&self, a: &mut ActionDraft, (p, var): (u8, VarId), site: &Site) {
+        let domain = &self.ts.vars[var.index()].domain;
+        a.effects.push(Effect::Choose {
+            var,
+            param: p,
+            numbers: domain.is_numeric().then(|| Numbers {
+                from: Value(0),
+                conds: Vec::new(),
+                site: site.clone(),
+            }),
+            values: (0..domain.size(&self.ts))
+                .map(|i| Choice {
+                    value: Value::at(i),
+                    site: Some(site.clone()),
+                    conds: Vec::new(),
+                })
+                .collect(),
+        });
+    }
+
+    /// `@default(now())` on a column that a rule reads as a date: a created row starts at the
+    /// clock, where no line gives it another value.
+    pub(super) fn default_times(&mut self, a: &mut ActionDraft) {
+        let model = self.model;
+        for p in 0..a.params.len() {
+            let Param { entity, role, .. } = a.params[p];
+            if role != ParamRole::New {
+                continue;
+            }
+            let p = id8(p);
+            let key = self.ts.entities[entity.index()].key;
+            for col in &model.entities[key].columns {
+                let Some(&var) = self.col_var.get(&(entity, col.name.clone())) else {
+                    continue;
+                };
+                let numeric = self.ts.vars[var.index()].domain.is_numeric();
+                if col.default_fn != Some(DefaultFn::Now) || !numeric || a.writes(var, p) {
+                    continue;
+                }
+                let site = self.ts.vars[var.index()].site.clone();
+                self.choose_any(a, (p, var), &site);
+                let next = Term::Slot {
+                    var,
+                    at: At::Next(p),
+                };
+                a.guards.push(Guard {
+                    pred: Pred::Cmp(next, CmpOp::Eq, Term::Now),
+                    why: GuardWhy::Copy,
+                    site,
+                });
+            }
         }
     }
 

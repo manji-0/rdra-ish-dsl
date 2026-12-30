@@ -10,7 +10,7 @@ use rdra_ish_core::model::{
 };
 use rdra_ish_syntax::ast::ArithOp;
 
-use super::super::ir::{Local, LocalOf};
+use super::super::ir::{DateLocal, Local, LocalOf};
 use super::*;
 
 /// What the function writes to one column the expression reads.
@@ -140,6 +140,8 @@ pub(super) struct RowValues<'a> {
     pub(super) tag: Option<&'a (String, EnumValue)>,
     pub(super) null: &'a [String],
     pub(super) inputs: &'a [FnInput],
+    /// The dates the function computes.
+    pub(super) dates: &'a [DateLocal],
     /// The numbers the function calculates so far.
     pub(super) locals: Vec<Local>,
 }
@@ -325,8 +327,11 @@ impl RowValues<'_> {
         if let Some(ty) = of.cast {
             base.push_str(&format!("_as_{}", snake(ty.name())));
         }
-        let free =
-            |name: &String| (self.locals.iter()).all(|l| type_ident(&l.name) != type_ident(name));
+        let free = |name: &String| {
+            let dates = self.dates.iter().map(|d| &d.name);
+            (self.locals.iter().map(|l| &l.name).chain(dates))
+                .all(|taken| type_ident(taken) != type_ident(name))
+        };
         std::iter::once(base.clone())
             .chain((2..).map(|n| format!("{base}_{n}")))
             .find(free)
@@ -479,6 +484,10 @@ impl RowValues<'_> {
             } => Written::Switch { row, field, arms },
             Assigned::EventId { .. } | Assigned::MarkId { .. } => Written::Present,
             // A copy of a calculated number, or a sum that needs both ends of its range tested.
+            Assigned::Local { name, .. } if self.dates.iter().any(|d| d.name == name) => {
+                let date = self.dates.iter().find(|d| d.name == name);
+                Written::Value(date.expect("it is one of them").operand())
+            }
             Assigned::Local { name, .. } => {
                 let held = self.held(&name);
                 let (of, digits) = (held.operand(), held.scale);

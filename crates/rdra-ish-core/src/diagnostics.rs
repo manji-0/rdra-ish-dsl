@@ -679,6 +679,9 @@ pub enum RdraError {
     #[error("`{statement}` cannot add to the column: {reason}\n  hint: a step leaves a number column at its own value plus or minus an amount with `sets(UseCase, Entity.column == Entity.column + k)` or `- k`: `k` an integer literal, on an `Int`, `Money` or `Decimal` column without `@null`, or `Other.column`, or one column plus or minus another with `sets(UseCase, Entity.column == Other.a + Other.b)`; every column there an `Int` without `@null`")]
     SetsOffsetUnsupported { statement: String, reason: String },
 
+    #[error("`{statement}` cannot set the date: {reason}\n  hint: write `sets(UseCase, Entity.column == now)`, or move a date by a length of time: `now + days(14)`, `Entity.column + hours(4)`, `Other.column - minutes(10)`")]
+    SetsDateUnsupported { statement: String, reason: String },
+
     #[error("`{pred}(...).when(...)` must name one condition, once\n  hint: declare `condition Name \"...\"` with `holds(Name, Entity.column == value)` and write `.when(Name)`; to guard every step of the use case write `applies_to(Name, UseCase)` instead")]
     WhenRequiresCondition { pred: String },
 

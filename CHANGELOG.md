@@ -90,6 +90,14 @@
   `SetsCopyMismatch` and `SetsOffsetUnsupported`, which are left for an expression that can be null where the
   target is not, and one that reads no column
   ([Derived numbers](docs/language-reference.md#derived-numbers)).
+- `sets` writes the current time, and a date moved by a length of time: `sets(Open, Ticket.due_at == now + hours(4))`,
+  `sets(Renew, Subscription.ends_on == Subscription.ends_on + days(30))`,
+  `sets(Bill, Invoice.due_on == Subscription.ends_on - days(14))`. The lengths are `days(n)`, `hours(n)` and
+  `minutes(n)`, and `.when(Cond)` picks one per row. The generated functions of all three languages take the current
+  time and calculate the date themselves. `check` and `verify` turn the lengths of the dates that rules read into marks of their clock, and
+  `verify` prints which: `clock: 4 hours = 1 mark, 8 hours = 2 marks`. Two warnings say where the clock says less than the
+  model: `ClockTooShort`, and `MovedDateOrderOnly` where the lengths lie too far apart to keep their ratio
+  ([Dates and lengths of time](docs/language-reference.md#dates-and-lengths-of-time)).
 - A use case gets its function where a sum on the row it creates reads another sum (`total == net + tax` beside
   `grand == total + fee`), and where a condition reads a `@derived` number of a row it creates or
   changes. They were checked, and the output named the use case under `Use cases with no function`.
@@ -397,6 +405,9 @@
 
 ### Fixed
 
+- A row a use case creates holds the time of its creation in a `@default(now())` column that a rule reads as a date.
+  `check` and `verify` gave it the clock's first mark whatever the time, so `forbidden(Ticket, opened_at < due_at)`
+  and the like got a wrong verdict. The generated function writes the current time there, and takes it as an argument.
 - The Rust and Go code of a use case with `creates(X, Row).many()` that adds up a total on its parent row compiles
   when the call runs from one state of a row it reads, as an order on a show that is on sale. The use case wrote
   the total onto the outcome and not onto the case inside it.

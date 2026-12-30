@@ -30,7 +30,8 @@ use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey}
 use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
-use super::actions::reads_a_mark;
+use super::actions::{date_marks, reads_a_mark};
+use super::dates::moved;
 use super::ir::{
     AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
     ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
@@ -770,6 +771,9 @@ pub struct Traces {
     pub refused_patterns: usize,
     /// What the traces leave out: each use case with no function, and a tick no function reads.
     pub left_out: Vec<String>,
+    /// The use cases with a move to a date that the code does not make: the marks of the clock
+    /// stand for another there.
+    pub unfit: Vec<String>,
     /// Whether every cone's BFS ended below the cap.
     pub complete: bool,
     /// The use cases whose cone's BFS stopped at the cap.
@@ -861,6 +865,8 @@ struct Rules<'a, 'c> {
     ticks: BTreeSet<ActId>,
     /// The refusals left out, by call and state, so that each counts once.
     untried: RefCell<Vec<HashSet<UntriedCall>>>,
+    /// The actions with a move the generated code does not make ([`Cx::dates_fit`]).
+    unfit: RefCell<BTreeSet<String>>,
 }
 
 /// A refusal left out: its action, its binding, and the state.
@@ -873,6 +879,15 @@ impl CallRules for Rules<'_, '_> {
 
     fn covers(&self, act: ActId) -> bool {
         self.covers.contains(&act)
+    }
+
+    fn makes(&self, act: ActId, params: &[u8], pre: &StateSlice, post: &StateSlice) -> bool {
+        let makes = self.cx.dates_fit(act, params, pre, post);
+        if !makes {
+            let mut out = self.unfit.borrow_mut();
+            out.insert(self.cx.ts.actions()[act.index()].name.clone());
+        }
+        makes
     }
 
     fn also_reads(&self, act: ActId) -> Vec<(VarId, u8)> {
@@ -897,12 +912,8 @@ impl CallRules for Rules<'_, '_> {
         state: &StateSlice,
         moves: &dyn Fn(&[u8]) -> bool,
     ) -> Vec<Box<[u8]>> {
-        (self.cx).refused_bindings(act, state, moves, &mut |capped, params| {
-            self.untried.borrow_mut()[usize::from(capped)].insert((
-                act,
-                params.into(),
-                state.to_owned(),
-            ));
+        (self.cx).refused_bindings(act, state, moves, &mut |why, params| {
+            self.untried.borrow_mut()[why as usize].insert((act, params.into(), state.to_owned()));
         })
     }
 }
@@ -1231,7 +1242,9 @@ fn least_range(model: &SemanticModel, rows: &Bounds) -> u8 {
         let mut count = (0, 0);
         for d in built.diags.iter().chain(&built.selection.deferred) {
             match d.diag {
-                StateDiag::IntLiteralOutOfBounds { .. } => count.0 += 1,
+                StateDiag::IntLiteralOutOfBounds { .. } | StateDiag::ClockTooShort { .. } => {
+                    count.0 += 1;
+                }
                 StateDiag::RangeNotExplored {
                     left_out: RangeLeftOut::All,
                     ..
@@ -1274,7 +1287,8 @@ fn traces_at(
         cx,
         covers: BTreeSet::new(),
         ticks: BTreeSet::new(),
-        untried: RefCell::new(vec![HashSet::new(), HashSet::new()]),
+        untried: RefCell::new(vec![HashSet::new(); 3]),
+        unfit: RefCell::default(),
     };
     let mut left_out = BTreeSet::new();
     for (act, action) in ts.action_ids().zip(ts.actions()) {
@@ -1307,6 +1321,7 @@ fn traces_at(
         patterns: walk.ran,
         refused_patterns: walk.refused,
         left_out: left_out.into_iter().collect(),
+        unfit: rules.unfit.borrow().iter().cloned().collect(),
         complete: capped.is_empty(),
         capped: capped.into_iter().map(str::to_string).collect(),
         cones: cones.cones().len(),
@@ -1321,8 +1336,9 @@ fn traces_at(
     out.untried = {
         let untried = rules.untried.borrow();
         Untried {
-            capped: untried[1].len(),
-            past_ceiling: untried[0].len(),
+            capped: untried[LeftOut::Capped as usize].len(),
+            past_ceiling: untried[LeftOut::PastCeiling as usize].len(),
+            past_clock: untried[LeftOut::PastClock as usize].len(),
         }
     };
     let absent_id = absent_number(port);
@@ -1903,6 +1919,139 @@ impl<'a> Cx<'a> {
         Some(mark_text(self.domain, ty, eval::now(self.ts, state)?))
     }
 
+    /// Whether the dates the function writes in this move are those of the marks it leaves
+    /// ([`Calendar`]). Marks that keep only the order of the lengths of time say of two dates that
+    /// they are the same, or how far apart they are, where they need not be: `days(1)` twice is
+    /// the mark of `days(30)` once. Of two `.when` lines that hold together the function takes
+    /// the first.
+    ///
+    /// [`Calendar`]: super::ir::Calendar
+    fn dates_fit(&self, act: ActId, params: &[u8], pre: &StateSlice, post: &StateSlice) -> bool {
+        let action = &self.ts.actions()[act.index()];
+        if !(self.domain.fns.iter()).any(|f| f.action == action.name && !f.dates.is_empty()) {
+            return true;
+        }
+        let Some(f) = self.function(&action.name, params, pre, post) else {
+            return true;
+        };
+        let mut rows = self.rows(f, action, params, pre);
+        for (i, input) in f.inputs.iter().enumerate() {
+            if input.clock {
+                rows.give(i, eval::now(self.ts, pre).map(Given::Number));
+            } else if let Some(given) = self.left_in(f, i, action, params, post) {
+                rows.give(i, Some(given));
+            }
+        }
+        f.outputs.iter().all(|o| {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                return true;
+            };
+            fields.iter().all(|(target, assigned)| {
+                let Assigned::Local { name, .. } = assigned else {
+                    return true;
+                };
+                let Some(d) = f.dates.iter().find(|d| d.name == *name) else {
+                    return true;
+                };
+                let e = action.params[o.param].entity;
+                let Some(var) = column_var(self.ts, &self.ts.entity(e).id, &target.wire) else {
+                    return true;
+                };
+                let left = post.get(self.ts, var, usize::from(params[o.param]));
+                let left = match self.ts.var(var).domain.number(left) {
+                    Some(n) => Some(n),
+                    None if left == Value::NULL => None,
+                    // Of a column that no rule reads as a date the system holds no mark.
+                    None => return true,
+                };
+                let Some((line, from)) = rows.date(d) else {
+                    return true;
+                };
+                let calendar = &self.domain.calendar;
+                match (from, left) {
+                    (Some(from), Some(left)) => {
+                        calendar.minutes(from) + line.minutes == calendar.minutes(left)
+                    }
+                    (from, left) => from.is_none() == left.is_none(),
+                }
+            })
+        })
+    }
+
+    /// The number or the value the move leaves in the column that input `i` of `f` gives.
+    fn left_in(
+        &self,
+        f: &FnDecl,
+        i: usize,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        post: &StateSlice,
+    ) -> Option<Given> {
+        f.outputs.iter().find_map(|o| {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                return None;
+            };
+            let (target, _) = fields
+                .iter()
+                .find(|(_, a)| matches!(a, Assigned::Input { input, .. } if *input == i))?;
+            let entity = &self.ts.entity(action.params[o.param].entity).id;
+            let var = column_var(self.ts, entity, &target.wire)?;
+            let value = post.get(self.ts, var, usize::from(params[o.param]));
+            let domain = &self.ts.var(var).domain;
+            if value == Value::NULL && domain.has_null() {
+                return Some(Given::Null);
+            }
+            if let Some(n) = domain.number(value) {
+                return Some(Given::Number(n));
+            }
+            match domain {
+                Domain::Bool | Domain::NullableBool => domain.truth(value).map(Given::Bool),
+                _ => domain.name(value).map(|n| Given::Text(n.to_string())),
+            }
+        })
+    }
+
+    /// Whether a date `action` writes at `params` may be one the clock of the model has no mark
+    /// for, before the first or past the last: the model refuses the call, and the code runs it.
+    fn past_the_clock(
+        &self,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> bool {
+        use rdra_ish_core::lifecycle::{At, Term};
+        fn mark(
+            cx: &Cx<'_>,
+            dates: &[(VarId, Vec<&Term>)],
+            (params, state): (&[u8], &StateSlice),
+            term: &Term,
+        ) -> Option<i64> {
+            number(term, &|leaf| match leaf {
+                Term::Int(n) => Some(*n),
+                Term::Now => eval::now(cx.ts, state),
+                Term::Slot {
+                    var,
+                    at: At::Param(p),
+                } => {
+                    let held = state.get(cx.ts, *var, usize::from(params[usize::from(*p)]));
+                    cx.ts.var(*var).domain.number(held)
+                }
+                // A date of a row the step creates.
+                Term::Slot { var, .. } => match dates.iter().find(|(v, _)| v == var)?.1[..] {
+                    [one] if one != term => mark(cx, dates, (params, state), one),
+                    _ => None,
+                },
+                _ => None,
+            })
+        }
+        let dates: Vec<_> = (action.guards.iter())
+            .filter_map(|g| date_marks(self.model, self.ts, g))
+            .collect();
+        let marks = 0..=i64::from(self.ts.bounds.int_max);
+        (dates.iter().flat_map(|(_, lines)| lines))
+            .any(|t| mark(self, &dates, (params, state), t).is_some_and(|n| !marks.contains(&n)))
+    }
+
     /// The value of input `i`: the current time, the id of the row it creates, or what the move left in the
     /// column it writes.
     fn input_value(
@@ -2431,14 +2580,15 @@ impl<'a> Cx<'a> {
     /// The bindings of `act` the model refuses in `state`: each binding of its params to rows
     /// (a created row on the lowest free slot, as BFS binds it, and never when there is none)
     /// that no move runs (`moves`). Those the traces do not try go to `untried` instead: every
-    /// one of an action whose bindings pass `BINDINGS`, and those only a ceiling refuses. A
+    /// one of an action whose bindings pass `BINDINGS`, and those only a ceiling or the end of the
+    /// clock refuses. A
     /// further row of a call that is over is left out: no service gets that call.
     fn refused_bindings(
         &self,
         act: ActId,
         state: &StateSlice,
         moves: &dyn Fn(&[u8]) -> bool,
-        untried: &mut dyn FnMut(bool, &[u8]),
+        untried: &mut dyn FnMut(LeftOut, &[u8]),
     ) -> Vec<Box<[u8]>> {
         let ts = self.ts;
         let action = &ts.actions()[act.index()];
@@ -2485,11 +2635,17 @@ impl<'a> Cx<'a> {
             }
             // Past the top the model was checked at, a raised ceiling runs the addition: the
             // model's refusal is no refusal of the code.
-            if capped || self.past_raised_ceiling(action, params, state) {
-                untried(capped, params);
-                return false;
-            }
-            !self.past_its_call(act, params, state)
+            let why = if capped {
+                LeftOut::Capped
+            } else if self.past_raised_ceiling(action, params, state) {
+                LeftOut::PastCeiling
+            } else if self.past_the_clock(action, params, state) {
+                LeftOut::PastClock
+            } else {
+                return !self.past_its_call(act, params, state);
+            };
+            untried(why, params);
+            false
         });
         bindings.into_iter().map(Vec::into).collect()
     }
@@ -2994,7 +3150,9 @@ impl<'a> Cx<'a> {
             (entity, usize::from(params[p]))
         });
         let elems = f.elems.iter().map(|x| x.entity.clone()).collect();
-        Rows::new(self.ts, self.model, state, bound.collect(), elems).calculating(&f.locals)
+        Rows::new(self.ts, self.model, state, bound.collect(), elems)
+            .calculating(&f.locals)
+            .dating(&f.dates)
     }
 
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
@@ -3355,6 +3513,17 @@ pub struct Untried {
     /// `[code.ceilings]` raises, or whose `@range` goes on: the code runs it, so it is no refusal to try, and `total`
     /// leaves it out.
     pub past_ceiling: usize,
+    /// A call the model refuses since a date it writes is before the first mark of the clock or
+    /// past the last: no refusal of the code either.
+    pub past_clock: usize,
+}
+
+/// Why the traces do not try a refusal of the model ([`Untried`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftOut {
+    PastCeiling,
+    Capped,
+    PastClock,
 }
 
 impl Untried {
@@ -3456,22 +3625,16 @@ fn is_time(domain: &DomainModel, ty: &FieldType) -> bool {
     matches!(domain.scalar(ty), Some(Scalar::Date | Scalar::DateTime))
 }
 
-/// The date that stands for mark `n` of the model's clock in the traces: day `n` after
-/// 2026-01-01, so that the dates are in the order of the marks.
+/// The date that stands for mark `n` of the model's clock in the traces ([`Calendar`]): day `n`
+/// after 2026-01-01 in a model that writes no length of time.
+///
+/// [`Calendar`]: super::ir::Calendar
 pub(super) fn mark_text(domain: &DomainModel, ty: &FieldType, n: i64) -> String {
-    let (mut month, mut day) = (1, n + 1);
-    for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
-        if day <= days {
-            break;
-        }
-        day -= days;
-        month += 1;
-    }
-    let date = format!("2026-{month:02}-{day:02}");
-    match domain.scalar(ty) {
-        Some(Scalar::DateTime) => format!("{date}T00:00:00Z"),
-        _ => date,
-    }
+    let start = match domain.scalar(ty) {
+        Some(Scalar::DateTime) => "2026-01-01T00:00:00Z",
+        _ => "2026-01-01",
+    };
+    moved(start, domain.calendar.minutes(n)).unwrap_or_else(|| start.to_string())
 }
 
 fn slot8(s: usize) -> u8 {

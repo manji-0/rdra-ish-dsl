@@ -6,9 +6,10 @@ use std::collections::HashSet;
 
 use crate::analysis::applied_bodies;
 use crate::model::{
-    CheckExpr, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs, CrossEntityCondition,
-    DeclaredIndex, DerivedExpr, EffectValue, EntityCondition, EntityKey, EntityRule, PeerColumn,
-    SemanticModel, SetValue, TemporalExpr, TemporalRhs,
+    CheckExpr, ClockMarks, CmpRhs, ColumnEffect, ColumnType, ComparisonProp, ConditionKey,
+    CrossCmpRhs, CrossEntityCondition, DeclaredIndex, DerivedExpr, Duration, EffectValue,
+    EntityCondition, EntityKey, EntityRule, PeerColumn, SemanticModel, SetValue, TemporalExpr,
+    TemporalRhs, TimeBase,
 };
 
 /// The conditions of every `.when(Cond)` guard, on a `transitions` arm, a `chooses` value or a
@@ -32,7 +33,24 @@ pub(super) struct Named {
     pub reads_now: bool,
 }
 
+impl SemanticModel {
+    /// The marks of the model's lengths of time ([`Named::clock`]).
+    pub fn clock_marks(&self) -> Option<ClockMarks> {
+        Named::collect(self).clock(self)
+    }
+}
+
 impl Named {
+    /// The marks of the lengths of time that move a date which something reads as a date; `None`
+    /// where none does. The other dates have no value in the lifecycle, so their lengths do not
+    /// blur the marks of these.
+    pub fn clock(&self, model: &SemanticModel) -> Option<ClockMarks> {
+        let read = |ce: &&ColumnEffect| self.numeric.contains(&(ce.entity, ce.column.clone()));
+        let lengths = (model.column_effects.iter().filter(read))
+            .filter_map(|ce| ce.value.shift().map(Duration::minutes));
+        ClockMarks::of(lengths.collect())
+    }
+
     pub fn collect(model: &SemanticModel) -> Self {
         let mut n = Named::default();
         for ce in &model.column_effects {
@@ -45,6 +63,31 @@ impl Named {
                     }
                 }
                 SetValue::Add(_) => n.typed(model, ce.entity, &ce.column),
+                // A date from the clock names no number: a column that rules only compare with
+                // `null` stays null or present, and needs no clock. One that is never null has
+                // no var then, so lines with conditions, or that clash, name it.
+                SetValue::Time {
+                    base: TimeBase::Now,
+                    ..
+                } => {
+                    let columns = &model.entities[ce.entity].columns;
+                    let nullable = (columns.iter()).any(|c| c.name == ce.column && c.is_nullable);
+                    let line = |l: &&ColumnEffect| {
+                        (l.origin, l.entity) == (ce.origin, ce.entity) && l.column == ce.column
+                    };
+                    let lines = model.column_effects.iter().filter(line).count();
+                    if !nullable && (ce.guard.is_some() || lines > 1) {
+                        n.typed(model, ce.entity, &ce.column);
+                    } else {
+                        n.name(ce.entity, &ce.column);
+                    }
+                }
+                SetValue::Time { .. } => {
+                    n.typed(model, ce.entity, &ce.column);
+                    for source in ce.value.sources() {
+                        n.typed(model, source.entity, &source.column);
+                    }
+                }
             }
         }
         let local = model
@@ -159,6 +202,8 @@ impl Named {
             }
         }
         n.unique_sets(model);
+        n.reads_now |= (model.column_effects.iter())
+            .any(|ce| ce.value.reads_now() && n.numeric.contains(&(ce.entity, ce.column.clone())));
         n
     }
 

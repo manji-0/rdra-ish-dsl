@@ -1,7 +1,9 @@
 //! The language-neutral domain model the printers print. Every choice (a name, a type, an
 //! obligation) is made here once, so the three languages agree.
 
-use rdra_ish_core::model::{DerivedExpr, Sensitivity, TextFormat, TypeDetail, ULID_LENGTH};
+use rdra_ish_core::model::{
+    ClockMarks, DerivedExpr, Sensitivity, TextFormat, TypeDetail, ULID_LENGTH,
+};
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::limit::{email_domain, LARGEST_INT};
@@ -419,6 +421,8 @@ pub struct DomainModel {
     pub sums: Vec<SumDecl>,
     pub events: Vec<EventDecl>,
     pub fns: Vec<FnDecl>,
+    /// The dates of the clock's marks in the traces and the generated tests.
+    pub calendar: Calendar,
     /// The columns creating functions fill and no line of the model gives a value.
     pub unstated: Vec<UnstatedColumn>,
     pub keys: Vec<KeyDecl>,
@@ -493,6 +497,9 @@ pub struct FnDecl {
     /// The numbers it calculates, each after those it reads: once the conditions hold, or where
     /// a condition reads one, before that condition ([`FnDecl::steps`]).
     pub locals: Vec<Local>,
+    /// The dates it computes, each after those it reads: like a number, right before the first
+    /// condition that reads it, or after the last.
+    pub dates: Vec<DateLocal>,
     pub outputs: Vec<RowOut>,
     /// The event types the use case raises.
     pub raises: Vec<RaisedEvent>,
@@ -531,6 +538,7 @@ pub fn copies_local(f: &FnDecl, name: &str) -> bool {
 pub enum Step<'f> {
     Condition(&'f CondGuard),
     Local(&'f Local),
+    Date(&'f DateLocal),
 }
 
 impl FnDecl {
@@ -539,6 +547,7 @@ impl FnDecl {
     pub fn steps(&self) -> Vec<Step<'_>> {
         let mut out = Vec::new();
         let mut done = vec![false; self.locals.len()];
+        let mut dated = 0;
         for c in &self.conditions {
             let mut needed: Vec<bool> = (self.locals.iter())
                 .map(|l| c.expr.reads_local(&l.name))
@@ -556,10 +565,16 @@ impl FnDecl {
                     out.push(Step::Local(l));
                 }
             }
+            let read = (self.dates.iter()).rposition(|d| c.expr.reads_local(&d.name));
+            if let Some(last) = read.filter(|last| *last >= dated) {
+                out.extend(self.dates[dated..=last].iter().map(Step::Date));
+                dated = last + 1;
+            }
             out.push(Step::Condition(c));
         }
         let rest = self.locals.iter().zip(done).filter(|(_, done)| !done);
         out.extend(rest.map(|(l, _)| Step::Local(l)));
+        out.extend(self.dates[dated..].iter().map(Step::Date));
         out
     }
 
@@ -576,7 +591,7 @@ impl FnDecl {
         }
     }
 
-    /// The conditions that read its value input `i`, or a number it calculates from it.
+    /// The conditions that read its value input `i`, or a number or a date it calculates from it.
     pub fn conditions_on(&self, i: usize) -> impl Iterator<Item = &CondGuard> {
         let mut from: Vec<&str> = Vec::new();
         for l in &self.locals {
@@ -586,6 +601,15 @@ impl FnDecl {
             };
             if reads(&l.left) || reads(&l.right) {
                 from.push(&l.name);
+            }
+        }
+        for d in &self.dates {
+            let mut bases = d.lines.iter().filter_map(|l| l.base.as_ref());
+            if bases.any(|o| {
+                o.reads_input(i)
+                    || matches!(o, Operand::Local { name, .. } if from.contains(&name.as_str()))
+            }) {
+                from.push(&d.name);
             }
         }
         (self.conditions.iter())
@@ -606,12 +630,10 @@ pub struct Chosen {
 }
 
 impl FnDecl {
-    /// The input the conditions read as the current time.
+    /// The input that is the current time, which its conditions compare with and its dates count
+    /// from.
     pub fn clock(&self) -> Option<usize> {
-        (self.conditions.iter())
-            .flat_map(|c| c.expr.time_cmps())
-            .map(|(_, now)| now)
-            .next()
+        self.inputs.iter().position(|i| i.clock)
     }
 
     /// The dispatcher's argument that takes the choice `c`: `<row>_to` for the state tag,
@@ -760,6 +782,8 @@ pub struct FnInput {
     /// The marks of the model's clock a Date or DateTime stands for in the traces: those the
     /// use case writes, or every mark for the current time. Empty for any other input.
     pub marks: Vec<i64>,
+    /// Whether it is the current time ([`FnDecl::clock`]).
+    pub clock: bool,
     /// What every column the function writes it to takes.
     pub limit: Option<Limit>,
     /// The values the use case's `chooses(UC, E.column, value)` lines offer: a condition refuses
@@ -1122,6 +1146,127 @@ impl Local {
 
     pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
         self.left.reads_row(r) || self.right.reads_row(r)
+    }
+}
+
+/// A date the function computes before it builds its result: `sets(UC, E.due == now + days(14))`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DateLocal {
+    /// snake_case.
+    pub name: String,
+    /// `Date` or `DateTime`.
+    pub ty: Scalar,
+    pub nullable: bool,
+    /// The first one whose condition holds gives the date. The last has none: a condition of the
+    /// function refuses a call that none takes.
+    pub lines: Vec<DateLine>,
+    /// What the caller is told where the date leaves the years 1 to 9999.
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DateLine {
+    pub when: Option<Expr>,
+    /// The date it moves; `None` for null.
+    pub base: Option<Operand>,
+    /// What it adds, in minutes: whole days for a `Date`, below 0 for one it takes away.
+    pub minutes: i64,
+    /// The same in marks of the model's clock.
+    pub marks: i64,
+}
+
+impl DateLocal {
+    /// Whether a line moves its date by some time, which can leave the years a date holds.
+    pub fn moves(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.base.is_some() && l.minutes != 0)
+    }
+
+    pub fn operand(&self) -> Operand {
+        Operand::Local {
+            name: self.name.clone(),
+            nullable: self.nullable,
+            ty: self.ty,
+        }
+    }
+
+    pub(in crate::codegen) fn reads_row(&self, r: usize) -> bool {
+        (self.lines.iter()).any(|l| {
+            l.base.as_ref().is_some_and(|o| o.reads_row(r))
+                || l.when.as_ref().is_some_and(|e| e.reads_row(r))
+        })
+    }
+}
+
+/// The minutes after the start of 2026 that a mark of the model's clock stands for in the traces
+/// and the generated tests: in the order of the marks, and as far apart as the lengths of time
+/// the model writes, as far as the marks keep them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Calendar {
+    /// The minutes of one mark past `lengths`.
+    mark: i64,
+    /// The minutes of mark 1, 2 and so on, where the marks keep only the order of the lengths.
+    lengths: Vec<i64>,
+}
+
+impl Default for Calendar {
+    fn default() -> Self {
+        Calendar {
+            mark: Self::DAY,
+            lengths: Vec::new(),
+        }
+    }
+}
+
+impl Calendar {
+    const DAY: i64 = 24 * 60;
+
+    /// `whole_days` where a `Date` is on the clock, which holds no time of day.
+    pub fn of(clock: Option<&ClockMarks>, whole_days: bool) -> Self {
+        let Some(clock) = clock else {
+            return Self::default();
+        };
+        let calendar = match clock.exact() {
+            Some(mark) => Calendar {
+                mark,
+                lengths: Vec::new(),
+            },
+            None => Calendar {
+                mark: Self::DAY,
+                lengths: clock.table().map(|(minutes, _)| minutes).collect(),
+            },
+        };
+        let days = (calendar.lengths.iter())
+            .chain([&calendar.mark])
+            .all(|m| m % Self::DAY == 0);
+        if whole_days && !days {
+            return Self::default();
+        }
+        calendar
+    }
+
+    /// How much of the text of a time the generated tests compare for its order: the day, which a
+    /// `Date` and a `DateTime` both begin with, or the whole of it where a mark is less than one.
+    pub fn day_width(&self) -> usize {
+        let days = (self.lengths.iter())
+            .chain([&self.mark])
+            .all(|m| m % Self::DAY == 0);
+        if days {
+            10
+        } else {
+            20
+        }
+    }
+
+    /// The minutes of mark `n`.
+    pub fn minutes(&self, n: i64) -> i64 {
+        let known = i64::try_from(self.lengths.len()).unwrap_or(i64::MAX);
+        match usize::try_from(n - 1) {
+            Ok(at) if at < self.lengths.len() => self.lengths[at],
+            Ok(_) => self.lengths.last().unwrap_or(&0) + (n - known) * self.mark,
+            Err(_) => 0,
+        }
     }
 }
 
@@ -1804,7 +1949,8 @@ pub enum Assigned {
         param: usize,
         column: String,
     },
-    /// A `@derived` number or a copy of one, which a [`Local`] holds.
+    /// A `@derived` number or a copy of one, which a [`Local`] holds, or a date, which a
+    /// [`DateLocal`] does.
     Local {
         name: String,
         nullable: bool,
@@ -2018,6 +2164,12 @@ impl DomainModel {
         !self.marks.is_empty() || !self.events.is_empty()
     }
 
+    /// Whether a function moves a date by some time.
+    pub fn moves_dates(&self) -> bool {
+        let mut dates = self.fns.iter().flat_map(|f| &f.dates);
+        dates.any(DateLocal::moves)
+    }
+
     /// Whether a function takes the current time.
     pub fn reads_clock(&self) -> bool {
         self.fns.iter().any(|f| f.clock().is_some())
@@ -2146,7 +2298,8 @@ impl DomainModel {
     /// check, a nullable column read as present, or a second lifecycle column in no `from`
     /// state of its arms.
     pub fn invalid_argument_possible(&self, f: &FnDecl) -> bool {
-        if !f.checks.is_empty() || !f.locals.is_empty() {
+        let moves = f.dates.iter().any(DateLocal::moves);
+        if !f.checks.is_empty() || !f.locals.is_empty() || moves {
             return true;
         }
         f.outputs.iter().any(|o| match &o.kind {

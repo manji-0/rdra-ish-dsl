@@ -668,10 +668,10 @@ function $confHttpWords(text: string, parts: number): readonly string[] {
   return words.length <= parts ? words : [...words.slice(0, parts - 1), words.slice(parts - 1).join(" ")];
 }
 
-/** `text` with its times: `{{d:3}}` is the date three days after `now`, `{{dt:3}}` the time then. */
+/** `text` with its times: `{{d:3}}` is the date three days after `now`, `{{dt:3}}` the time then, `{{m:3}}` the time three minutes after `now`. */
 function $confHttpTimes(text: string, now: number): string {
-  return text.replace(/\{\{(dt?):(-?[0-9]+)\}\}/g, (_, kind: string, days: string) => {
-    const time = $confHttpTime(now + 86_400 * globalThis.Number(days));
+  return text.replace(/\{\{(dt?|m):(-?[0-9]+)\}\}/g, (_, kind: string, count: string) => {
+    const time = $confHttpTime(now + (kind === "m" ? 60 : 86_400) * globalThis.Number(count));
     return kind === "d" ? time.slice(0, 10) : time;
   });
 }

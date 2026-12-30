@@ -24,7 +24,7 @@ use super::types::{
     VarDecl, VarId, VarKind,
 };
 use super::{Built, Scope, TransitionSystem};
-use crate::model::{ConditionKey, EntityKey, FkId, SemanticModel, UseCaseKey};
+use crate::model::{ClockMarks, ConditionKey, EntityKey, FkId, SemanticModel, UseCaseKey};
 use naming::Named;
 
 pub(super) fn build(
@@ -52,6 +52,8 @@ struct Builder<'m> {
     model: &'m SemanticModel,
     bounds: Bounds,
     named: Named,
+    /// The marks of the lengths of time that move a tracked date.
+    clock: Option<ClockMarks>,
     ts: TransitionSystem,
     ent_of: HashMap<EntityKey, EntId>,
     col_var: HashMap<(EntId, String), VarId>,
@@ -92,10 +94,12 @@ struct Builder<'m> {
 
 impl<'m> Builder<'m> {
     fn new(model: &'m SemanticModel, bounds: Bounds) -> Self {
+        let named = Named::collect(model);
         Builder {
             model,
             bounds: bounds.clone(),
-            named: Named::collect(model),
+            clock: named.clock(model),
+            named,
             ts: TransitionSystem::empty(bounds),
             ent_of: HashMap::new(),
             col_var: HashMap::new(),

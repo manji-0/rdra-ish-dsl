@@ -54,6 +54,8 @@ pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
         | StateDiag::OffsetOnCreatedRow { .. }
         | StateDiag::StartOutsideRange { .. }
         | StateDiag::RangeNotExplored { .. }
+        | StateDiag::ClockTooShort { .. }
+        | StateDiag::MovedDateOrderOnly { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::DerivedColumnRead { .. }
         | StateDiag::UnjoinedGuardRead { .. }

@@ -1,0 +1,49 @@
+// `sets` that move a date by days, where the clock keeps only the order of the lengths: from the
+// clock, from the column itself where it may be null, and from another column, and a line that
+// clears it (codegen_builds.rs, codegen_differential.rs, codegen_pbt.rs, codegen_pbt_go.rs,
+// codegen_pbt_rust.rs, codegen_replay.rs).
+entity Subscription "Subscription" {
+  id: Int @pk
+  started_on: Date @default(now())
+  trial_ends_on: Date
+  ends_on: Date @null
+  notice_on: Date @null
+  yearly: Bool
+  status: Enum(active, ended) @default(active)
+}
+
+usecase Start "Start"
+creates(Start, Subscription)
+chooses(Start, Subscription.yearly)
+sets(Start, Subscription.trial_ends_on == now + days(14))
+sets(Start, Subscription.ends_on == now + days(30))
+
+usecase Renew "Renew"
+updates(Renew, Subscription)
+sets(Renew, Subscription.ends_on == Subscription.ends_on + days(365)).when(Yearly)
+sets(Renew, Subscription.ends_on == Subscription.ends_on + days(30)).when(Monthly)
+
+usecase Notify "Notify"
+updates(Notify, Subscription)
+applies_to(Active, Notify)
+sets(Notify, Subscription.notice_on == Subscription.ends_on - days(14))
+
+usecase Cancel "Cancel"
+updates(Cancel, Subscription)
+transitions(Cancel, Subscription.status, active -> ended)
+sets(Cancel, Subscription.ends_on == null)
+
+usecase End "End"
+updates(End, Subscription)
+transitions(End, Subscription.status, active -> ended).when(Over)
+
+condition Yearly "The subscription renews by the year"
+holds(Yearly, Subscription.yearly == true, Subscription.status == active)
+condition Monthly "The subscription renews by the month"
+holds(Monthly, Subscription.yearly == false, Subscription.status == active)
+condition Active "The subscription runs"
+holds(Active, Subscription.status == active)
+condition Over "The term is over"
+holds(Over, Subscription.ends_on <= now)
+
+forbidden(Subscription, trial_ends_on <= started_on)

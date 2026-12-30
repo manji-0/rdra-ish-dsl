@@ -12,7 +12,8 @@ use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
 use crate::codegen::ir::{
-    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Local, Operand, Scalar, TimeOperand,
+    Addend, Amount, ArgCheck, CmpOp, DateLine, DateLocal, Expr, FieldType, FnDecl, Local, Operand,
+    Scalar, TimeOperand,
 };
 
 /// The var of `entity.column` in `ts`.
@@ -64,6 +65,7 @@ pub struct Rows<'a> {
     inputs: BTreeMap<usize, Given>,
     /// The numbers the function calculates.
     locals: Vec<Local>,
+    dates: Vec<DateLocal>,
 }
 
 /// `left op right`, as the lifecycle calculates it.
@@ -93,6 +95,7 @@ impl<'a> Rows<'a> {
             env: RefCell::new(vec![0; n]),
             inputs: BTreeMap::new(),
             locals: Vec::new(),
+            dates: Vec::new(),
         }
     }
 
@@ -100,6 +103,31 @@ impl<'a> Rows<'a> {
     pub fn calculating(mut self, locals: &[Local]) -> Self {
         self.locals = locals.to_vec();
         self
+    }
+
+    /// Has them read the dates `dates` compute.
+    pub fn dating(mut self, dates: &[DateLocal]) -> Self {
+        self.dates = dates.to_vec();
+        self
+    }
+
+    /// The line of `d` that gives the date, and the mark of the clock it moves: `None` in it for
+    /// null. `None` when the state does not tell.
+    pub fn date<'d>(&self, d: &'d DateLocal) -> Option<(&'d DateLine, Option<i64>)> {
+        for line in &d.lines {
+            if line
+                .when
+                .as_ref()
+                .is_none_or(|e| self.eval(e) == Some(true))
+            {
+                let base = line.base.as_ref().map(|o| self.number(o));
+                return Some((line, base.unwrap_or(Some(None))?));
+            }
+            if (line.when.as_ref()).is_some_and(|e| self.eval(e).is_none()) {
+                return None;
+            }
+        }
+        None
     }
 
     /// Has the conditions read `value` for input `i`; for no value, as one they do not know.
@@ -383,6 +411,10 @@ impl<'a> Rows<'a> {
     /// The number the function calculates as `name`. The model's numbers are whole, so none is
     /// rounded.
     fn local(&self, name: &str) -> Option<Option<i64>> {
+        if let Some(d) = self.dates.iter().find(|d| d.name == name) {
+            let (line, mark) = self.date(d)?;
+            return Some(mark.map(|n| n + line.marks));
+        }
         let l = self.locals.iter().find(|l| l.name == name)?;
         let (left, right) = (self.number(&l.left)?, self.number(&l.right)?);
         Some(left.zip(right).map(|(a, b)| calculate(l.op, a, b)))

@@ -2366,6 +2366,13 @@ impl Reader<'_> {
         let mut writes: BTreeMap<(usize, usize), Vec<Choice>> = BTreeMap::new();
         let mut sets: BTreeMap<(usize, usize), Vec<bool>> = BTreeMap::new();
         let in_step = |k: EntityKey| ws.iter().any(|(e, _)| *e == k);
+        let dated = |ce: &&crate::model::ColumnEffect| matches!(ce.value, SetValue::Time { .. });
+        if (m.column_effects.iter())
+            .filter(dated)
+            .any(|ce| ce.origin == uc)
+        {
+            return out("a sets of a date from the clock");
+        }
         for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
             let SetValue::Value(v) = &ce.value else {
                 continue;

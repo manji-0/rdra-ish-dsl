@@ -12,6 +12,7 @@ mod actions;
 pub mod adapter;
 pub mod api_ir;
 pub mod conformance;
+mod dates;
 pub mod dto;
 mod go;
 pub mod go_pbt;
@@ -648,6 +649,13 @@ fn conformance_lines(
         lines.push(format!(
             "Left out, a use case with no function or a tick: {}.",
             t.left_out.join(", ")
+        ));
+    }
+    if !t.unfit.is_empty() {
+        lines.push("Left out, moves whose dates the lengths of time do not give, since the marks of the clock".to_string());
+        lines.push(format!(
+            "keep only the order of the lengths, or where two `.when` lines hold: {}.",
+            t.unfit.join(", ")
         ));
     }
     if !decl.unchecked.is_empty() {

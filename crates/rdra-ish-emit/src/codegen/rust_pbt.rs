@@ -93,7 +93,7 @@ pub fn generate(
     print_pbt_port(port, &mut out);
     print_watched(port, &mut out);
     print_actions(domain, port, &skip, &mut out);
-    out.push_str(RUNTIME);
+    out.push_str(&RUNTIME.replace("@DAY", &domain.calendar.day_width().to_string()));
     Ok(super::ts_pbt::Pbt {
         text: out,
         left_out: left_out
@@ -1378,7 +1378,7 @@ impl PbtClock {
 
     /// The day of a time as the traces spell it.
     fn day(time: &str) -> &str {
-        time.get(..10).unwrap_or(time)
+        time.get(..@DAY).unwrap_or(time)
     }
 
     /// Sets `calls` to one day: the latest of the last one and theirs.

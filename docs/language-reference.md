@@ -486,8 +486,8 @@ condition DisasterArea "A disaster-area survey"
 holds(DisasterArea, Extension.reason == disaster_area)
 condition ExpertInquiry "An expert inquiry"
 holds(ExpertInquiry, Extension.reason == expert_inquiry)
-sets(ExtendPeriod, Extension.due_on == 2).when(DisasterArea)
-sets(ExtendPeriod, Extension.due_on == 3).when(ExpertInquiry)
+sets(ExtendPeriod, Extension.due_on == now + days(60)).when(DisasterArea)
+sets(ExtendPeriod, Extension.due_on == now + days(90)).when(ExpertInquiry)
 
 timer PaymentDeadline "Payment deadline"
 triggers(PaymentDeadline, FlagOverdue)
@@ -496,17 +496,16 @@ condition DeadlinePassed "The extended deadline has come"
 holds(DeadlinePassed, Extension.due_on <= now)
 transitions(FlagOverdue, Claim.period, extended -> overdue).when(DeadlinePassed)
 
-invariant(Extension).when(reason == expert_inquiry).then(due_on == 3)
 forbidden(Claim, Extension, Claim.period == overdue, Extension.due_on > now).along(Extension, Claim)
 ```
 
-- Each `sets(..).when(..)` reads the reason the actor picked on the created row. The `invariant`
-  fails if the expert inquiry's line sets another mark.
+- Each `sets(..).when(..)` reads the reason the actor picked on the created row.
 - `.when(DeadlinePassed)` reads the claim's extension through the `relate`. Without it the
   `forbidden` fails: the timer flags a claim before its deadline.
 - The clock counts marks, not days. `now` starts at 0 and ticks to the top of the Int range
-  (`0..5` by default), shared by every row. Pick marks that keep the periods' order (60 days is
-  2, 90 is 3). The checks say which deadline comes first and that nothing passes it early.
+  (`0..5` by default), shared by every row. Here 60 days is 2 marks and 90 is 3
+  ([Dates and lengths of time](#dates-and-lengths-of-time)). The checks say which deadline comes first and
+  that nothing passes it early.
 
 The older form also works: one timer per period, each use case guarded by the reason. It needs
 no `Date` column, but no rule can say when the period ends.
@@ -1058,7 +1057,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@format(email)`, `@format(uuid)`, `@format(guid)`, `@format(ulid)`, `@format(base64)` | What the text of a `String` spells ([Text formats](#text-formats)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
 | `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
-| `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation. Another type is `InvalidColumnFunction`. |
+| `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation, and a date a rule reads as the time of the creation. Another type is `InvalidColumnFunction`. |
 | `@on_update(now())` | Each update writes the current date or time (`Date` / `DateTime`); the SQL export leaves it to a trigger or the application. |
 | `@generated(identity \| uuid \| ulid)` | How a key is made: `identity` (an `Int` the database numbers), `uuid` (a `String` with a random UUID), `ulid` (a `String` the application fills). A key column copies its parent column's type. `verify` takes a set with such a column as unique, unless a use case sets the column ([Unique column sets](./state-derivation.md#unique-column-sets)). A wrong type or value is `InvalidColumnFunction`. |
 | `@version` | An `Int` optimistic-lock version: each update checks it and adds 1. SQL starts it at `DEFAULT 1` unless it has a `@default`. Another type is `InvalidColumnFunction`; a second `@version`, or one on a `@derived` column, is an error. |
@@ -2142,7 +2141,8 @@ the parent.
 sets(usecase::Capture, Payment.status == captured)        // Enum: a value
 sets(usecase::Enable, Switch.enabled == true)              // Bool
 sets(usecase::Restock, Stock.stock == 3)                   // Int, Money, Decimal: a number
-sets(usecase::Issue, Coupon.expires_at == 3)               // Date, DateTime: a point on the clock
+sets(usecase::Issue, Coupon.expires_at == now + days(30))  // Date, DateTime: a length of time from now
+sets(usecase::Read, Mail.read_at == now)                   // Date, DateTime: the current time
 sets(usecase::Login, UserAccount.last_login_at == present) // @null: present
 sets(usecase::Logout, Session.token == null)               // @null: null
 sets(RegisterPermit, BusinessPermit.business_type == PermitApplication.business_type)  // a copy
@@ -2158,6 +2158,7 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 | A value name | `Enum`, variation | That value. |
 | `true` / `false` | `Bool` | That value. |
 | A number | `Int`, `Money`, `Decimal` | That value, within the Int range. |
+| `now`, `now + days(14)`, `E.column - hours(2)` | `Date`, `DateTime` | The current time, or a date moved by a length of time ([below](#dates-and-lengths-of-time)). |
 | A number | `Date`, `DateTime` | That point on the clock `now` ticks through. |
 | `present` / `null` | `@null` | Non-null, or null. |
 | `Entity.column` | A column of the same type | A copy (below). |
@@ -2166,11 +2167,10 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 
 - A storage type name (`timestamptz`) is no value: write `present` for a nullable column the
   use case fills (`PgTypeNameInSets`).
-- A date column set to a number has a deadline: `sets(Issue, Coupon.expires_at == 3)` makes
-  `expires_at < now` false until the clock passes 3, so `forbidden(Coupon, status == active,
-  expires_at < now)` reads a column a use case writes, not one no use case writes
-  (`UnwrittenConstrainedVar`). `now` is not a value; a column stamped with the current time is
-  `@null` set to `present` ([Clock](./state-derivation.md#actions)).
+- A date column set to a number has a deadline too: `sets(Issue, Coupon.expires_at == 3)` makes
+  `expires_at < now` false until the clock passes 3 ([Clock](./state-derivation.md#actions)). Such a
+  number names no date, so the generated function asks its caller for one. Write a length of time
+  where the model knows it.
 - A comparison (`Stock.stock < selling`, `Order.status != paid`) or a bare column (`status ==
   paid`) sets nothing: `SetsNoEffect`, whose hint names `drives`. A set membership is
   `EffectMembership`: a use case leaves one value.
@@ -2206,6 +2206,43 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 
 On a created row the copy replaces the actor's choice of a variation and the `@default`. All
 engines read a copy alike; TLA+ chooses the column's value, then guards `col'[p] = source[q]`.
+
+### Dates and lengths of time
+
+```rdra
+sets(Subscribe, Subscription.trial_ends_on == now + days(14))
+sets(Renew, Subscription.ends_on == Subscription.ends_on + days(30))
+sets(Remind, Reminder.at == Ticket.due_at - hours(4))
+sets(Read, Mail.read_at == now)
+```
+
+The value of a `Date` or `DateTime` column is `now`, the same column, or another column of the same
+type, and optionally `+` or `-` one length of time: `days(n)`, `hours(n)` or `minutes(n)`, with `n` a whole
+number of at least 1. The generated function works the date out.
+
+- `hours` and `minutes` need a `DateTime`. On a `DateTime`, `days(1)` is 24 hours, also over a change to
+  summer time. There is no unit for months or years, whose length varies.
+- The row of another column is found as a [copy](#copying-a-value-from-another-row)'s source. A null one leaves
+  null, so the target needs `@null` too.
+- The same column gives the value it held before the step. On a row the use case creates that is its
+  `@default(now())`; without a default it is the error `OffsetOnCreatedRow`.
+- Each line can have a [`.when(Cond)`](#a-value-that-follows-a-condition-when), beside lines that set a number, `null`
+  or `present`. The generated function takes the first line that holds.
+- A length of time is not for conditions: `holds(Late, Invoice.due_on + days(30) < now)` is an error. Keep the
+  later date in a column.
+
+`check` and `verify` give each length a number of marks of the model's clock, and print them:
+
+```
+clock: 4 hours = 1 mark, 8 hours = 2 marks
+```
+
+- Where the longest length is at most 4 times the greatest common divisor of all of them, the marks are exact.
+- Otherwise the shortest is 1 mark, the next 2, and so on: 14, 30 and 365 days are 1, 2 and 3. The checks then
+  know which of two dates that start at one time comes first, and no more. Where a use case moves a date
+  that is not `now`, `MovedDateOrderOnly` warns that the order may not be the real one.
+- `ClockTooShort` warns where the clock ends before the longest length does. Raise `--int-range-max`.
+- A step that takes a date before the clock's first mark or past its last does not run in the model.
 
 ### Adding to a column
 

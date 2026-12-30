@@ -406,6 +406,7 @@ pub(crate) fn resolve_comparison(
             CmpRhs::Now
         }
         Operand::Values(_) => unreachable!("a set is resolved above"),
+        Operand::Duration(_) => unreachable!("a length of time is an amount alone"),
     };
 
     Some(ComparisonProp {

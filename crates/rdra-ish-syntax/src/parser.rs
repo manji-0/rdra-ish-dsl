@@ -749,6 +749,33 @@ fn given() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
         })
 }
 
+/// `days(14)`, `hours(4)`, `minutes(10)`, after a `+` or `-` alone. The names are no keywords:
+/// a column or an entity may be named so.
+fn duration() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
+    let count = select! { Token::IntLit(s) => s };
+    ident()
+        .then(count.delimited_by(just(Token::LParen), just(Token::RParen)))
+        .map(|(name, count)| Operand::Duration(DurationLit { count, name }))
+}
+
+/// The span and the text of each duration in a unit that is none, `months(1)`.
+fn unknown_units(items: &[Item]) -> Vec<(Span, DurationLit)> {
+    let mut out = Vec::new();
+    each_comparison(items, &mut |cmp, _| {
+        if let Some(Offset {
+            amount: Operand::Duration(d),
+            span,
+            ..
+        }) = cmp.offset.as_deref()
+        {
+            if d.unit().is_none() {
+                out.push((span.clone(), d.clone()));
+            }
+        }
+    });
+    out
+}
+
 fn int_lit() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
     select! { Token::IntLit(s) => Operand::IntLit(s) }
 }
@@ -924,7 +951,7 @@ fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
         Token::Minus => ArithOp::Sub,
     };
     let offset = offset_op
-        .then(int_lit().or(qualified_column()))
+        .then(int_lit().or(duration()).or(qualified_column()))
         .map_with_span(|(op, amount), span| Box::new(Offset { op, amount, span }));
     let compared = cmp_op().then(operand()).then(offset.or_not());
     let listed = membership().map(|pair| (pair, None));
@@ -1506,7 +1533,14 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
     for span in misplaced_offsets(&items) {
         errors.push(Simple::custom(
             span,
-            "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at its own value plus or minus a constant or an `Int` column",
+            "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at a value plus or minus a constant, an `Int` column or a length of time. To compare with one, compare a `@derived` column",
+        ));
+    }
+
+    for (span, DurationLit { count, name }) in unknown_units(&items) {
+        errors.push(Simple::custom(
+            span,
+            format!("`{name}` is no unit of time: write `days({count})`, `hours({count})` or `minutes({count})`. A month has no fixed length, so the caller gives such a date: `chooses(UC, E.col)`"),
         ));
     }
 

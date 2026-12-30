@@ -949,14 +949,16 @@ fn conf_http_second(text: &str) -> Option<i64> {
     Some(days * 86_400 + number(11, 13)? * 3_600 + number(14, 16)? * 60 + number(17, 19)? - ahead)
 }
 
-/// `text` with its times: `{{d:3}}` is the date three days after `now`, `{{dt:3}}` the time then.
+/// `text` with its times: `{{d:3}}` is the date three days after `now`, `{{dt:3}}` the time then,
+/// `{{m:3}}` the time three minutes after `now`.
 fn conf_http_times(text: &str, now: i64) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("{{") {
         let (mark, after) = after.split_once("}}").unwrap_or((after, ""));
-        let (kind, days) = mark.split_once(':').unwrap_or((mark, "0"));
-        let time = conf_http_time(now + 86_400 * days.parse::<i64>().unwrap_or_default());
+        let (kind, count) = mark.split_once(':').unwrap_or((mark, "0"));
+        let unit = if kind == "m" { 60 } else { 86_400 };
+        let time = conf_http_time(now + unit * count.parse::<i64>().unwrap_or_default());
         out.push_str(before);
         out.push_str(if kind == "d" { &time[..10] } else { &time });
         rest = after;

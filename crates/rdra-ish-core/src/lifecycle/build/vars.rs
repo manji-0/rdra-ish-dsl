@@ -9,7 +9,7 @@ use crate::lifecycle::types::{
     Action, ActionOrigin, Birth, CmpOp, Domain, Effect, EntId, EntityDecl, Guard, GuardWhy,
     ModelRef, Pred, Site, Start, Term, Value, VarId, VarKind,
 };
-use crate::model::{ColumnType, EntityKey, Min, ModelColumn, UseCaseKey};
+use crate::model::{ColumnType, DefaultFn, EntityKey, Min, ModelColumn, UseCaseKey};
 use crate::tx::{infer_usecase_transactions, WriteKind};
 
 /// The domain and base value of an Enum or variation column: its `default`, else null under
@@ -380,8 +380,19 @@ impl Builder<'_> {
         }
     }
 
+    /// Whether a step creates a row with a `@default(now())` that a rule reads as a date.
+    fn starts_at_now(&self) -> bool {
+        self.col_var.iter().any(|((e, column), var)| {
+            let entity = &self.ts.entities[e.index()];
+            entity.birth == Birth::Created
+                && self.ts.vars[var.index()].domain.is_numeric()
+                && (self.model.entities[entity.key].columns.iter())
+                    .any(|c| c.name == *column && c.default_fn == Some(DefaultFn::Now))
+        })
+    }
+
     pub(super) fn clock(&mut self) {
-        if self.named.reads_now {
+        if self.named.reads_now || self.starts_at_now() {
             let var = self.push_var(
                 VarKind::Now,
                 Domain::Int,

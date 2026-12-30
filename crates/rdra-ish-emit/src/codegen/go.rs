@@ -9,9 +9,9 @@ use rdra_ish_core::model::{SetValue, TextFormat};
 use std::collections::BTreeSet;
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
-    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step, SumDecl, VariantDecl,
-    SENSITIVE, SENSITIVE_OF,
+    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
+    Limit, ListDecl, Local, Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step,
+    SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -86,6 +86,9 @@ pub(super) fn print(
     let locals = || domain.fns.iter().flat_map(|f| &f.locals);
     if locals().next().is_some() {
         imports.insert("math/big");
+    }
+    if domain.moves_dates() {
+        imports.insert("fmt");
     }
     if locals().any(reads_int_text) {
         imports.insert("strconv");
@@ -372,7 +375,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const TAKEN: [&str; 56] = [
+    const TAKEN: [&str; 57] = [
         "break",
         "case",
         "chan",
@@ -421,6 +424,7 @@ pub(super) fn local(snake_name: &str) -> String {
         "calculate",
         "calculateInt",
         "intOf",
+        "movedDate",
         "isBase64Text",
         "isEmailText",
         "isGuidText",
@@ -1698,6 +1702,18 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 print_local(l, &acc, &compared_input, &invalid(&l.message, "\t"), out);
                 continue;
             }
+            Step::Date(d) => {
+                let test = |e: &Expr| expr(domain, e, &row, &row_ty, &acc, &compared_input, 2);
+                print_date(
+                    d,
+                    &acc,
+                    &compared_input,
+                    &test,
+                    &invalid(&d.message, "\t"),
+                    out,
+                );
+                continue;
+            }
         };
         out.push_str(&format!(
             "\tif {} {{\n{}\t}}\n",
@@ -2031,6 +2047,69 @@ fn print_local(
             invalid.replace("\t\t", "\t\t\t")
         ));
     }
+}
+
+/// The date `d`, and its refusal (`invalid`, two tabs in) where it leaves the years a date holds.
+fn print_date(
+    d: &DateLocal,
+    acc: &dyn Fn(usize, &Field) -> String,
+    input: &dyn Fn(usize) -> (String, bool),
+    test: &dyn Fn(&Expr) -> String,
+    invalid: &str,
+    out: &mut String,
+) {
+    let name = local(&d.name);
+    let ty = d.ty.name();
+    let deeper = |text: &str| -> String {
+        (text.split_inclusive('\n'))
+            .map(|l| format!("\t{l}"))
+            .collect()
+    };
+    let assigned = |line: &DateLine| {
+        let Some(base) = &line.base else {
+            return format!("\t{name} = nil\n");
+        };
+        let (at, wrapped) = match base {
+            Operand::Field { row, field } => (acc(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (local(name), false),
+            _ => unreachable!("a date starts from a date"),
+        };
+        let read = match base.nullable() {
+            true => deref(&at, wrapped),
+            false => value(&at, wrapped),
+        };
+        let held = |v: String| match d.nullable {
+            true => format!("ptrTo({v})"),
+            false => v,
+        };
+        let moved = match line.minutes {
+            0 => format!("\t{name} = {}\n", held(read)),
+            minutes => format!(
+                "\tif text, fits := movedDate(string({read}), {minutes}); fits {{\n\t\t{name} = {}\n\t}} else {{\n{invalid}\t}}\n",
+                held(format!("{ty}(text)"))
+            ),
+        };
+        match base.nullable() {
+            true => format!("\tif {at} != nil {{\n{}\t}}\n", deeper(&moved)),
+            false => moved,
+        }
+    };
+    let star = if d.nullable { "*" } else { "" };
+    out.push_str(&format!("\tvar {name} {star}{ty}\n"));
+    if let [line] = d.lines.as_slice() {
+        out.push_str(&assigned(line));
+        return;
+    }
+    out.push_str("\tswitch {\n");
+    for line in &d.lines {
+        match &line.when {
+            Some(when) => out.push_str(&format!("\tcase {}:\n", test(when))),
+            None => out.push_str("\tdefault:\n"),
+        }
+        out.push_str(&deeper(&assigned(line)));
+    }
+    out.push_str("\t}\n");
 }
 
 /// `x` holds `value`: `x` or `!x`, not a comparison with a constant (staticcheck S1002).
@@ -2903,6 +2982,50 @@ func intOf(text string, fits bool) (int64, bool) {
 
 "#;
 
+/// A date moved by some time, on the calendar of its own text: a time.Duration ends at 292 years.
+const MOVED: &str = r#"// movedDate returns the date, or the date and time, minutes later than s, in the same offset: a
+// day is 24 hours. It reports false where that leaves the years 1 to 9999.
+func movedDate(s string, minutes int64) (string, bool) {
+	num := func(from, to int) int64 {
+		var n int64
+		for i := from; i < to && i < len(s); i++ {
+			n = n*10 + int64(s[i]-'0')
+		}
+		return n
+	}
+	// Days on the proleptic Gregorian calendar, with a year that starts in March: day 0 is the first.
+	year, month := num(0, 4)+400, (num(5, 7)+9)%12
+	if month >= 10 {
+		year--
+	}
+	day := 365*year + year/4 - year/100 + year/400 + (153*month+2)/5 + num(8, 10) - 1
+	at := (day*24+num(11, 13))*60 + num(14, 16) + minutes
+	if at < 0 {
+		return "", false
+	}
+	// Eras of 400 years have the same days.
+	days := at / 1440
+	inEra := days % 146097
+	ofEra := (inEra - inEra/1460 + inEra/36524 - inEra/146096) / 365
+	ofYear := inEra - (365*ofEra + ofEra/4 - ofEra/100)
+	month = (5*ofYear + 2) / 153
+	year = ofEra + 400*(days/146097-1)
+	if month >= 10 {
+		year++
+	}
+	if year < 1 {
+		return "", false
+	}
+	date := fmt.Sprintf("%04d-%02d-%02d", year, (month+2)%12+1, ofYear-(153*month+2)/5+1)
+	if len(s) == 10 {
+		return date, isDateText(date)
+	}
+	moved := fmt.Sprintf("%sT%02d:%02d%s", date, at/60%24, at%60, s[16:])
+	return moved, isDateTimeText(moved)
+}
+
+"#;
+
 const TRUTH: &str = r#"// truth returns what a comparison gives: nil where a null operand makes it neither.
 func truth(holds, fails bool) *bool {
 	if !holds && !fails {
@@ -2936,6 +3059,7 @@ pub(super) fn print_helpers(out: &mut String) {
         ("calculate", CALCULATE),
         ("calculateInt", CALCULATE_INT),
         ("intOf", INT_OF),
+        ("movedDate", MOVED),
         ("truth", TRUTH),
         ("countOf", "// countOf counts the rows of rows that make p hold.\nfunc countOf[T any](rows []T, p func(T) bool) int {\n\tn := 0\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n"),
     ];

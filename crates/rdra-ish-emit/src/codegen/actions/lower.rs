@@ -1,6 +1,7 @@
 //! Lowering one action combination to a function: its inputs, rows, assignments, guards, and
 //! the event payload it raises.
 
+use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
@@ -14,6 +15,12 @@ use crate::codegen::ir::{
     Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
     MarkSource, RaisedEvent, RowKey, StateCondition,
 };
+
+mod dates;
+
+pub(in crate::codegen) use dates::date_marks;
+pub(super) use dates::{dated, untracked_dates, DateWrite};
+use dates::{ChosenDate, Dates};
 
 /// What every combination of one action shares.
 pub(super) struct ActionCx<'a> {
@@ -67,6 +74,7 @@ pub(super) fn function(
         row_of,
         mark_of,
         raised_on,
+        dates: RefCell::default(),
     };
     let mut effects = cx.effects()?;
     // A second lifecycle column with a choice moves only by the arms to the chosen target.
@@ -121,6 +129,7 @@ pub(super) fn function(
         conditions,
         state_conditions,
         locals,
+        dates: f.dates.into_inner().held,
         outputs,
         raises: raised,
         event_in,
@@ -934,9 +943,17 @@ impl ActionCx<'_> {
             }
         }
         self.untracked_choices(&mut writes, &mut choices);
+        for (cell, line) in untracked_dates(self.model, ts, self.action) {
+            writes.insert(cell, Write::Date(vec![line]));
+        }
         // `sets(UC, E.column == F.source)`: the column takes the source row's value, in place
         // of the choice the effect forks.
         for guard in &self.action.guards {
+            if let Some(dated) = dated(self.model, ts, guard).map_err(Skip::Action)? {
+                let lines = dated.lines.into_iter().map(|(line, _)| line).collect();
+                writes.insert((dated.param, dated.column), Write::Date(lines));
+                continue;
+            }
             if let Some(sum) = guard.sum() {
                 let column = |term: &Term| match self.column_read(term) {
                     Some((At::Next(p), column)) => Ok((usize::from(p), column, true)),
@@ -1132,6 +1149,7 @@ struct Frame<'a> {
     /// The mark argument of each earlier step's param.
     mark_of: BTreeMap<usize, usize>,
     raised_on: RaisedOn,
+    dates: RefCell<Dates>,
 }
 
 impl Frame<'_> {
@@ -1719,6 +1737,10 @@ impl Frame<'_> {
         let cx = self.cx;
         let mut out = Vec::new();
         for guard in &cx.action.guards {
+            // A date has no ceiling.
+            if matches!(self.dated(guard), Ok(Some(_))) {
+                continue;
+            }
             let sum = guard.sum();
             let to = match (&sum, guard.calculated_copy()) {
                 (Some(sum), _) => &sum.after,
@@ -1844,6 +1866,7 @@ impl Frame<'_> {
                     | Assigned::EventId { wrap, .. }
                     | Assigned::MarkId { wrap, .. } => *wrap = true,
                     Assigned::From { adapt, .. } if *adapt == Adapt::Same => *adapt = Adapt::Wrap,
+                    Assigned::Local { wrap, .. } => *wrap = true,
                     _ => {
                         return Err(unsupported(
                             "a copy of a calculated value to a column that may be null",
@@ -1903,6 +1926,7 @@ impl Frame<'_> {
                     arms: named.iter().map(|(f, t)| (value(f), value(t))).collect(),
                 }
             }
+            Some(Write::Date(lines)) => self.date(p, entity, target, lines, writes, inputs)?,
             Some(Write::Null) if target.nullable => Assigned::Null,
             Some(Write::Null) => return Err(Skip::Combination),
             Some(write @ (Write::Input | Write::InputOrNull)) => {
@@ -2187,7 +2211,7 @@ impl Frame<'_> {
             Some((i, chosen[i].clone()))
         };
         let next_value = |p: u8, column: &str| -> Option<Given> {
-            let local = |name: &str| held(name, locals);
+            let local = |name: &str| (self.date_named(name)).unwrap_or_else(|| held(name, locals));
             Some(match assigned_to(outputs, usize::from(p), column)? {
                 Assigned::SumOf {
                     base,
@@ -2239,7 +2263,33 @@ impl Frame<'_> {
             clock: cx.clock,
         };
         let mut conditions = Vec::new();
+        // The conditions of the lines of a date, by the cell they write.
+        let mut chosen_dates: Vec<ChosenDate> = Vec::new();
         for guard in &cx.action.guards {
+            if let Some(dated) = self.dated(guard)? {
+                // One date alone is a write (`effects`), not a condition.
+                let bodies: Vec<&Pred> = dated.lines.iter().filter_map(|(_, w)| *w).collect();
+                if bodies.is_empty() {
+                    continue;
+                }
+                let mut when = Vec::new();
+                for body in bodies {
+                    when.push(match self.lower_guard(body, targets, &mut quant) {
+                        Err(Skip::Combination) => Some(Expr::False),
+                        other => other?,
+                    });
+                }
+                if when.iter().all(Option::is_some) {
+                    let any = Expr::Or(when.iter().flatten().cloned().collect()).simplify();
+                    if any == Expr::False {
+                        return Err(Skip::Combination);
+                    }
+                    let (id, label) = dated.when.clone();
+                    conditions.push(self.condition(guard, id, label, any));
+                }
+                chosen_dates.push(((dated.param, dated.column), when));
+                continue;
+            }
             match guard.why {
                 // The run mark: step 1 needs none (an obligation), a later step takes the mark
                 // of the step before as an argument.
@@ -2496,28 +2546,25 @@ impl Frame<'_> {
                 format!("Every present {entity} row: the function keeps those its keys link."),
             ));
         }
-        for c in &mut conditions {
-            remap_lists(&mut c.expr, &list_input);
+        fn exprs<'e>(
+            conditions: &'e mut [CondGuard],
+            dates: &'e mut [ChosenDate],
+        ) -> impl Iterator<Item = &'e mut Expr> {
+            (conditions.iter_mut().map(|c| &mut c.expr))
+                .chain(dates.iter_mut().flat_map(|(_, when)| when).flatten())
+        }
+        for e in exprs(&mut conditions, &mut chosen_dates) {
+            remap_lists(e, &list_input);
         }
         // The current time, when a condition reads it.
-        if let (Some(ty), true) = (
-            cx.clock,
-            conditions.iter().any(|c| !c.expr.time_cmps().is_empty()),
-        ) {
-            let taken = |n: &str| {
-                self.rows.iter().any(|r| r.name == n) || inputs.iter().any(|i| i.name == n)
-            };
-            let name = if taken("now") { "current_time" } else { "now" };
-            let now = input_index(
-                inputs,
-                name.to_string(),
-                InputType::Value(FieldType::Scalar(ty)),
-                "The current time, which the conditions compare with.".to_string(),
-            );
-            inputs[now].marks = (0..=i64::from(cx.ts.bounds.int_max)).collect();
-            for c in &mut conditions {
-                set_clock(&mut c.expr, now);
+        if exprs(&mut conditions, &mut chosen_dates).any(|e| !e.time_cmps().is_empty()) {
+            let now = self.clock_input(inputs)?;
+            for e in exprs(&mut conditions, &mut chosen_dates) {
+                set_clock(e, now);
             }
+        }
+        for (cell, when) in chosen_dates {
+            self.choose_dates(&cell, when);
         }
         Ok((conditions, quant.elems))
     }
@@ -2855,6 +2902,7 @@ impl Cells<'_, '_> {
         else {
             unreachable!("a deleted row has no cells");
         };
+        let dates = self.frame.dates.borrow();
         let mut values = derived::RowValues {
             model: cx.model,
             domain: cx.domain,
@@ -2865,6 +2913,7 @@ impl Cells<'_, '_> {
             tag: tag.as_ref(),
             null: always_null,
             inputs: self.inputs,
+            dates: &dates.held,
             locals: std::mem::take(&mut self.locals),
         };
         let out = read(&mut values);

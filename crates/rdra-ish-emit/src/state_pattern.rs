@@ -223,6 +223,8 @@ violation_message(text, pattern_desc)
         | StateDiag::OffsetOnCreatedRow { .. }
         | StateDiag::StartOutsideRange { .. }
         | StateDiag::RangeNotExplored { .. }
+        | StateDiag::ClockTooShort { .. }
+        | StateDiag::MovedDateOrderOnly { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::UnwrittenConstrainedVar { .. }
         | StateDiag::PreExistingChildOfCreatedParent { .. }

@@ -113,6 +113,7 @@ fn reads_shared_keys(f: &FnDecl, p: usize, sum: &SumDecl) -> bool {
             | Assigned::Null => true,
         }),
     });
-    let locals = !f.locals.iter().any(|l| l.reads_row(at));
+    let locals =
+        !f.locals.iter().any(|l| l.reads_row(at)) && !f.dates.iter().any(|d| d.reads_row(at));
     checks && sources && outputs && locals && !f.conditions.iter().any(|c| c.expr.reads_row(at))
 }

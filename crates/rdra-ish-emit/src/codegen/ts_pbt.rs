@@ -88,7 +88,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     }
     out.push_str(&model);
     print_abstract(domain, port, &mut out);
-    out.push_str(RUNTIME);
+    out.push_str(&RUNTIME.replace("@DAY", &domain.calendar.day_width().to_string()));
     Ok(Pbt {
         text: out,
         left_out: left_out
@@ -1737,21 +1737,21 @@ class $Clock {
   /** Whether `call` passes no time, or none before the last. */
   allows(call: readonly string[]): boolean {
     const i = $action(call).clock;
-    return i === null || (call[i + 1] ?? "").slice(0, 10) >= this.at;
+    return i === null || (call[i + 1] ?? "").slice(0, @DAY) >= this.at;
   }
 
   /** `calls` on one day: the latest of the last one and theirs. */
   wait(calls: readonly (readonly string[])[]): (readonly string[])[] {
     for (const call of calls) {
       const i = $action(call).clock;
-      const day = i === null ? "" : (call[i + 1] ?? "").slice(0, 10);
+      const day = i === null ? "" : (call[i + 1] ?? "").slice(0, @DAY);
       if (day > this.at) {
         this.at = day;
       }
     }
     return calls.map((call) => {
       const i = $action(call).clock;
-      return i === null ? call : call.map((x, k) => (k === i + 1 ? this.at + x.slice(10) : x));
+      return i === null ? call : call.map((x, k) => (k === i + 1 ? this.at + x.slice(@DAY) : x));
     });
   }
 }

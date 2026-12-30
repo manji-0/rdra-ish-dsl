@@ -221,6 +221,17 @@ fn record_sets_effect(
         model.use_cases[origin].id,
         rdra_ish_syntax::format::format_predicate_arg(&pred.args[1])
     );
+    match crate::analysis::effect::resolve_time(model, entity_key, &statement, cmp, ctx, diags) {
+        Ok(None) => {}
+        Ok(Some((column, value))) => {
+            if value.sources().next().is_none() {
+                crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
+            }
+            push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
+            return true;
+        }
+        Err(()) => return true,
+    }
     match crate::analysis::effect::resolve_offset(model, entity_key, &statement, cmp, ctx, diags) {
         Ok(None) => {}
         Ok(Some(_)) if guard.is_some() => {
@@ -279,7 +290,7 @@ fn record_sets_effect(
             );
             return true;
         }
-        SetValue::Copy(_) | SetValue::Add(_) | SetValue::AddColumn { .. } => {}
+        _ => {}
     }
     push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
     true
@@ -333,6 +344,9 @@ fn record_drives_effect(
                 Operand::Now => "now".into(),
                 Operand::QualifiedColumn(q) | Operand::Given(q) => q.column.clone(),
                 Operand::Values(vs) => format!("({})", vs.join(", ")),
+                Operand::Duration(_) => {
+                    unreachable!("a duration is an amount, not a right operand")
+                }
             };
             push_error(
                 ctx,

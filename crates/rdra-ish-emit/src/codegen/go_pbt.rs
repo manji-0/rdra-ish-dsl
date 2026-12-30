@@ -166,7 +166,10 @@ fn print(
     harness.push_str(go_port::CONF_ARGS);
     go_port::print_conf_helpers(&mut harness);
     out.push_str(&harness);
-    out.push_str(&commit_types(domain, RUNTIME));
+    out.push_str(&commit_types(
+        domain,
+        &RUNTIME.replace("@DAY", &domain.calendar.day_width().to_string()),
+    ));
     if let Some(r) = runner {
         while out.ends_with('\n') {
             out.pop();
@@ -1230,7 +1233,7 @@ type pbtCase struct {
 
 // pbtDay is the day of a time as the traces spell it, and what follows it.
 func pbtDay(time string) (string, string) {
-	n := min(len(time), 10)
+	n := min(len(time), @DAY)
 	return time[:n], time[n:]
 }
 

@@ -4,8 +4,8 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
-    RecordDecl, RecordKind, RowKey, Scalar, Step, SumDecl, SENSITIVE,
+    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
+    Limit, Local, Operand, RecordDecl, RecordKind, RowKey, Scalar, Step, SumDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -617,6 +617,32 @@ function $whole(n: number): number | undefined {
 
 "#;
 
+/// A date moved by some time. The calendar is the text's own: no library, and no time zone but the
+/// one the text has.
+const MOVED: &str = r#"/** The date, or the date and time, `minutes` later than `text`, in the same offset: a day is 24 hours. Undefined where it leaves the years 1 to 9999. */
+function $moved<T>(type: Readonly<{ parse: (value: unknown) => Result<T, InvalidValue> }>, text: string, minutes: number): T | undefined {
+  const num = (from: number, to: number): number => globalThis.Number(text.slice(from, to));
+  const floor = globalThis.Math.floor;
+  const two = (n: number): string => globalThis.String(n).padStart(2, "0");
+  // Days on the proleptic Gregorian calendar, with a year that starts in March: day 0 is the first.
+  const march = (num(5, 7) + 9) % 12;
+  const from = num(0, 4) + 400 - (march >= 10 ? 1 : 0);
+  const day = 365 * from + floor(from / 4) - floor(from / 100) + floor(from / 400) + floor((153 * march + 2) / 5) + num(8, 10) - 1;
+  const at = (day * 24 + num(11, 13)) * 60 + num(14, 16) + minutes;
+  const days = floor(at / 1440);
+  // Eras of 400 years have the same days.
+  const inEra = days % 146097;
+  const ofEra = floor((inEra - floor(inEra / 1460) + floor(inEra / 36524) - floor(inEra / 146096)) / 365);
+  const ofYear = inEra - (365 * ofEra + floor(ofEra / 4) - floor(ofEra / 100));
+  const month = floor((5 * ofYear + 2) / 153);
+  const year = ofEra + 400 * (floor(days / 146097) - 1) + (month >= 10 ? 1 : 0);
+  const date = `${globalThis.String(year).padStart(4, "0")}-${two(((month + 2) % 12) + 1)}-${two(ofYear - floor((153 * month + 2) / 5) + 1)}`;
+  const parsed = type.parse(text.length === 10 ? date : `${date}T${two(floor(at / 60) % 24)}:${two(at % 60)}${text.slice(16)}`);
+  return parsed.ok ? parsed.value : undefined;
+}
+
+"#;
+
 /// Two arguments, since TypeScript refuses the second test where the first one narrowed its type.
 const TRUTH: &str = r#"/** What a comparison gives: null where a null operand makes it neither true nor false. */
 function $truth(holds: boolean, fails: boolean): boolean | null {
@@ -646,7 +672,7 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 14] = [
+    const HELPERS: [(&str, &str); 15] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
@@ -654,6 +680,7 @@ fn helpers(body: &str) -> String {
         ("$written", WRITTEN),
         ("$calculate", CALCULATE),
         ("$whole", WHOLE),
+        ("$moved", MOVED),
         ("$truth", TRUTH),
         (
             "$invalidValue",
@@ -681,12 +708,13 @@ fn helpers(body: &str) -> String {
         ),
     ];
     // Only ever called: the service layer holds the row of an entity `Written` by `$written`.
-    const CALLED: [&str; 6] = [
+    const CALLED: [&str; 7] = [
         "$written",
         "$nullable",
         "$column",
         "$calculate",
         "$whole",
+        "$moved",
         "$truth",
     ];
     let mut out = String::new();
@@ -1645,6 +1673,55 @@ fn print_local(
     ));
 }
 
+/// The date `d`, and its refusal where it leaves the years a date holds.
+fn print_date(
+    d: &DateLocal,
+    place: &dyn Fn(usize, &Field) -> String,
+    input: &dyn Fn(usize) -> (String, bool),
+    test: &dyn Fn(&Expr) -> String,
+    out: &mut String,
+) {
+    let value_of = |line: &DateLine| {
+        let Some(base) = &line.base else {
+            return "null".to_string();
+        };
+        let (at, wrapped) = match base {
+            Operand::Field { row, field } => (place(*row, field), field.wrapped),
+            Operand::Input { input: i, .. } => input(*i),
+            Operand::Local { name, .. } => (local(name), false),
+            _ => unreachable!("a date starts from a date"),
+        };
+        let read = value(&at, false, wrapped);
+        let moved = match line.minutes {
+            0 => read,
+            minutes => format!("$moved({}, {read}, {minutes})", d.ty.name()),
+        };
+        match base.nullable() && moved != at {
+            true => format!("{at} === null ? null : {moved}"),
+            false => moved,
+        }
+    };
+    let mut text = String::new();
+    for line in &d.lines {
+        let v = value_of(line);
+        match &line.when {
+            Some(when) if v.contains(" ? ") => {
+                text.push_str(&format!("({}) ? ({v}) : ", test(when)));
+            }
+            Some(when) => text.push_str(&format!("({}) ? {v} : ", test(when))),
+            None => text.push_str(&v),
+        }
+    }
+    let name = local(&d.name);
+    out.push_str(&format!("  const {name} = {text};\n"));
+    if d.moves() {
+        out.push_str(&format!(
+            "  if ({name} === undefined) {{\n{}  }}\n",
+            invalid_argument("    ", &d.message)
+        ));
+    }
+}
+
 /// The function `f`: its checks, conditions, and the result it builds.
 fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
@@ -1751,6 +1828,10 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                 fail("    ", &rejected(&c.id, &c.label, c.site.as_deref()))
             )),
             Step::Local(l) => print_local(l, &read, &compared_input, out),
+            Step::Date(d) => {
+                let test = |e: &Expr| expr(cx.domain, e, &row, &compared_input);
+                print_date(d, &read, &compared_input, &test, out);
+            }
         }
     }
     // What the verified model keeps of a written column, checked before the result is

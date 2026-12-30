@@ -1,0 +1,42 @@
+// trap: a date is the clock, or a column, moved by its marks: days(4) is one, days(8) two. The
+// arm that holds picks the length (rules 0, 1), an extension moves the row's own date by one more
+// (rule 2) and also past the time a late row was seen (rule 3). `@default(now())` starts a row at
+// the clock, not at 0 or past it (rule 4).
+// flags: --int-range-max 3
+// expect Forbidden_Ticket_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Ticket_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Ticket_2: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Ticket_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Ticket_4: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Ticket "Ticket" {
+  id: Int @pk
+  urgent: Bool
+  opened_at: Date @default(now())
+  due_at: Date
+  seen_at: Date @null
+}
+
+usecase Open "Open a ticket"
+usecase Extend "Extend it"
+usecase See "See it late"
+
+condition Urgent "urgent"
+holds(Urgent, Ticket.urgent == true)
+condition Normal "normal"
+holds(Normal, Ticket.urgent == false)
+condition Past "past its date"
+holds(Past, Ticket.due_at <= now)
+
+creates(Open, Ticket)
+chooses(Open, Ticket.urgent)
+sets(Open, Ticket.due_at == now + days(4)).when(Urgent)
+sets(Open, Ticket.due_at == now + days(8)).when(Normal)
+updates(Extend, Ticket)
+sets(Extend, Ticket.due_at == Ticket.due_at + days(4))
+sets(See, Ticket.seen_at == now).when(Past)
+
+forbidden(Ticket, due_at <= opened_at)
+forbidden(Ticket, urgent == false, opened_at == 1, due_at == 2)
+forbidden(Ticket, urgent == true, opened_at == 1, due_at == 3)
+forbidden(Ticket, seen_at < due_at)
+forbidden(Ticket, opened_at > now)

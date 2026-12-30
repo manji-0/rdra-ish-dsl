@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{
-    Addend, Amount, ArgCheck, Assigned, CmpOp, DomainModel, Expr, Field, FnDecl, InputType, Lit,
-    Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar, TimeOperand,
+    Addend, Amount, ArgCheck, Assigned, CmpOp, DateLocal, DomainModel, Expr, Field, FnDecl,
+    InputType, Lit, Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar, TimeOperand,
 };
 use super::super::service::computed::{self, Number};
 
@@ -298,7 +298,9 @@ impl Call<'_, '_> {
                 maybe.push(refusal());
             }
         }
-        if self.f.locals.iter().any(|l| self.local(l).is_none()) {
+        if self.f.locals.iter().any(|l| self.local(l).is_none())
+            || self.f.dates.iter().any(|d| self.date(d).is_none())
+        {
             return invalid();
         }
         self.outputs()
@@ -333,7 +335,7 @@ impl Call<'_, '_> {
         self.noted(if read == NULL {
             Val::Null
         } else if self.late && self.f.clock() == Some(i) {
-            Val::Is(read.replace("T00:00:00Z", "T00:00:01Z"))
+            Val::Is((read.strip_suffix(":00Z")).map_or(read.clone(), |t| format!("{t}:01Z")))
         } else {
             Val::Is(read.clone())
         })
@@ -376,10 +378,42 @@ impl Call<'_, '_> {
 
     /// What the function calculates as `name`.
     fn held(&self, name: &str) -> Val {
+        let date = self.f.dates.iter().find(|d| d.name == name);
         (self.f.locals.iter())
             .find(|l| l.name == name)
             .and_then(|l| self.local(l))
+            .or_else(|| date.and_then(|d| self.date(d)))
             .unwrap_or(Val::Unknown)
+    }
+
+    /// The date `d`; `None` where it leaves the years a date holds. One that counts from the
+    /// clock of the service is unknown.
+    fn date(&self, d: &DateLocal) -> Option<Val> {
+        let mut unsure = false;
+        let line = d.lines.iter().find(|l| {
+            let holds = l.when.as_ref().map_or(Some(true), |e| self.eval(e));
+            unsure |= holds.is_none();
+            holds != Some(false)
+        });
+        let (Some(line), false) = (line, unsure) else {
+            return Some(Val::Unknown);
+        };
+        let base = match &line.base {
+            None => return Some(Val::Null),
+            Some(Operand::Input { input, .. }) if self.f.clock() == Some(*input) => {
+                match self.inputs[*input].as_ref().map(|a| a.stored.as_str()) {
+                    Some(text) if !open(text) => Val::Is(text.to_string()),
+                    _ => Val::Unknown,
+                }
+            }
+            Some(base) => self.operand(base),
+        };
+        match base {
+            Val::Is(text) if line.minutes != 0 => {
+                crate::codegen::dates::moved(&text, line.minutes).map(Val::Is)
+            }
+            other => Some(other),
+        }
     }
 
     fn amount(&self, a: &Amount) -> Val {
@@ -479,8 +513,8 @@ impl Call<'_, '_> {
             Expr::IsNull { row, field } => null(self.field(*row, field)),
             Expr::InputIsNull { input } => null(self.input(*input)),
             Expr::LocalIsNull { name } => {
-                let l = self.f.locals.iter().find(|l| l.name == *name)?;
-                null(self.local(l)?)
+                let l = self.f.locals.iter().find(|l| l.name == *name);
+                null(l.map_or_else(|| Some(self.held(name)), |l| self.local(l))?)
             }
             Expr::EnumEq { row, field, value } => is(self.field(*row, field), &value.wire),
             Expr::InputEnumEq { input, value, .. } => is(self.input(*input), &value.wire),
@@ -705,10 +739,12 @@ impl Call<'_, '_> {
                 }
             }
             Assigned::Local { name, .. } => {
-                let l = self.f.locals.iter().find(|l| l.name == *name)?;
-                match self.local(l)? {
+                let l = self.f.locals.iter().find(|l| l.name == *name);
+                let date = self.f.dates.iter().find(|d| d.name == *name);
+                match l.map_or_else(|| Some(self.held(name)), |l| self.local(l))? {
                     Val::Is(text) => text,
                     Val::Null => NULL.to_string(),
+                    Val::Unknown if date.is_some_and(|d| !d.nullable) => SOME.to_string(),
                     Val::Unknown => ANY.to_string(),
                 }
             }

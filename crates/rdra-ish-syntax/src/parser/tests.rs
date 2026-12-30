@@ -1452,12 +1452,28 @@ fn sets_reads_an_offset_after_its_right_operand() {
             ArithOp::Sub,
             "Line.qty",
         ),
+        (
+            "sets(Lend, Loan.due_on == now + days(14))",
+            ArithOp::Add,
+            "14 days",
+        ),
+        (
+            "sets(Lend, Loan.due_on == Loan.due_on - hours(4))",
+            ArithOp::Sub,
+            "4 hours",
+        ),
+        (
+            "sets(Lend, Loan.days == hours.days + minutes(10))",
+            ArithOp::Add,
+            "10 minutes",
+        ),
     ] {
         let cmp = first_cmp(src);
         let offset = cmp.offset.expect("an offset");
         let written = match &offset.amount {
             Operand::QualifiedColumn(q) => format!("{}.{}", q.entity.parts.join("."), q.column),
             Operand::IntLit(n) => n.clone(),
+            Operand::Duration(d) => format!("{} {}", d.count, d.name),
             other => panic!("{other:?}"),
         };
         assert_eq!((offset.op, written.as_str()), (op, amount), "{src}");
@@ -1468,12 +1484,21 @@ fn sets_reads_an_offset_after_its_right_operand() {
 }
 
 #[test]
+fn a_month_is_no_unit_of_time() {
+    let (_, errors) = parse("sets(Lend, Loan.due_on == now + months(1))");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let message = crate::parse_error::format_parse_error(&errors[0]);
+    assert!(message.contains("`months` is no unit of time"), "{message}");
+}
+
+#[test]
 fn an_offset_outside_sets_is_an_error() {
     for src in [
         "forbidden(E, n == n + 1)",
         "drives(U, E.n == E.n + 1, true)",
         "holds(C, E.n < E.m - 1)",
         "holds(C, E.n < E.m - F.k)",
+        "holds(C, E.due <= now + days(1))",
         "invariant(E).when(n == m + 1).then(x == y)",
         "sets(U, E.n == 1).when(E.n == E.m + 1)",
         "property P always(E.n == E.m + 1)",
