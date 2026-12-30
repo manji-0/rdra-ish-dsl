@@ -581,6 +581,7 @@ impl Call<'_, '_> {
                 let left = match left {
                     TimeOperand::Field { row, field } => self.field(*row, field),
                     TimeOperand::Input { input, .. } => self.input(*input),
+                    TimeOperand::Local { name, .. } => self.held(name),
                 };
                 compare(&left, *op, &self.input(*now), false)
             }

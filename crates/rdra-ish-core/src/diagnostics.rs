@@ -305,7 +305,14 @@ pub enum RdraError {
         operand_type: String,
     },
 
-    #[error("`@derived` of '{entity}.{column}' is {kind}, which cannot derive a {col_type} column\n  hint: a condition derives a Bool column; arithmetic derives an Int, Money or Decimal column")]
+    #[error("`@derived` of '{entity}.{column}' cannot derive the date: {reason}\n  hint: write a date column of the entity and a length of time: `delivered_at + days(30)`, `starts_at - hours(4)`")]
+    DerivedDateUnsupported {
+        entity: String,
+        column: String,
+        reason: String,
+    },
+
+    #[error("`@derived` of '{entity}.{column}' is {kind}, which cannot derive a {col_type} column\n  hint: a condition derives a Bool column; arithmetic derives an Int, Money or Decimal column, and a date with a length of time (`delivered_at + days(30)`) a Date or DateTime column")]
     DerivedTypeMismatch {
         entity: String,
         column: String,

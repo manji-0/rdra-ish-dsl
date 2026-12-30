@@ -208,6 +208,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         plans,
         bit_tables: _,
         reference: _,
+        clock: _,
         s_over_work: _,
     } = a;
     let same_action = |(x, y): (&Action, &Action)| {

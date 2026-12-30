@@ -505,6 +505,8 @@ columns the expression reads. The result is the one PostgreSQL computes:
 - An amount is rounded half away from zero to the scale of its column. An amount the caller gives is
   rounded to the scale of its own column before the function calculates with it, since that is what the
   store writes.
+- A date moved by a length of time is moved as a `sets` moves one. A `DateTime` keeps its offset and seconds,
+  where PostgreSQL returns the same instant in its session's time zone.
 - A null operand gives null, unless the other side of an `and` or an `or` decides it.
 - A number the column does not hold gives `InvalidArgument`: more digits than `Money(10, 2)` has, or an
   `Int` past 64 bits (in TypeScript past `Number.MAX_SAFE_INTEGER`). A calculation with a number of more than 38

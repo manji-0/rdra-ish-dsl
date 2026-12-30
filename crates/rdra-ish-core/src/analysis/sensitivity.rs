@@ -128,13 +128,7 @@ fn derived_reads(expr: &DerivedExpr) -> Vec<&str> {
                 std::iter::once(prop.lhs_column.as_str()).chain(rhs)
             })
             .collect(),
-        DerivedExpr::Arith(arith) => [&arith.lhs, &arith.rhs]
-            .into_iter()
-            .filter_map(|operand| match operand {
-                ArithOperand::Column(c) => Some(c.as_str()),
-                ArithOperand::Int(_) => None,
-            })
-            .collect(),
+        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => expr.operands().unwrap_or_default(),
     }
 }
 

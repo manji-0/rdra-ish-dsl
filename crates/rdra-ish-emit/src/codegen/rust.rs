@@ -2698,6 +2698,7 @@ fn expr(
                     let (name, wrapped) = input(*i);
                     (name, *nullable, wrapped)
                 }
+                TimeOperand::Local { name, nullable, .. } => (ident(name), *nullable, false),
             };
             let time_ref = option_ref(&time, wrapped);
             // `t` is a reference: a closure's, or what `expose()` returns.

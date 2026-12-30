@@ -1,6 +1,6 @@
 //! Constraints, after-asserts, and properties as predicates over the system's vars.
 
-mod atoms;
+pub(super) mod atoms;
 mod checks;
 mod cross_atoms;
 mod cross_rules;

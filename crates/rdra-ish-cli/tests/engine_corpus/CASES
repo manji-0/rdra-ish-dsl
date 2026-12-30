@@ -56,6 +56,7 @@ safety_delete_cascade
 safety_delete_restrict
 safety_delete_set_null
 safety_derived_arith
+safety_derived_dates
 safety_derived_sets
 safety_edge_free_cone
 safety_event_overflow

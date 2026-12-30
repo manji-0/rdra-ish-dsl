@@ -2,7 +2,7 @@
 //! row it creates. The transition system pins the column with a successor guard in marks of the
 //! clock; the function computes the date itself, from the lengths the model writes.
 
-use rdra_ish_core::model::{ColumnEffect, Duration, EffectValue, SetValue, TimeBase};
+use rdra_ish_core::model::{ColumnEffect, ColumnType, Duration, EffectValue, SetValue, TimeBase};
 
 use super::*;
 use crate::codegen::conformance::eval::column_var;
@@ -107,13 +107,14 @@ pub(in crate::codegen::actions) fn dated<'g>(
             None => write(DateFrom::Now, 0, 0),
             Some(SetValue::Value(EffectValue::Null)) => write(DateFrom::Null, 0, 0),
             Some(SetValue::Time { base, shift }) => {
-                let moved = match value {
-                    Term::Arith(a) => &a.lhs,
-                    plain => plain,
-                };
-                let from = match (base, moved) {
+                let from = match (base, innermost(value)) {
                     (TimeBase::Now, _) | (_, Term::Now) => DateFrom::Now,
-                    (_, Term::Slot { var, at }) => {
+                    // The column the line names, which may be a `@derived` date: the term then
+                    // reads the date that one moves.
+                    (TimeBase::Column(source), Term::Slot { at, .. }) => {
+                        DateFrom::Column(*at, source.column.clone())
+                    }
+                    (TimeBase::Own, Term::Slot { var, at }) => {
                         let VarKind::Column { column, .. } = &ts.var(*var).kind else {
                             return Err(unread());
                         };
@@ -121,8 +122,8 @@ pub(in crate::codegen::actions) fn dated<'g>(
                     }
                     _ => return Err(unread()),
                 };
-                let minutes = shift.as_ref().map_or(0, signed);
-                let marks = (shift.as_ref().zip(model.clock_marks()))
+                let minutes = shift.as_ref().map_or(0, Duration::signed_minutes);
+                let marks = (shift.as_ref().zip(ts.clock_marks()))
                     .map_or(0, |(d, clock)| clock.of_duration(d));
                 write(from, minutes, marks)
             }
@@ -151,6 +152,24 @@ pub(in crate::codegen::actions) fn dated<'g>(
     }))
 }
 
+/// Whether the column of `var` holds a date.
+pub(super) fn is_date(model: &SemanticModel, ts: &TransitionSystem, var: VarId) -> bool {
+    let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
+        return false;
+    };
+    let columns = &model.entities[ts.entity(*entity).key].columns;
+    (columns.iter())
+        .any(|c| c.name == *column && matches!(c.col_type, ColumnType::Date | ColumnType::DateTime))
+}
+
+/// The date a term moves, by one length of time or by several.
+fn innermost(value: &Term) -> &Term {
+    match value {
+        Term::Arith(a) => innermost(&a.lhs),
+        plain => plain,
+    }
+}
+
 /// The marks of the clock that the lines of `guard` leave in its column, where it pins one to a
 /// date: the var, and a term each.
 pub(in crate::codegen) fn date_marks<'g>(
@@ -158,6 +177,12 @@ pub(in crate::codegen) fn date_marks<'g>(
     ts: &TransitionSystem,
     guard: &'g Guard,
 ) -> Option<(VarId, Vec<&'g Term>)> {
+    // A copy of a `@derived` date moves the date that one moves.
+    if let Some((Term::Slot { var, .. }, from)) = guard.calculated_copy() {
+        if is_date(model, ts, *var) {
+            return Some((*var, vec![from]));
+        }
+    }
     let dated = dated(model, ts, guard).ok()??;
     let arms = match &guard.pred {
         Pred::Or(arms) => arms.iter().filter_map(|arm| match arm {
@@ -203,21 +228,13 @@ pub(in crate::codegen::actions) fn untracked_dates(
         if let (Some(p), None) = (param, column_var(ts, id, &ce.column)) {
             let line = DateWrite {
                 from: DateFrom::Now,
-                minutes: shift.as_ref().map_or(0, signed),
+                minutes: shift.as_ref().map_or(0, Duration::signed_minutes),
                 marks: 0,
             };
             out.push(((p, ce.column.clone()), line));
         }
     }
     out
-}
-
-/// The minutes `shift` adds.
-fn signed(shift: &Duration) -> i64 {
-    match shift.minus() {
-        true => -shift.minutes(),
-        false => shift.minutes(),
-    }
 }
 
 /// The cell a date is written to, its param and column, and the condition of each of its lines:
@@ -231,6 +248,25 @@ pub(super) struct Dates {
     pub(super) held: Vec<DateLocal>,
     /// Those whose bases are being read.
     begun: Vec<(usize, String)>,
+}
+
+impl Dates {
+    /// Every date, those of row `param` with their columns.
+    pub(super) fn by_column(&self, param: usize) -> Vec<(Option<String>, DateLocal)> {
+        (self.of.iter().zip(&self.held))
+            .map(|((p, column), d)| ((*p == param).then(|| column.clone()), d.clone()))
+            .collect()
+    }
+
+    /// Adds those of `dates`, from [`Self::by_column`], that are new: `@derived` columns of row
+    /// `param`.
+    pub(super) fn add(&mut self, param: usize, dates: Vec<(Option<String>, DateLocal)>) {
+        for (column, date) in dates.into_iter().skip(self.held.len()) {
+            self.of
+                .push((param, column.expect("a new date has a column")));
+            self.held.push(date);
+        }
+    }
 }
 
 impl Frame<'_> {

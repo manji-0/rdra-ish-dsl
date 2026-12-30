@@ -807,6 +807,7 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
             inputs.push("holds(C, A.in_run(U, 1))".to_string());
             inputs.push("reads(U, A).by(goal).order(step.desc)".to_string());
             inputs.push("entity E \"e\" { a: Int @derived(b + 1) }".to_string());
+            inputs.push("entity E \"e\" { a: Date @derived(b + days(1)) }".to_string());
         }
         cases.push(inputs);
     }

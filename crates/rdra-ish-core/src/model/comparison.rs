@@ -305,9 +305,27 @@ pub enum DerivedExpr {
     Logical(CheckExpr),
     /// Derives a numeric column; the lifecycle works it out where a construct reads it.
     Arith(ArithExpr),
+    /// Derives a `Date` or a `DateTime`, which the lifecycle works out the same way.
+    Moved(MovedDate),
+}
+
+/// `delivered_at + days(30)`: a date column of the same type, moved by a length of time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedDate {
+    pub column: std::string::String,
+    pub shift: super::Duration,
 }
 
 impl DerivedExpr {
+    /// The columns a number or a date is worked out from, left to right; `None` for a condition.
+    pub fn operands(&self) -> Option<Vec<&str>> {
+        match self {
+            DerivedExpr::Logical(_) => None,
+            DerivedExpr::Arith(a) => Some(a.columns().collect()),
+            DerivedExpr::Moved(d) => Some(vec![&d.column]),
+        }
+    }
+
     /// The canonical text, as `rdra-ish fmt` prints it.
     pub fn display(&self) -> std::string::String {
         match self {
@@ -315,6 +333,7 @@ impl DerivedExpr {
             DerivedExpr::Arith(a) => {
                 format!("{} {} {}", a.lhs.display(), a.op.as_str(), a.rhs.display())
             }
+            DerivedExpr::Moved(d) => format!("{}{}", d.column, d.shift.offset_text()),
         }
     }
 }

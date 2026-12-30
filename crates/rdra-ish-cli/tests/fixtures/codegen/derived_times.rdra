@@ -1,0 +1,53 @@
+// `@derived` dates, each another date moved by a length of time: read by rules and conditions, as
+// the base and the source of a `sets`, of a row a step creates, and of one that may be null
+// (codegen_builds.rs, codegen_differential.rs, codegen_pbt.rs, codegen_pbt_go.rs,
+// codegen_pbt_rust.rs, codegen_replay.rs, codegen_stores.rs).
+entity Ticket "Ticket" {
+  id: Int @pk
+  status: Enum(open, late, closed) @default(open)
+  opened_at: DateTime @default(now())
+  due_at: DateTime @derived(opened_at + hours(8))
+  warned_at: DateTime @derived(due_at - hours(4))
+  closed_at: DateTime @null
+  purge_at: DateTime @null @derived(closed_at + hours(4))
+}
+
+entity Reminder "Reminder" {
+  id: Int @pk
+  at: DateTime
+  last_at: DateTime
+}
+relate(Reminder, Ticket, N:1)
+
+usecase Open "Open"
+creates(Open, Ticket)
+
+usecase Flag "Flag"
+updates(Flag, Ticket)
+transitions(Flag, Ticket.status, open -> late).when(Overdue)
+
+usecase Close "Close"
+updates(Close, Ticket)
+transitions(Close, Ticket.status, open -> closed).when(InTime)
+sets(Close, Ticket.closed_at == now)
+
+usecase Remind "Remind"
+reads(Remind, Ticket)
+creates(Remind, Reminder)
+sets(Remind, Reminder.at == Ticket.warned_at)
+sets(Remind, Reminder.last_at == Ticket.due_at + hours(4))
+
+usecase Purge "Purge"
+deletes(Purge, Ticket)
+applies_to(Purgeable, Purge)
+
+condition Overdue "The time of the ticket is over"
+holds(Overdue, Ticket.due_at <= now)
+condition InTime "The ticket has time left"
+holds(InTime, Ticket.due_at > now)
+condition Purgeable "The ticket was closed long ago"
+holds(Purgeable, Ticket.purge_at <= now)
+
+forbidden(Ticket, status == late, due_at > now)
+forbidden(Ticket, due_at <= opened_at)
+forbidden(Ticket, purge_at <= closed_at)

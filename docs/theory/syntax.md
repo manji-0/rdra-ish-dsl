@@ -96,7 +96,7 @@ annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(PATHWORD, ",") ")")?   
 bound        ← "-"? number / "*"
 call         ← (IDENT / "now") "(" ")"
 colexpr      ← arithop / logical                                 column_expr
-arithop      ← (INT / PATHWORD) ("+" / "-" / "*") (INT / PATHWORD)
+arithop      ← (INT / PATHWORD) ("+" / "-" / "*") (duration / INT / PATHWORD)
 
 property     ← "property" IDENT STRING? formula chain*           property_decl
 formula      ← 'leads_to' "(" logical "," logical ")"

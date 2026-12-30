@@ -98,6 +98,12 @@
   `verify` prints which: `clock: 4 hours = 1 mark, 8 hours = 2 marks`. Two warnings say where the clock says less than the
   model: `ClockTooShort`, and `MovedDateOrderOnly` where the lengths lie too far apart to keep their ratio
   ([Dates and lengths of time](docs/language-reference.md#dates-and-lengths-of-time)).
+- `@derived` gives a `Date` or `DateTime` column another date moved by a length of time:
+  `return_by: DateTime @derived(delivered_at + days(30))`. Rules, conditions and `sets` read it, the generated functions
+  calculate it, and PostgreSQL has it as a generated column. SQLite has a `Date` so, and stores the `DateTime` that the
+  function writes ([Derived dates](docs/language-reference.md#derived-dates)).
+- The generated functions compare `now` with a date the function itself computes, such as `due_at == now + hours(4)` on
+  a new row under a condition on `due_at`. Such a use case had no function.
 - A use case gets its function where a sum on the row it creates reads another sum (`total == net + tax` beside
   `grand == total + fee`), and where a condition reads a `@derived` number of a row it creates or
   changes. They were checked, and the output named the use case under `Use cases with no function`.

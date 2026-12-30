@@ -205,3 +205,92 @@ fn the_length_of_a_date_that_no_rule_reads_is_no_mark() {
         Some("2 days = 1 mark, 400 days = 2 marks (the order of the lengths, not their ratio)")
     );
 }
+
+/// A loan with `@derived` dates before it and after.
+fn loan(rest: &str) -> bool {
+    broken(&format!(
+        r#"
+entity Loan "Loan" {{
+  id: Int @pk
+  lent_on: Date @default(now())
+  due_on: Date @derived(lent_on + days(28))
+  start_on: Date @derived(due_on - days(42))
+  told_on: Date @null
+  back_on: Date @null
+  purge_on: Date @null @derived(back_on + days(14))
+}}
+usecase Lend "Lend"
+usecase Tell "Tell"
+usecase Return "Return"
+creates(Lend, Loan)
+updates(Tell, Loan)
+updates(Return, Loan)
+sets(Return, Loan.back_on == now)
+{rest}
+"#
+    ))
+}
+
+#[test]
+fn a_derived_date_is_the_date_it_moves_and_its_marks() {
+    let holds = |row: &str| loan(&format!("forbidden(Loan, {row})"));
+    // days(28) alone is 1 mark, and beside days(42) it is 2.
+    assert!(holds("lent_on == 1, due_on == 2"));
+    assert!(!holds("lent_on == 1, due_on == 3"));
+    assert!(holds("lent_on == 1, due_on == 3, start_on == 0"));
+    // Past the last mark of the clock, and before the first.
+    assert!(holds("lent_on == 5, due_on > now"));
+    assert!(holds("lent_on == 0, start_on < lent_on"));
+    assert!(!holds("start_on >= lent_on"));
+}
+
+#[test]
+fn a_derived_date_is_null_while_the_date_it_moves_is() {
+    assert!(!loan(
+        "forbidden(Loan, purge_on == present, back_on == null)"
+    ));
+    assert!(!loan(
+        "forbidden(Loan, purge_on == null, back_on == present)"
+    ));
+    assert!(loan("forbidden(Loan, purge_on == null)"));
+}
+
+#[test]
+fn a_copy_of_a_derived_date_is_a_date_of_the_clock() {
+    let tell = |row: &str| {
+        loan(&format!(
+            "sets(Tell, Loan.told_on == Loan.due_on)\nforbidden(Loan, {row})"
+        ))
+    };
+    assert!(tell("lent_on == 3, told_on == 4"));
+    // The clock has no mark for the date one after 5, so the step does not run.
+    assert!(!tell("lent_on == 5, told_on == present"));
+    assert!(!tell("told_on != due_on, told_on == present"));
+}
+
+#[test]
+fn a_length_of_a_derived_date_is_a_mark_where_something_reads_it() {
+    let clock = |rule: &str| {
+        let model = model_from(&format!(
+            r#"
+entity Loan "Loan" {{
+  id: Int @pk
+  lent_on: Date @default(now())
+  due_on: Date @derived(lent_on + days(14))
+  purge_on: Date @derived(due_on + days(400))
+}}
+usecase Lend "Lend"
+creates(Lend, Loan)
+{rule}
+"#
+        ));
+        model.clock_marks().map(|marks| marks.text())
+    };
+    assert_eq!(clock("").as_deref(), None);
+    assert_eq!(
+        clock("forbidden(Loan, due_on < lent_on)").as_deref(),
+        Some("14 days = 1 mark")
+    );
+    assert!(clock("forbidden(Loan, purge_on < lent_on)")
+        .is_some_and(|marks| marks.contains("400 days = 2 marks")));
+}

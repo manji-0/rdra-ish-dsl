@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use rdra_ish_syntax::ast::TimeUnit;
+use rdra_ish_syntax::ast::{DurationLit, TimeUnit};
+
+use super::ColumnType;
 
 /// A length of time a step adds to a date, or takes from it: `days(14)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,6 +33,23 @@ impl Duration {
         })
     }
 
+    /// The length `lit` spells, to add to a date of type `to` or (`minus`) to take away; `Err` with
+    /// why there is none, or with nothing for a unit that the parser has reported.
+    pub fn read(lit: &DurationLit, minus: bool, to: &ColumnType) -> Result<Self, Option<String>> {
+        let unit = lit.unit().ok_or(None)?;
+        let count = lit.count.parse().unwrap_or(i64::MAX);
+        let shift = Duration::new(count, unit, minus).ok_or_else(|| {
+            let most = Self::MOST_MINUTES / unit.minutes();
+            let (unit, count) = (unit.as_str(), &lit.count);
+            format!("`{unit}({count})` is not from 1 to {most} {unit}")
+        })?;
+        if *to == ColumnType::Date && unit != TimeUnit::Days {
+            let reason = "the column is a `Date`, which holds no time of day: write `days(n)`, or make it a `DateTime`";
+            return Err(Some(reason.to_string()));
+        }
+        Ok(shift)
+    }
+
     pub fn count(&self) -> u32 {
         self.count
     }
@@ -46,6 +65,14 @@ impl Duration {
     /// Its length in minutes, whatever its sign.
     pub fn minutes(&self) -> i64 {
         i64::from(self.count) * self.unit.minutes()
+    }
+
+    /// The minutes it adds to a date, below 0 where it takes them away.
+    pub fn signed_minutes(&self) -> i64 {
+        match self.minus {
+            true => -self.minutes(),
+            false => self.minutes(),
+        }
     }
 
     /// `days(14)`.
