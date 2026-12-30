@@ -540,6 +540,7 @@ fn check_lemmas() -> bool {
 #[cfg(not(kani))]
 const PLANTS: &[&str] = &[
     "prove_compare",
+    "prove_arith",
     "prove_false_lemma",
     "prove_false_rule",
     "prove_drop_lemmas",

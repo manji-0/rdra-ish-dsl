@@ -125,6 +125,11 @@ impl Dump<'_> {
                 json!(["index", e, self.reference(at, depth)])
             }
             Term::Now => json!(["now"]),
+            // The proofs' syntax has no arithmetic.
+            Term::Arith(_) => {
+                self.outside.push("arithmetic over columns".to_string());
+                json!(["null"])
+            }
         }
     }
 

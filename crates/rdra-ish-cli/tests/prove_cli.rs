@@ -911,11 +911,11 @@ forbidden(Order, status == requested, done == yes)
 
 /// Under `--entity`, a build error the scope defers is in the system the prover encodes, so
 /// it must change nothing a proved rule depends on (claim B2). Approve's guard reads a derived
-/// column the build cannot evaluate and is built as `false`; Approve raises the event that
+/// column the build cannot evaluate (it is worked out from a key) and is built as `false`; Approve raises the event that
 /// starts ShipIt, which ships the shipment the rule forbids. The rule's plain cone runs ShipIt
 /// without the mark and reads no Audit var, so the error is deferred. Were the deferred error
-/// ignored, the run would print `proved:` for the rule, which the same model with the
-/// equivalent `Audit.count == 0` refutes. The deferred error blocks the run.
+/// ignored, the run would print `proved:` for the rule, which the same model with a guard
+/// Approve can meet, `Audit.count == 0`, refutes. The deferred error blocks the run.
 #[test]
 fn a_deferred_error_never_reaches_a_proved_rule() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
@@ -926,9 +926,9 @@ fn a_deferred_error_never_reaches_a_proved_rule() {
     std::fs::create_dir_all(&dir).unwrap();
     let model = r#"entity Order "注文" { id: Int @pk  status: Enum(pending, closed) @default(pending) }
 entity Shipment "出荷" { id: Int @pk  status: Enum(waiting, shipped) @default(waiting) }
-entity Audit "監査記録" { id: Int @pk  count: Int @default("0")  score: Int @derived(count * 2) }
+entity Audit "監査記録" { id: Int @pk  shipment_id: Int  count: Int @default("0")  score: Int @derived(shipment_id * 2) }
 relate(Shipment, Order, N:1)
-relate(Audit, Shipment, N:1)
+relate(Audit, Shipment, N:1).key(shipment_id)
 usecase Place "注文確定"
 usecase Prepare "出荷準備"
 usecase Record "監査記録"

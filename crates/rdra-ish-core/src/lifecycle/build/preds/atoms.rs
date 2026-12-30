@@ -2,17 +2,92 @@
 
 use std::collections::BTreeSet;
 
-use super::{cmp_op, columns_cmp, one_slot_set};
+use super::{cmp_op, columns_cmp, one_slot_set, present};
 use crate::lifecycle::build::naming::is_driven;
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
-use crate::lifecycle::types::{At, CmpOp, Domain, Pred, Site, Term, Value};
+use crate::lifecycle::types::{Arith, At, CmpOp, Domain, Pred, Site, Term, Value, ARITH_MOST};
 use crate::model::{
-    CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey, FkId, ParentRef,
+    ArithExpr, ArithOperand, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue,
+    EntityKey, FkId, ParentRef,
 };
 
+/// Why the lifecycle cannot work out an arithmetic `@derived` column.
+enum Unheld {
+    /// It reads this key column, whose value no var holds.
+    Key(String),
+    /// It reads this column, which has no var though it is no key.
+    NoVar(String),
+    /// Its value can pass `ARITH_MOST`.
+    TooLarge,
+    /// It holds more than `MOST_OPERATIONS`.
+    TooLong,
+}
+
+/// The most operations a read of a `@derived` column may hold, each derived column it reads
+/// put in as its expression: one that reads another twice doubles them.
+const MOST_OPERATIONS: usize = 64;
+
 impl<'m> Builder<'m> {
+    /// The term that reads a column of the row `at`, and its domain: the slot of its var, or
+    /// the arithmetic of a `@derived` column over the columns it reads.
     pub(super) fn slot(&self, ek: EntityKey, column: &str, at: At) -> Option<(Term, Domain)> {
+        match self.derived(ek, column) {
+            Some(DerivedExpr::Arith(expr)) => self.calculated(ek, column, expr, at, &mut 0).ok(),
+            _ => self.var_slot(ek, column, at),
+        }
+    }
+
+    /// The value of an arithmetic `@derived` column: `expr` over the columns it reads, a derived
+    /// one of them read the same way, and `operations` the ones built so far. Analysis has
+    /// rejected a cycle.
+    fn calculated(
+        &self,
+        ek: EntityKey,
+        column: &str,
+        expr: &ArithExpr,
+        at: At,
+        operations: &mut usize,
+    ) -> Result<(Term, Domain), Unheld> {
+        *operations += 1;
+        if *operations > MOST_OPERATIONS {
+            return Err(Unheld::TooLong);
+        }
+        let mut operand = |o: &ArithOperand| {
+            let column = match o {
+                ArithOperand::Int(n) => return Ok((Term::Int(*n), Domain::Int)),
+                ArithOperand::Column(c) => c,
+            };
+            if let Some(DerivedExpr::Arith(inner)) = self.derived(ek, column) {
+                return self.calculated(ek, column, inner, at, operations);
+            }
+            if self.model.column_fk(ek, column).is_some() {
+                return Err(Unheld::Key(column.clone()));
+            }
+            self.var_slot(ek, column, at)
+                .ok_or_else(|| Unheld::NoVar(column.clone()))
+        };
+        let ((lhs, ld), (rhs, rd)) = (operand(&expr.lhs)?, operand(&expr.rhs)?);
+        let term = Term::Arith(Box::new(Arith {
+            column: column.to_string(),
+            lhs,
+            op: expr.op,
+            rhs,
+        }));
+        if term.span(self.bounds.int_max).is_none() {
+            return Err(Unheld::TooLarge);
+        }
+        let null = ld.has_null() || rd.has_null();
+        Ok((
+            term,
+            match null {
+                true => Domain::NullableInt,
+                false => Domain::Int,
+            },
+        ))
+    }
+
+    fn var_slot(&self, ek: EntityKey, column: &str, at: At) -> Option<(Term, Domain)> {
         let e = self.ent_of[&ek];
         let var = *self.col_var.get(&(e, column.to_string()))?;
         Some((
@@ -32,8 +107,8 @@ impl<'m> Builder<'m> {
             .as_ref()
     }
 
-    /// `slot`, after reporting a read of an arithmetic `@derived` column, which has no var. A
-    /// read of any other column of the entity with no var, a key column included, is recorded
+    /// `slot`, after reporting a read of an arithmetic `@derived` column that cannot be worked
+    /// out. A read of any other column of the entity with no var, a key column included, is recorded
     /// for `unread_columns` (claim F4), unless the caller takes it back (`unchanged` of a
     /// column nothing writes): each caller reports what it cannot read (`eq_atom` reads a
     /// key's null through its owner var, `key_eq_atom`, and `unchanged` reads a key through
@@ -45,10 +120,25 @@ impl<'m> Builder<'m> {
         at: At,
         site: &Site,
     ) -> Option<(Term, Domain)> {
-        if let Some(DerivedExpr::Arith(_)) = self.derived(ek, column) {
-            let column = format!("{}.{column}", self.model.entities[ek].id);
-            let site = site.clone();
-            self.diag(vec![ek], StateDiag::DerivedColumnRead { column, site });
+        if let Some(DerivedExpr::Arith(expr)) = self.derived(ek, column) {
+            let reason = match self.calculated(ek, column, expr, at, &mut 0) {
+                Ok(found) => return Some(found),
+                Err(Unheld::Key(key)) => {
+                    format!("it reads {key}, a key, whose value the lifecycle does not hold")
+                }
+                Err(Unheld::TooLarge) => format!(
+                    "its value can pass {ARITH_MOST} at this Int range; lower `--int-range-max`"
+                ),
+                Err(Unheld::TooLong) => format!(
+                    "it holds more than {MOST_OPERATIONS} operations once the derived columns it reads are put in"
+                ),
+                Err(Unheld::NoVar(read)) => {
+                    let id = &self.model.entities[ek].id;
+                    self.unread.push(format!("{id}.{read}"));
+                    return None;
+                }
+            };
+            self.derived_read(ek, column, reason, site);
             return None;
         }
         let found = self.slot(ek, column, at);
@@ -64,6 +154,37 @@ impl<'m> Builder<'m> {
         found
     }
 
+    /// `DerivedColumnRead` for `column`, an arithmetic `@derived` one.
+    pub(super) fn derived_read(
+        &mut self,
+        ek: EntityKey,
+        column: &str,
+        reason: String,
+        site: &Site,
+    ) {
+        let diag = StateDiag::DerivedColumnRead {
+            column: format!("{}.{column}", self.model.entities[ek].id),
+            reason,
+            site: site.clone(),
+        };
+        self.diag(vec![ek], diag);
+    }
+
+    /// `term`, a number read by `slot`, is null: it, or an operand of its arithmetic, is.
+    pub(super) fn is_null(&self, term: &Term) -> Pred {
+        let mut nulls: Vec<Pred> = (present(&self.ts, term).into_iter())
+            .map(|p| match p {
+                Pred::Cmp(t, _, null) => Pred::Cmp(t, CmpOp::Eq, null),
+                other => unreachable!("a slot is present when {other:?}"),
+            })
+            .collect();
+        match nulls.len() {
+            0 => Pred::False,
+            1 => nulls.remove(0),
+            _ => Pred::Or(nulls),
+        }
+    }
+
     /// `column == value` on one entity slot.
     pub(super) fn eq_atom(
         &mut self,
@@ -76,7 +197,8 @@ impl<'m> Builder<'m> {
         if let Some(DerivedExpr::Logical(expr)) = self.derived(ek, column) {
             return self.derived_eq(ek, at, expr, value, site);
         }
-        if let EffectValue::Int(n) = value {
+        let calculated = matches!(self.derived(ek, column), Some(DerivedExpr::Arith(_)));
+        if let (false, EffectValue::Int(n)) = (calculated, value) {
             if !(0..=i64::from(self.bounds.int_max)).contains(n) {
                 self.out_of_bounds(*n, site, ek);
             }
@@ -104,14 +226,19 @@ impl<'m> Builder<'m> {
             (Domain::Nullable, EffectValue::Null) => lit(Value::NULL),
             (Domain::Nullable, EffectValue::Present | EffectValue::Int(_)) => lit(Value::PRESENT),
             (Domain::Int | Domain::NullableInt, EffectValue::Int(n)) => {
-                Pred::Cmp(term, CmpOp::Eq, Term::Int(*n))
+                let n = match calculated {
+                    true => self.int_term(*n, &term, ek, site),
+                    false => Term::Int(*n),
+                };
+                Pred::Cmp(term, CmpOp::Eq, n)
             }
             // A non-null column is always present (language reference, "Null").
             (Domain::Int | Domain::Enum(_) | Domain::Bool, EffectValue::Present) => Pred::True,
-            (Domain::NullableInt, EffectValue::Null) => lit(Value::NULL),
-            (Domain::NullableInt, EffectValue::Present) => {
-                Pred::Cmp(term, CmpOp::Ne, Term::Lit(Value::NULL))
-            }
+            (Domain::NullableInt, EffectValue::Null) => self.is_null(&term),
+            (Domain::NullableInt, EffectValue::Present) => match present(&self.ts, &term) {
+                mut one if one.len() == 1 => one.remove(0),
+                all => Pred::And(all),
+            },
             _ => Pred::False,
         }
     }
@@ -233,8 +360,7 @@ impl<'m> Builder<'m> {
         what: &str,
     ) -> Option<Term> {
         if let Some(DerivedExpr::Arith(_)) = self.derived(ek, column) {
-            self.read_slot(ek, column, at, site);
-            return None;
+            return self.read_slot(ek, column, at, site).map(|(term, _)| term);
         }
         match self.slot(ek, column, at) {
             Some((term, domain)) if domain.is_numeric() => Some(term),
@@ -252,9 +378,12 @@ impl<'m> Builder<'m> {
         }
     }
 
-    pub(super) fn int_term(&mut self, n: i64, ek: EntityKey, site: &Site) -> Term {
-        if !(0..=i64::from(self.bounds.int_max)).contains(&n) {
-            self.out_of_bounds(n, site, ek);
+    /// The literal `n`, compared with `read`: `IntLiteralOutOfBounds` when it is no number `read`
+    /// can be in this Int range.
+    pub(super) fn int_term(&mut self, n: i64, read: &Term, ek: EntityKey, site: &Site) -> Term {
+        let (least, most) = read.span(self.bounds.int_max).unwrap_or((0, 0));
+        if !(least..=most).contains(&n) {
+            self.past(n, least..=most, site, ek);
         }
         Term::Int(n)
     }
@@ -284,23 +413,23 @@ impl<'m> Builder<'m> {
         }
         let what = prop.display();
         let op = cmp_op(prop.op);
-        let rhs = match &prop.rhs {
+        match &prop.rhs {
             CmpRhs::Values(_) => unreachable!("a set is read above"),
             CmpRhs::Value(v) => return self.value_atom(ek, at, &prop.lhs_column, op, v, site),
             CmpRhs::Column(c) if matches!(op, CmpOp::Eq | CmpOp::Ne) => {
                 return self.columns_eq(ek, at, &prop.lhs_column, op, c, site, what);
             }
-            CmpRhs::Column(c) => match self.numeric_term(ek, c, at, site, &what) {
-                Some(t) => t,
-                None => return Pred::False,
-            },
-            CmpRhs::IntLit(n) => self.int_term(*n, ek, site),
-            CmpRhs::Now => Term::Now,
-        };
-        match self.numeric_term(ek, &prop.lhs_column, at, site, &what) {
-            Some(lhs) => Pred::Cmp(lhs, op, rhs),
-            None => Pred::False,
+            CmpRhs::Column(_) | CmpRhs::IntLit(_) | CmpRhs::Now => {}
         }
+        let Some(lhs) = self.numeric_term(ek, &prop.lhs_column, at, site, &what) else {
+            return Pred::False;
+        };
+        let rhs = match &prop.rhs {
+            CmpRhs::Column(c) => self.numeric_term(ek, c, at, site, &what),
+            CmpRhs::IntLit(n) => Some(self.int_term(*n, &lhs, ek, site)),
+            _ => Some(Term::Now),
+        };
+        rhs.map_or(Pred::False, |rhs| Pred::Cmp(lhs, op, rhs))
     }
 
     /// `lhs == rhs` / `lhs != rhs` over two columns of one entity: both Int-typed, or of one
@@ -323,7 +452,7 @@ impl<'m> Builder<'m> {
         let l = self.read_slot(ek, lhs, at, site);
         let r = self.read_slot(ek, rhs, at, site);
         match (l, r) {
-            (Some(l), Some(r)) if l.1.compares_with(&r.1) => columns_cmp(l, op, r),
+            (Some(l), Some(r)) if l.1.compares_with(&r.1) => columns_cmp(&self.ts, l, op, r),
             _ => {
                 self.diag(
                     vec![ek],

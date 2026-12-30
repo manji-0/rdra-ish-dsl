@@ -257,6 +257,57 @@ fn a_planted_fault_in_the_proof_proves_nothing() {
     }
 }
 
+/// The encoding's `-` turned into `+` (`Enc::arith`): the check of a comparison against the
+/// native one finds it wherever a rule reads a difference, and the proof proves nothing.
+#[test]
+fn planted_arithmetic_proves_nothing() {
+    use crate::lifecycle::planted::dropping;
+    let Some(z3) = z3() else { return };
+    let ts = system_from(
+        r#"
+entity Line "明細" {
+  id: Int @pk
+  qty: Int
+  off: Int @null
+  net: Int @null @derived(qty - off)
+}
+usecase Add "追加"
+usecase Cut "値引き"
+creates(Add, Line)
+chooses(Add, Line.qty)
+condition Covers "値引き以上"
+holds(Covers, Line.qty >= 2)
+applies_to(Covers, Cut)
+sets(Cut, Line.off == 2)
+forbidden(Line, net < 0)
+"#,
+        Bounds::VERIFY,
+    );
+    let solve = || {
+        let mut solvers = [Z3::start(&z3).expect("z3 starts")];
+        prove::prove(
+            &ts,
+            None,
+            &[0],
+            &BTreeSet::new(),
+            &mut solvers,
+            ProveOptions::default(),
+        )
+        .expect("z3 answers")
+    };
+    let proof = solve();
+    assert_eq!(proof.proved(), 1, "{proof:?}");
+    assert!(proof.faults.is_empty(), "{:?}", proof.faults);
+    let proof = dropping("prove_arith", solve);
+    assert_eq!(proof.proved(), 0, "{proof:?}");
+    let says = "disagrees with the native comparison";
+    assert!(
+        proof.faults.iter().any(|f| f.contains(says)),
+        "{:?}",
+        proof.faults
+    );
+}
+
 /// The encoding's steps against the native ones at one instance (claim B1, C23): a proof at
 /// the run's bounds is checked on the twin's graph. Nothing planted, the rule is proved; a
 /// choice of every number narrowed in `Enc::one_of` (the numbers start one higher, so the

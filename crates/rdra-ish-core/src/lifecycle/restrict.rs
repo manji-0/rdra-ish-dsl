@@ -334,25 +334,29 @@ pub(crate) fn renumber_by(index: &[Option<u8>]) -> impl Fn(&mut u8) + '_ {
 }
 
 pub(crate) fn renumber_pred(pred: &mut Pred, at: &impl Fn(&mut u8)) {
-    let term = |t: &mut Term| {
-        if let Term::Slot {
-            at: At::Param(p) | At::Next(p),
-            ..
+    fn term(t: &mut Term, at: &impl Fn(&mut u8)) {
+        match t {
+            Term::Slot {
+                at: At::Param(p) | At::Next(p),
+                ..
+            }
+            | Term::Index(At::Param(p) | At::Next(p)) => at(p),
+            Term::Arith(a) => {
+                term(&mut a.lhs, at);
+                term(&mut a.rhs, at);
+            }
+            Term::Slot { .. } | Term::Index(_) | Term::Lit(_) | Term::Int(_) | Term::Now => {}
         }
-        | Term::Index(At::Param(p) | At::Next(p)) = t
-        {
-            at(p);
-        }
-    };
+    }
     match pred {
         Pred::True | Pred::False => {}
         Pred::Cmp(a, _, b) => {
-            term(a);
-            term(b);
+            term(a, at);
+            term(b, at);
         }
         Pred::In(a, vs) => {
-            term(a);
-            vs.iter_mut().for_each(term);
+            term(a, at);
+            vs.iter_mut().for_each(|v| term(v, at));
         }
         Pred::Not(p) => renumber_pred(p, at),
         Pred::And(ps) | Pred::Or(ps) => ps.iter_mut().for_each(|p| renumber_pred(p, at)),
@@ -437,13 +441,13 @@ impl Remap {
     }
 
     fn term(&self, t: &Term) -> Term {
-        match t {
+        t.map_leaves(&mut |t| match t {
             Term::Slot { var, at } => Term::Slot {
                 var: self.v(*var),
                 at: *at,
             },
             other => other.clone(),
-        }
+        })
     }
 
     pub(crate) fn pred(&self, p: &Pred) -> Pred {

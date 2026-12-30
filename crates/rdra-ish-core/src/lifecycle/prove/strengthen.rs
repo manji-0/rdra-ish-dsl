@@ -255,7 +255,7 @@ fn trim(binders: &[EntId], lits: &[Pred]) -> Formula {
     }
     let order: Vec<u8> = used.into_iter().collect();
     let at = |b: &u8| id8(order.iter().position(|x| x == b).expect("a used binder"));
-    let renumber = |t: &Term| match t {
+    let leaf = |t: &Term| match t {
         Term::Slot {
             var,
             at: At::Bound(b),
@@ -266,6 +266,7 @@ fn trim(binders: &[EntId], lits: &[Pred]) -> Formula {
         Term::Index(At::Bound(b)) => Term::Index(At::Bound(at(b))),
         other => other.clone(),
     };
+    let renumber = |t: &Term| t.map_leaves(&mut { leaf });
     let lits: Vec<Pred> = lits
         .iter()
         .map(|l| match l {

@@ -57,7 +57,8 @@ fn an_error_no_selected_cone_reads_is_deferred() {
 fn an_error_that_alters_a_selected_action_blocks() {
     let src = r#"
 entity Order "注文" { id: Int @pk  status: Enum(pending, paid) @default(pending) }
-entity Audit "監査" { id: Int @pk  count: Int @default(0)  score: Int @derived(count * 2) }
+entity Audit "監査" { id: Int @pk  order_id: Int  score: Int @derived(order_id * 2) }
+relate(Audit, Order, N:1).key(order_id)
 usecase Place "注文確定"
 usecase Pay "支払い"
 creates(Place, Order)
@@ -74,18 +75,18 @@ applies_to(Audited, Pay)
 }
 
 /// Approve raises the event that starts ShipIt, and its guard reads Audit's derived column,
-/// which the build cannot evaluate: the guard is built as `false`, so in the built system
+/// which the build cannot evaluate, as it is worked out from a key: the guard is built as `false`, so in the built system
 /// Approve never runs and no shipment is shipped. The rule over Order and Shipment reads no
 /// Audit var, and its plain cone runs ShipIt without the mark, so the error was deferred
 /// under `--entity Order`, `verify --prove` would prove a rule the model breaks (the same
-/// model with `Audit.count == 0`, which says the same, refutes it). Approve is in the rule's
+/// model with a guard Approve can meet, `Audit.count == 0`, refutes it). Approve is in the rule's
 /// exact cone, so the error blocks the run (claim B2 of docs/theory/claims.md).
 const RAISER_ERROR: &str = r#"
 entity Order "注文" { id: Int @pk  status: Enum(pending, closed) @default(pending) }
 entity Shipment "出荷" { id: Int @pk  status: Enum(waiting, shipped) @default(waiting) }
-entity Audit "監査記録" { id: Int @pk  count: Int @default("0")  score: Int @derived(count * 2) }
+entity Audit "監査記録" { id: Int @pk  shipment_id: Int  count: Int @default("0")  score: Int @derived(shipment_id * 2) }
 relate(Shipment, Order, N:1)
-relate(Audit, Shipment, N:1)
+relate(Audit, Shipment, N:1).key(shipment_id)
 usecase Place "注文確定"
 usecase Prepare "出荷準備"
 usecase Record "監査記録"

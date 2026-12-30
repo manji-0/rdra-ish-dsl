@@ -92,6 +92,7 @@ impl TransitionSystem {
             Term::Slot { var, .. } => out.extend([*var]),
             Term::Now => out.extend(self.now),
             Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
+            Term::Arith(_) => t.each_leaf(&mut |t| self.term_reads(t, out)),
         }
     }
 
@@ -212,6 +213,7 @@ impl TransitionSystem {
             },
             Term::Now => out.extend(self.now.map(|n| self.offset(n))),
             Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
+            Term::Arith(_) => t.each_leaf(&mut |t| self.term_cells_at(t, binding, bound, out)),
         }
     }
 

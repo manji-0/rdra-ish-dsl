@@ -8,7 +8,9 @@
 
 use serde_json::{json, Value as Json};
 
-use super::types::{At, Birth, CmpOp, Domain, Effect, ParamRole, Pred, Rhs, Start, Term, VarKind};
+use super::types::{
+    ArithOp, At, Birth, CmpOp, Domain, Effect, ParamRole, Pred, Rhs, Start, Term, VarKind,
+};
 use super::TransitionSystem;
 
 fn domain(d: &Domain) -> Json {
@@ -42,7 +44,18 @@ fn term(t: &Term) -> Json {
         Term::Int(n) => json!({ "int": { "n": n } }),
         Term::Index(a) => json!({ "index": { "at": at(a) } }),
         Term::Now => json!("now"),
+        Term::Arith(a) => {
+            json!({ "arith": { "l": term(&a.lhs), "op": arith_op(a.op), "r": term(&a.rhs) } })
+        }
     }
+}
+
+fn arith_op(o: ArithOp) -> Json {
+    json!(match o {
+        ArithOp::Add => "add",
+        ArithOp::Sub => "sub",
+        ArithOp::Mul => "mul",
+    })
 }
 
 fn op(o: CmpOp) -> Json {

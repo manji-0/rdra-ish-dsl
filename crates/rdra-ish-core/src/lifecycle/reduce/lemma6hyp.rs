@@ -157,18 +157,25 @@ fn term_params(term: &Term, out: &mut Vec<u8>) {
             At::Bound(_) => {}
         },
         Term::Lit(_) | Term::Int(_) | Term::Now => {}
+        Term::Arith(a) => {
+            term_params(&a.lhs, out);
+            term_params(&a.rhs, out);
+        }
     }
 }
 
 /// Whether `pred` reads a successor (`predNext`).
 fn pred_next(pred: &Pred) -> bool {
-    let term = |t: &Term| match t {
-        Term::Slot { at, .. } | Term::Index(at) => match at {
-            At::Next(_) => true,
-            At::Param(_) | At::Bound(_) => false,
-        },
-        Term::Lit(_) | Term::Int(_) | Term::Now => false,
-    };
+    fn term(t: &Term) -> bool {
+        match t {
+            Term::Slot { at, .. } | Term::Index(at) => match at {
+                At::Next(_) => true,
+                At::Param(_) | At::Bound(_) => false,
+            },
+            Term::Lit(_) | Term::Int(_) | Term::Now => false,
+            Term::Arith(a) => term(&a.lhs) || term(&a.rhs),
+        }
+    }
     match pred {
         Pred::True | Pred::False => false,
         Pred::Cmp(x, _, y) => term(x) || term(y),

@@ -445,7 +445,7 @@ fn witness_sites_use_the_path_form_of_check() {
 const NOT_CHECKED_ORDER: &str = "\
 scope: --entity Order
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
-  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
+  deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, and it reads order_id, a key, whose value the lifecycle does not hold
   whether Record can run is not decided: no cone of a selected entity keeps it
 ";
 

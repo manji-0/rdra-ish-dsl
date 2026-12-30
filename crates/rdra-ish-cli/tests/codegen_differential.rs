@@ -1795,6 +1795,16 @@ fn printed_code_computes_the_derived_columns() {
     ]);
 }
 
+/// Conditions that read a derived number: a product, a difference that is null while an operand
+/// is, one of a parent row, and one against another
+/// (tests/fixtures/codegen/derived_conditions.rdra).
+#[test]
+fn printed_code_checks_conditions_on_derived_numbers() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_conditions.rdra".to_string(),
+    ]);
+}
+
 /// Derived numbers whose names meet each other, a row or a variable of the generated code
 /// (tests/fixtures/codegen/derived_names.rdra).
 #[test]

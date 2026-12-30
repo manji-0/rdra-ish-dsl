@@ -19,19 +19,29 @@ pub(super) enum NextRead {
 /// Comparisons between two fixed values fold. `None` when some read has no such meaning.
 pub(super) fn fold_next(pred: &Pred, next: &dyn Fn(&Term) -> Option<NextRead>) -> Option<Pred> {
     let rec = |p: &Pred| fold_next(p, next);
-    let reads_next = |t: &Term| {
-        matches!(
-            t,
-            Term::Slot {
-                at: At::Next(_),
-                ..
-            } | Term::Index(At::Next(_))
-        )
-    };
+    let reads_next = Term::reads_next;
     // The term a read becomes: a literal for a fixed value, the input read kept as it is.
     let subst = |t: &Term| -> Option<Term> {
         if !reads_next(t) {
             return Some(t.clone());
+        }
+        // A derived column reads the field of a row only where every column it reads is
+        // still that row's own.
+        if let Term::Arith(_) = t {
+            let mut kept = true;
+            let out = t.map_leaves(&mut |leaf| match (leaf, next(leaf)) {
+                (Term::Slot { var, .. }, Some(NextRead::Term(to @ Term::Slot { var: v, .. })))
+                    if *var == v =>
+                {
+                    to
+                }
+                (Term::Int(_), _) => leaf.clone(),
+                _ => {
+                    kept = false;
+                    leaf.clone()
+                }
+            });
+            return (kept && matches!(out.row(), Some(At::Param(_)))).then_some(out);
         }
         Some(match next(t)? {
             NextRead::Value(v) => Term::Lit(v),
@@ -177,8 +187,7 @@ pub(super) fn reads_only_created(pred: &Pred, action: &Action) -> bool {
     };
     match pred {
         Pred::True | Pred::False => true,
-        Pred::Cmp(a, _, b) => created(a) && created(b),
-        Pred::In(a, vs) => created(a) && vs.iter().all(created),
+        Pred::Cmp(..) | Pred::In(..) => pred.terms().all(created),
         Pred::Not(p) => reads_only_created(p, action),
         Pred::And(ps) | Pred::Or(ps) => ps.iter().all(|p| reads_only_created(p, action)),
         Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } => false,

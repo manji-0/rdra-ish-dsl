@@ -509,6 +509,7 @@ fn compare_atom(
         Term::Slot { var, .. } => {
             matches!(ts.var(*var).kind, VarKind::Column { .. }) && ordered(&ts.var(*var).domain)
         }
+        Term::Arith(_) => true,
         _ => false,
     };
     let number = |t: &Term, of: &Term| match (t, of) {
@@ -528,19 +529,25 @@ fn compare_atom(
     let unsupported = || "a comparison of columns the generator does not print".to_string();
     // `None` for a column its row's state keeps null.
     let side = |t: &Term| -> Result<Option<Operand>, String> {
-        let Term::Slot { var, at } = t else {
-            return Err(unsupported());
-        };
-        let VarKind::Column { column, .. } = &ts.var(*var).kind else {
-            return Err(unsupported());
+        let (at, column, var) = match t {
+            Term::Slot { var, at } => match &ts.var(*var).kind {
+                VarKind::Column { column, .. } => (*at, column, Some(*var)),
+                _ => return Err(unsupported()),
+            },
+            // The row holds the derived column, which its database keeps.
+            Term::Arith(a) => (t.row().ok_or_else(unsupported)?, &a.column, None),
+            _ => return Err(unsupported()),
         };
         if let At::Next(_) = at {
-            if let Some(sum) = quant.as_deref().and_then(|q| (q.next_sum)(*var)) {
+            let var = var.ok_or_else(|| {
+                "a condition on a derived column of the row the use case writes".to_string()
+            })?;
+            if let Some(sum) = quant.as_deref().and_then(|q| (q.next_sum)(var)) {
                 return Ok(Some(sum));
             }
             let (input, decl) = quant
                 .as_deref()
-                .and_then(|q| (q.next_input)(*var))
+                .and_then(|q| (q.next_input)(var))
                 .ok_or_else(unsupported)?;
             let InputType::Value(FieldType::Scalar(ty)) = decl.ty else {
                 return Err(unsupported());
@@ -551,7 +558,7 @@ fn compare_atom(
                 ty,
             }));
         }
-        let (row, _, decl) = resolve(*at, rows, bind, quant).ok_or_else(unsupported)?;
+        let (row, _, decl) = resolve(at, rows, bind, quant).ok_or_else(unsupported)?;
         if decl.always_null.contains(column) {
             return Ok(None);
         }

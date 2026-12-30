@@ -472,7 +472,7 @@ impl Builder<'_> {
                     TemporalRhs::Value(EffectValue::Int(n)) | TemporalRhs::IntLit(n) => {
                         match self.numeric_term(ek, &atom.column, at, site, &what) {
                             Some(l) => {
-                                let r = self.int_term(*n, ek, site);
+                                let r = self.int_term(*n, &l, ek, site);
                                 Pred::Cmp(l, op, r)
                             }
                             None => Pred::False,
@@ -505,7 +505,7 @@ impl Builder<'_> {
                                 if (l.1.is_numeric() && r.1.is_numeric())
                                     || (!ordered && l.1.compares_with(&r.1)) =>
                             {
-                                columns_cmp(l, op, r)
+                                columns_cmp(&self.ts, l, op, r)
                             }
                             _ => {
                                 self.diag(

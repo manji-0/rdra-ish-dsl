@@ -7,6 +7,8 @@ use std::num::NonZeroU8;
 use crate::location::LocatedSpan;
 use crate::model::{ApiKey, BucKey, ConditionKey, EntityKey, EventKey, FkId, UseCaseKey};
 
+pub use rdra_ish_syntax::ast::ArithOp;
+
 /// Bounds are an input to the semantics, not a printer option. Every report states them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bounds {
@@ -736,19 +738,19 @@ impl Sum {
 }
 
 impl Pred {
-    /// Calls `f` with every term of the predicate, in the order of `terms`. It recurses over
+    /// Calls `f` with every leaf term of the predicate, in the order of `terms`. It recurses over
     /// the tree rather than keeping a stack on the heap, so a Kani harness can walk a tree of
     /// symbolic leaves (`cone.rs`, `proofs`); `pred_reads` walks it this way.
     pub fn each_term<'p>(&'p self, f: &mut impl FnMut(&'p Term)) {
         match self {
             Pred::True | Pred::False => {}
             Pred::Cmp(a, _, b) => {
-                f(a);
-                f(b);
+                a.each_leaf(f);
+                b.each_leaf(f);
             }
             Pred::In(a, values) => {
-                f(a);
-                values.iter().for_each(&mut *f);
+                a.each_leaf(f);
+                values.iter().for_each(|v| v.each_leaf(f));
             }
             Pred::Not(body)
             | Pred::Forall { body, .. }
@@ -775,8 +777,14 @@ impl Pred {
         })
     }
 
-    /// Every term of the predicate, left to right.
+    /// Every leaf term of the predicate, left to right: arithmetic is given as the terms it
+    /// reads (`Term::leaves`).
     pub fn terms(&self) -> impl Iterator<Item = &Term> {
+        self.operands().flat_map(Term::leaves)
+    }
+
+    /// Every term the predicate compares, left to right, arithmetic whole.
+    pub fn operands(&self) -> impl Iterator<Item = &Term> {
         self.nodes().flat_map(|pred| {
             let (first, second, rest): (_, _, &[Term]) = match pred {
                 Pred::Cmp(a, _, b) => (Some(a), Some(b), &[]),
@@ -791,19 +799,10 @@ impl Pred {
     /// without a plan (`pre_guards_hold`) ask this per guard and binding, so it walks the tree
     /// in place: `terms` keeps a stack on the heap.
     pub fn reads_next(&self) -> bool {
-        let next = |t: &Term| {
-            matches!(
-                t,
-                Term::Slot {
-                    at: At::Next(_),
-                    ..
-                } | Term::Index(At::Next(_))
-            )
-        };
         match self {
             Pred::True | Pred::False => false,
-            Pred::Cmp(a, _, b) => next(a) || next(b),
-            Pred::In(a, values) => next(a) || values.iter().any(next),
+            Pred::Cmp(a, _, b) => a.reads_next() || b.reads_next(),
+            Pred::In(a, values) => a.reads_next() || values.iter().any(Term::reads_next),
             Pred::Not(body)
             | Pred::Forall { body, .. }
             | Pred::Exists { body, .. }
@@ -1021,6 +1020,112 @@ pub enum Term {
     /// The slot index of a bound entity (compared with an owner var).
     Index(At),
     Now,
+    /// The value of an arithmetic `@derived` column, substituted where it is read. The column
+    /// has no var of its own.
+    Arith(Box<Arith>),
+}
+
+/// `lhs op rhs` over whole numbers. Its value is the true one, past the top of the Int range
+/// and below 0 too, and null when either operand is. The operands are numeric slots, `Int`
+/// literals, and arithmetic; the term is compared with numbers, never with a `Lit`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Arith {
+    /// The `@derived` column whose value it is, of the row its slots read: a printer whose
+    /// rows hold the column reads it there. No engine reads this name.
+    pub column: String,
+    pub lhs: Term,
+    pub op: ArithOp,
+    pub rhs: Term,
+}
+
+/// The whole number `lhs op rhs`. The build refuses arithmetic whose value can pass
+/// `ARITH_MOST` either way, so nothing a system holds stays at the end of an `i64` here.
+pub(crate) fn arith(op: ArithOp, lhs: i64, rhs: i64) -> i64 {
+    match op {
+        ArithOp::Add => lhs.saturating_add(rhs),
+        ArithOp::Sub => lhs.saturating_sub(rhs),
+        ArithOp::Mul => lhs.saturating_mul(rhs),
+    }
+}
+
+/// The largest size of a value of a `Term::Arith`, or of one of its operands: the largest
+/// integer of TLC, the narrowest of the engines that work it out.
+pub(crate) const ARITH_MOST: i64 = i32::MAX as i64;
+
+impl Term {
+    /// The least and the greatest number it can be when each column and `now` is in
+    /// `0..=int_max`; `None` for a term that is no number, or when a step on the way can pass
+    /// `ARITH_MOST`.
+    pub(crate) fn span(&self, int_max: u8) -> Option<(i64, i64)> {
+        match self {
+            Term::Slot { .. } | Term::Now => Some((0, i64::from(int_max))),
+            Term::Int(n) => Some((*n, *n)),
+            Term::Arith(a) => {
+                let ((l0, l1), (r0, r1)) = (a.lhs.span(int_max)?, a.rhs.span(int_max)?);
+                let ends = [(l0, r0), (l0, r1), (l1, r0), (l1, r1)].map(|(l, r)| arith(a.op, l, r));
+                Some((*ends.iter().min()?, *ends.iter().max()?))
+            }
+            Term::Lit(_) | Term::Index(_) => None,
+        }
+        .filter(|(lo, hi)| -ARITH_MOST <= *lo && *hi <= ARITH_MOST)
+    }
+
+    /// The terms it reads, left to right: itself, or the operands of its arithmetic.
+    pub fn leaves(&self) -> impl Iterator<Item = &Term> {
+        let mut stack = Vec::new();
+        let mut next = Some(self);
+        std::iter::from_fn(move || {
+            let mut term = next.take().or_else(|| stack.pop())?;
+            while let Term::Arith(a) = term {
+                stack.push(&a.rhs);
+                term = &a.lhs;
+            }
+            Some(term)
+        })
+    }
+
+    /// The one row whose columns the term reads, when it reads any.
+    pub fn row(&self) -> Option<At> {
+        let mut rows = self.leaves().filter_map(|t| match t {
+            Term::Slot { at, .. } => Some(*at),
+            _ => None,
+        });
+        let first = rows.next()?;
+        rows.all(|at| at == first).then_some(first)
+    }
+
+    /// `leaves`, without a stack on the heap.
+    pub fn each_leaf<'t>(&'t self, f: &mut impl FnMut(&'t Term)) {
+        match self {
+            Term::Arith(a) => {
+                a.lhs.each_leaf(f);
+                a.rhs.each_leaf(f);
+            }
+            leaf => f(leaf),
+        }
+    }
+
+    /// The term with each of its `leaves` replaced by what `f` makes of it.
+    pub fn map_leaves(&self, f: &mut impl FnMut(&Term) -> Term) -> Term {
+        match self {
+            Term::Arith(a) => Term::Arith(Box::new(Arith {
+                column: a.column.clone(),
+                lhs: a.lhs.map_leaves(f),
+                op: a.op,
+                rhs: a.rhs.map_leaves(f),
+            })),
+            leaf => f(leaf),
+        }
+    }
+
+    /// Whether it reads the successor.
+    pub fn reads_next(&self) -> bool {
+        match self {
+            Term::Slot { at, .. } | Term::Index(at) => matches!(at, At::Next(_)),
+            Term::Arith(a) => a.lhs.reads_next() || a.rhs.reads_next(),
+            Term::Lit(_) | Term::Int(_) | Term::Now => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

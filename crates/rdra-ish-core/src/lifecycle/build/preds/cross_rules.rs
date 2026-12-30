@@ -264,7 +264,7 @@ impl Builder<'_> {
             let there = self.read_slot(ek, column, other, site);
             let here = self.read_slot(ek, column, own, site);
             if let (Some(there), Some(here)) = (there, here) {
-                parts.push(columns_cmp(there, op, here));
+                parts.push(columns_cmp(&self.ts, there, op, here));
             } else {
                 let entity = &model.entities[ek].id;
                 self.diag(

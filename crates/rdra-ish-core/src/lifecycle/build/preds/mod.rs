@@ -13,6 +13,7 @@ pub(in crate::lifecycle) use display::holds_formula;
 
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, CmpOp, Domain, Pred, Premise, Site, Term, Value, VarId};
+use crate::lifecycle::TransitionSystem;
 use crate::model::{CmpOpModel, CrossCmpRhs, CrossEntityCondition, EntityKey, FkId};
 
 /// Binds each entity of a predicate to a slot reference.
@@ -98,24 +99,32 @@ fn cmp_op(op: CmpOpModel) -> CmpOp {
 /// holds whenever either is null (language reference, § Null). The guard goes on each operand
 /// that can be null; an ordered operator already fails on null. A bare `Pred::Cmp` of two
 /// slots is term equality, under which null equals null, as a copy between columns needs.
-fn columns_cmp((lt, ld): (Term, Domain), op: CmpOp, (rt, rd): (Term, Domain)) -> Pred {
+fn columns_cmp(
+    ts: &TransitionSystem,
+    (lt, ld): (Term, Domain),
+    op: CmpOp,
+    (rt, rd): (Term, Domain),
+) -> Pred {
     // Two columns without null are of one domain, or both Int-typed.
     if !matches!(op, CmpOp::Eq | CmpOp::Ne) || !(ld.has_null() || rd.has_null()) {
         return Pred::Cmp(lt, op, rt);
     }
-    let present = |t: &Term| Pred::Cmp(t.clone(), CmpOp::Ne, Term::Lit(Value::NULL));
-    let mut eq = Vec::new();
-    if ld.has_null() {
-        eq.push(present(&lt));
-    }
-    if rd.has_null() {
-        eq.push(present(&rt));
-    }
+    let mut eq = present(ts, &lt);
+    eq.extend(present(ts, &rt));
     eq.push(super::slots_eq((lt, &ld), (rt, &rd)));
     match op {
         CmpOp::Eq => Pred::And(eq),
         _ => Pred::Not(Box::new(Pred::And(eq))),
     }
+}
+
+/// The nullable slots `term` reads, itself or an operand of its arithmetic, each not null: the
+/// term is present exactly when all are.
+fn present(ts: &TransitionSystem, term: &Term) -> Vec<Pred> {
+    (term.leaves())
+        .filter(|t| matches!(t, Term::Slot { var, .. } if ts.var(*var).domain.has_null()))
+        .map(|t| Pred::Cmp(t.clone(), CmpOp::Ne, Term::Lit(Value::NULL)))
+        .collect()
 }
 
 /// `t in (v, ..)` when each equality is `t == v` over one and the same slot.

@@ -129,18 +129,27 @@ impl Named {
                 }
             }
         }
-        // A read of a logical `@derived` column reads the columns of its expression, which may
-        // name another derived column declared before it: repeat until nothing new is named.
+        // A read of a `@derived` column reads the columns of its expression, which may name
+        // another derived column declared before it: repeat until nothing new is named.
         // Analysis rejects a cycle, so each column is expanded once.
         let mut expanded = HashSet::new();
         loop {
             let before = expanded.len();
             for (ek, entity) in &model.entities {
                 for col in &entity.columns {
-                    if let Some(DerivedExpr::Logical(expr)) = &col.derived_expr {
-                        let key = (ek, col.name.clone());
-                        if n.any.contains(&key) && expanded.insert(key) {
-                            n.check(model, ek, expr);
+                    let Some(derived) = &col.derived_expr else {
+                        continue;
+                    };
+                    let key = (ek, col.name.clone());
+                    if !n.any.contains(&key) || !expanded.insert(key) {
+                        continue;
+                    }
+                    match derived {
+                        DerivedExpr::Logical(expr) => n.check(model, ek, expr),
+                        DerivedExpr::Arith(expr) => {
+                            for operand in expr.columns() {
+                                n.number(ek, operand);
+                            }
                         }
                     }
                 }
@@ -199,7 +208,7 @@ impl Named {
                 || column(name).is_some_and(|c| match c.col_type {
                     ColumnType::Enum(_) | ColumnType::Bool | ColumnType::Variation(_) => true,
                     ColumnType::String => false,
-                    _ => self.numeric.contains(&(ek, name.clone())),
+                    _ => c.derived_expr.is_none() && self.numeric.contains(&(ek, name.clone())),
                 })
         };
         if !set.iter().all(held) {

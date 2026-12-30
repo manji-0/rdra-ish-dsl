@@ -1,5 +1,7 @@
 //! What a use case's `sets`, `copies`, and `drives` write: the guarded effects of an action.
 
+use std::ops::RangeInclusive;
+
 use super::{prior_write, slots_eq, ActionDraft, Builder, CopyMiss, EffectRhs};
 use crate::analysis::AppliedBody;
 use crate::lifecycle::build::preds;
@@ -815,11 +817,23 @@ impl<'m> Builder<'m> {
     }
 
     pub(super) fn out_of_bounds(&mut self, value: i64, site: &Site, ek: EntityKey) {
+        self.past(value, 0..=i64::from(self.bounds.int_max), site, ek);
+    }
+
+    /// `IntLiteralOutOfBounds` for a literal outside `domain`.
+    pub(super) fn past(
+        &mut self,
+        value: i64,
+        domain: RangeInclusive<i64>,
+        site: &Site,
+        ek: EntityKey,
+    ) {
         self.diag(
             vec![ek],
             StateDiag::IntLiteralOutOfBounds {
                 value,
-                max: self.bounds.int_max,
+                min: *domain.start(),
+                max: *domain.end(),
                 site: site.clone(),
             },
         );

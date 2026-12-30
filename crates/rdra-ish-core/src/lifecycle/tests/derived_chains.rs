@@ -94,29 +94,30 @@ fn a_derived_column_that_asks_for_null_or_lists_present_reads_it_as_written() {
     ]);
 }
 
-/// An Int `@derived` column has no value in the lifecycle, so a Bool one that reads it is
-/// the error `DerivedColumnRead`, not a verdict.
+/// A Bool column that reads an arithmetic one is unknown where that one is null.
 #[test]
-fn a_chain_through_an_arithmetic_derived_column_is_derived_column_read() {
-    let d = derive_src(
-        r#"
-entity Item "品目" {
+fn a_chain_through_an_arithmetic_derived_column_passes_null_on() {
+    for (rule, broken) in [
+        ("forbidden(Item, dn == null)", true),
+        ("forbidden(Item, dn == null, x == present)", false),
+        ("forbidden(Item, dn == true)", true),
+        ("forbidden(Item, dn == false)", false),
+    ] {
+        let d = derive_src(&format!(
+            r#"
+entity Item "品目" {{
   id: Int @pk
   x: Int @null
   n: Int @null @derived(x + 1)
-  dn: Bool @null @derived(n >= 2)
-}
+  dn: Bool @null @derived(n >= 3)
+}}
 usecase Make "作成"
+usecase Fill "記入"
 creates(Make, Item)
-forbidden(Item, dn == null)
-"#,
-    );
-    assert!(
-        d.has(
-            "Item",
-            |x| matches!(x, StateDiag::DerivedColumnRead { column, .. } if column == "Item.n")
-        ),
-        "{:?}",
-        d.diags
-    );
+sets(Fill, Item.x == 2)
+{rule}
+"#
+        ));
+        assert_eq!(violated(&d), broken, "{rule}: {:?}", d.diags);
+    }
 }

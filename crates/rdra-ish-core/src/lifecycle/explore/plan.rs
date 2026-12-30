@@ -496,6 +496,6 @@ fn term_on_row(term: &Term, read: &mut Option<(u8, VarId)>) -> bool {
             ..
         } => false,
         Term::Lit(_) | Term::Int(_) => true,
-        Term::Index(_) | Term::Now => false,
+        Term::Index(_) | Term::Now | Term::Arith(_) => false,
     }
 }

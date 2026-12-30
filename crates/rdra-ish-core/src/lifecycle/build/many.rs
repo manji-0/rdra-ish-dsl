@@ -634,16 +634,17 @@ fn differs_per_row(whole: &Action, parent: u8, row: u8, q: u8) -> bool {
 /// `fixed` says which terms have one value for the whole call.
 fn holds_until_last(pred: &Pred, total: VarId, minus: bool, fixed: &dyn Fn(&Term) -> bool) -> bool {
     let reads = |t: &Term| is_slot_of(t, &[total]);
+    let still = |t: &Term| t.leaves().all(fixed);
     match pred {
         Pred::And(parts) | Pred::Or(parts) => {
             (parts.iter()).all(|p| holds_until_last(p, total, minus, fixed))
         }
         // `total < b` limits it from above, and `a < total` from below.
-        Pred::Cmp(a, op, b) if reads(a) && fixed(b) => match minus {
+        Pred::Cmp(a, op, b) if reads(a) && still(b) => match minus {
             false => matches!(op, CmpOp::Lt | CmpOp::Le),
             true => matches!(op, CmpOp::Gt | CmpOp::Ge),
         },
-        Pred::Cmp(a, op, b) if reads(b) && fixed(a) => match minus {
+        Pred::Cmp(a, op, b) if reads(b) && still(a) => match minus {
             false => matches!(op, CmpOp::Gt | CmpOp::Ge),
             true => matches!(op, CmpOp::Lt | CmpOp::Le),
         },
@@ -755,13 +756,15 @@ fn unlike_new_row(body: &Pred, a: &Action) -> Pred {
 
 /// `pred`, which has no quantifier, with each slot it reads moved by `at`.
 fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
-    let term = |t: &Term| match t {
-        Term::Slot { var, at: a } => Term::Slot {
-            var: *var,
-            at: at(*a),
-        },
-        Term::Index(a) => Term::Index(at(*a)),
-        other => other.clone(),
+    let term = |t: &Term| {
+        t.map_leaves(&mut |t| match t {
+            Term::Slot { var, at: a } => Term::Slot {
+                var: *var,
+                at: at(*a),
+            },
+            Term::Index(a) => Term::Index(at(*a)),
+            other => other.clone(),
+        })
     };
     let each = |parts: &[Pred]| parts.iter().map(|p| rebind(p, at)).collect();
     match pred {

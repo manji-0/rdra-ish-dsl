@@ -47,8 +47,12 @@ one value per slot.
 
 A `@derived` column is never a variable. A construct that reads a Bool `@derived` column reads
 its expression instead, and a derived column that expression reads is substituted the same
-way; analysis rejects a cycle among them (`DerivedColumnCycle`). One that reads an
-arithmetic `@derived` column is the error `DerivedColumnRead`. An undriven comparison
+way; analysis rejects a cycle among them (`DerivedColumnCycle`). An arithmetic `@derived` column
+is substituted alike: `amount > 24`, with `amount: Int @derived(qty * price)`, compares the
+product of the two columns' values, which can pass the top of the Int range or lie below 0. It is
+null while an operand is. The columns it reads get variables, as in any comparison of numbers. An
+expression the lifecycle cannot work out is the error `DerivedColumnRead`: one that reads a key,
+one whose value can pass 2147483647, or one of more than 64 operations. An undriven comparison
 (`stock < selling` with no `drives`) is evaluated on the Int values of its columns. A foreign key column is the owner variable, not an axis of
 `states`.
 
@@ -788,7 +792,7 @@ headers of the samples list these names
 | `DoubleModeledEnum { column, usecase }` | `DoubleModeledEnum_<E>_<usecase>_<column>` | error | A use case that does not create the entity `sets` a lifecycle column that `transitions` drive. |
 | `ContradictoryDrivenComparison { usecase, proposition, driven }` | `ContradictoryDrivenComparison_<E>_<usecase>_<proposition>` | error | A use case drives a comparison to one truth while its own Int `sets` make it the other. |
 | `DrivenComparisonColumnWritten { usecase, column, proposition, drivers }` | `DrivenComparisonColumnWritten_<E>_<usecase>_<column>` | warning | A use case `sets` a column a driven comparison reads without driving the comparison. |
-| `IntLiteralOutOfBounds { value, max }` | `IntLiteralOutOfBounds_<E>_<value>` | error | An Int literal or integer `@default` lies outside `0..max`. |
+| `IntLiteralOutOfBounds { value, min, max }` | `IntLiteralOutOfBounds_<E>_<value>` | error | An Int literal or integer `@default` lies outside `min..max`: the Int range, or the numbers the arithmetic `@derived` column it is compared with can be. |
 | `DomainTooLarge { column, values }` | `DomainTooLarge_<E>_<column>` | error | A column has more than the 256 values a state holds: a nullable Int at `--int-range-max 255`, a nullable Enum of 256 values, or an Enum of 257. |
 | `StateTooWide { bits, most }` | `StateTooWide` | error | A state of the system packs into more bits than a packed state addresses (`u32::MAX`, the width of a cell's bit offset): fewer instances or a smaller Int range. |
 | `UnsupportedComparison { comparison }` | `UnsupportedComparison_<E>_<comparison>` | error | An order comparison has a non-numeric operand, `==` / `!=` compares columns of different domains, both sides are one column of one row, a property compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names in `unchanged` such a column that a `drives` comparison reads, a rule, condition or property compares a key column with anything but `null` or `present` (its owner holds only whether it is linked), or a key column's parent has no lifecycle state. |
@@ -807,7 +811,7 @@ headers of the samples list these names
 | `UnboundCopySource { usecase, column, source, reason }` | `UnboundCopySource_<E>_<usecase>_<column>` | error | A copy names an `F` the step binds to no one row. The copy is not applied. |
 | `OffsetOnCreatedRow { usecase, column }` | `OffsetOnCreatedRow_<E>_<usecase>_<column>` | error | `sets(UC, E.col == E.col + k)` on a row the use case creates, or `+ F.n` where the column has no `@default`, or `F.n - E.col`: the column has no value before the step. The addition is not applied. |
 | `AmbiguousOwnerLink { statement, a, b, roles, rewrite }` | `AmbiguousOwnerLink_<E>_<a>_<b>` | error | A join between entities several keys join names no `.role`. The message gives the statement with the `.role` to add. |
-| `DerivedColumnRead { column }` | `DerivedColumnRead_<entity>_<column>` | error | A rule, condition, assertion, or property reads an arithmetic `@derived` column. |
+| `DerivedColumnRead { column }` | `DerivedColumnRead_<entity>_<column>` | error | A rule, condition, assertion, or property reads an arithmetic `@derived` column whose value the lifecycle cannot work out: it reads a key, can pass 2147483647 at the run's Int range, or holds more than 64 operations. |
 | `ConstraintViolated { name, ... }` | the rule's name, such as `Forbidden_Order_0` | error | A reachable state breaks a rule, a unique set, or a counted trigger's `EventOverflow_<E>_<Ev>_<UC>`. |
 | `AfterAssertViolated { anchor, ... }` | `AfterAssert_<anchor>_<i>` | error | A step of the anchor use case ends in a state that fails the assertion. |
 | `PropertyViolated { name, kind, instance, witness, lasso, ... }` | the property's name, such as `NeverShipped` | error | A property fails. Only `verify` reports it. |

@@ -94,7 +94,7 @@ asserts more than 1,000 probes.
 
 **Claim.** Every column a rule, a condition or a property of a built system reads has a variable
 in the system, or the build reports why not (`DerivedColumnRead` for an arithmetic `@derived`
-column, or another error of the build, such as `DomainTooLarge`, whose column has no variable on
+column it cannot work out, or another error of the build, such as `DomainTooLarge`, whose column has no variable on
 purpose). In a build that reports no error, a read with no variable is a fault of the builder:
 the build stops as a tool error, and a debug or `shadow` build panics with `shadow:`.
 
