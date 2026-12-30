@@ -3,8 +3,8 @@
 <!-- derived-from ./http-check.md -->
 <!-- constrained-by ../language-reference.md#query-shapes -->
 
-Status: accepted, with every recommendation of the [decisions](#decisions). [Step 1](#steps), the first page in Rust, is implemented:
-[the HTTP check](../cli-reference.md#the-http-check) says how to use it, and [what step 1 settled](#what-step-1-settled) what the design left open.
+Status: accepted, with every recommendation of the [decisions](#decisions). [Steps 1 and 2](#steps), the lists in Rust, are implemented:
+[the HTTP check](../cli-reference.md#the-http-check) says how to use it, and [what step 1](#what-step-1-settled) and [step 2](#what-step-2-settled) settled what the design left open.
 
 ## Summary
 
@@ -140,6 +140,16 @@ A list whose first page holds fewer than 10 rows by default needs the function t
 
 On the ticket service of the prototype the generated check finds the same 10 of the 13 mistakes, and reports none of the 3 correct services.
 
+### What step 2 settled
+
+- **The end of a list** is a value, `HttpResponse::end()`, and not the lack of one: `send` keeps its type, so the files that services have go on
+  compiling. A page of no items ends a list too, which is all that a service with an offset and no word of a next page can say.
+- **An offset.** `request.page` has `skip` beside `size` and `last`.
+- **A file with no `sends_pages`** is one from before. `codegen --code` looks for the function in the file, and writes a probe that calls it only where it is there.
+- **The page the service shows by itself** is still asked for first. It has to begin the list, and may be shorter where the further pages are asked for.
+
+On the ticket service the generated check then finds each of the 13 mistakes, and reports none of the 3 correct services.
+
 ## What it does not show
 
 - A query parameter with a value that the service has to refuse, such as a broken cursor or a size of -1.
@@ -151,7 +161,7 @@ On the ticket service of the prototype the generated check finds the same 10 of 
 Each step is a pull request that is useful by itself, and plants its mistakes in a service in a test.
 
 1. Done. Rust: the first page, the filter, the order, the fields and the caller. It finds 10 of the 13 mistakes.
-2. Rust: the pages, for the other three.
+2. Done. Rust: the pages, for the other three.
 3. TypeScript and Go.
 
 ## Later steps

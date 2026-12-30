@@ -408,6 +408,9 @@ pub struct HttpBinding {
     /// The database of the service `port` holds; in TypeScript a new one, for a port of its own, and
     /// in Go the port that holds it.
     pub database: String,
+    /// Whether the file says of which APIs it asks for the pages of a list (`sends_pages`): one
+    /// written before that was there does not.
+    pub pages: bool,
 }
 
 /// The probe of `domain` in `lang`: one line per contract stating the service implements it,

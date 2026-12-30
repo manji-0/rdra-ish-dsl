@@ -10,8 +10,9 @@ use super::{
 };
 
 /// The types the section declares.
-const TYPES: [&str; 5] = [
+const TYPES: [&str; 6] = [
     "ConfHttpWant",
+    "HttpPage",
     "HttpRequest",
     "HttpResponse",
     "ConfHttpCase",
@@ -51,6 +52,13 @@ pub const SETS_CLOCK: bool = false;
 pub {fun} send(db: {own}Database, request: HttpRequest) -> HttpResponse {{
     let _ = (db, request);
     {unwritten}
+}}
+
+/// Whether `send` asks `api` for the page that `request.page` names. The list of any other is
+/// checked on its first page alone, which has to hold all of up to 10 rows.
+pub fn sends_pages(api: &str) -> bool {{
+    let _ = api;
+    false
 }}
 
 /// The status the service answers a refusal with. The code of one by a condition is the id of
@@ -238,10 +246,25 @@ pub struct HttpRequest {
     /// the service finds by itself, such as the account of a session. For a list, each column that
     /// `.by` names and the path does not, by its own name: `account_id`.
     pub left: ::std::collections::BTreeMap<String, String>,
+    /// The page of a list to ask for, where `sends_pages` says so of the API; none for the page
+    /// that the service shows by itself.
+    pub page: Option<HttpPage>,
     /// What the store holds.
     pub rows: StoreSnapshot,
     /// The time the times of the rows are told from, in UTC: `2026-11-07T00:00:00Z`.
     pub now: String,
+}
+
+/// A page of a list. `send` puts it in the query as the service reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpPage {
+    /// The most items it may hold: the limit.
+    pub size: usize,
+    /// How many items the pages before it had: the offset.
+    pub skip: usize,
+    /// The body of the page before, which may say where this one begins; none for the first. Where
+    /// it says that no page follows, `send` returns [`HttpResponse::end`].
+    pub last: Option<String>,
 }
 
 /// What the router answers.
@@ -249,6 +272,15 @@ pub struct HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+}
+
+impl HttpResponse {
+    /// In place of an answer, where the page before is the last one of the list. A list also ends
+    /// with a page of no items.
+    #[allow(dead_code)]
+    pub fn end() -> Self {
+        Self { status: 0, body: String::new() }
+    }
 }
 
 /// A request of the cases, and what the store holds before and after it.
@@ -273,6 +305,8 @@ struct ConfHttpCase {
 /// Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
 /// port that holds the rows of its state, and compares the status and the rows stored with the
 /// model. `sets_clock` says whether the service takes the time of a request for the current one.
+/// `sends_pages` says of which APIs it asks for the further pages of a list; none where the file of
+/// the service has no such function.
 /// `status` gives the status of a refusal from the generated one, its code and its text. Returns
 /// a line that says what it called.
 ///
@@ -283,6 +317,7 @@ pub fn conform_http<Port: ConformancePort>(
     mut new_port: impl ::core::ops::FnMut() -> Port,
     cases: &str,
     sets_clock: bool,
+    sends_pages: Option<fn(&str) -> bool>,
     status: impl ::core::ops::Fn(u16, &str, &str) -> u16,
     send: impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
 ) -> Result<String, Vec<String>> {
@@ -299,6 +334,8 @@ pub fn conform_http<Port: ConformancePort>(
     let mut ran: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     // Of which a call that the model runs is refused for a value of the service's own.
     let mut denied: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
+    // The lists with pages of which the first alone is asked for.
+    let mut first_page: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     let (mut runs, mut lists, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize, 0_usize);
     let mut at_clock: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     for (n, line) in lines {
@@ -334,7 +371,9 @@ pub fn conform_http<Port: ConformancePort>(
                 let answer = if kind == "X" { Some(rest) } else { None };
                 // Told apart: a handler may refuse every list of several items.
                 let of = format!("{}{}", case.api, if case.several { " with several items" } else { "" });
-                match conf_http_case(&mut new_port(), &case, answer, &status, &send) {
+                let has_pages = case.list.as_ref().is_some_and(|how| how.split(' ').nth(1) == Some("page"));
+                let paged = has_pages && sends_pages.is_some_and(|sends| sends(&case.api));
+                match conf_http_case(&mut new_port(), &case, answer, paged, &status, &send) {
                     Err(why) if why == CONF_UNIMPLEMENTED => {
                         *unwritten.entry(case.api).or_insert(0) += 1;
                     }
@@ -371,6 +410,9 @@ pub fn conform_http<Port: ConformancePort>(
                             refused += 1;
                         } else if case.list.is_some() {
                             lists += 1;
+                            if has_pages && !paged {
+                                first_page.insert(of);
+                            }
                         } else {
                             ran.insert(of);
                             runs += 1;
@@ -405,6 +447,14 @@ pub fn conform_http<Port: ConformancePort>(
             line.push_str(&format!("{never}{}", never.join(", ")));
         }
     }
+    if !first_page.is_empty() {
+        let names: Vec<&str> = first_page.iter().map(String::as_str).collect();
+        let how = match sends_pages {
+            Some(_) => "`sends_pages` says false for it",
+            None => "the file of `send` has no `sends_pages`; add `pub fn sends_pages(api: &str) -> bool` and run `codegen --code` again",
+        };
+        line.push_str(&format!("; checked on its first page alone: {} ({how})", names.join(", ")));
+    }
     if !unwritten.is_empty() {
         line.push_str(&format!("; stopped at a function that is not written: {}", each(&unwritten)));
     }
@@ -412,11 +462,13 @@ pub fn conform_http<Port: ConformancePort>(
 }
 
 /// Sends one request: `answer` is what the model refuses it with, none for a call it runs. Whether
-/// the service answers so, and not with a refusal that a value of its own may cause.
+/// the service answers so, and not with a refusal that a value of its own may cause. A `paged` list
+/// is asked for page by page too.
 fn conf_http_case<Port: ConformancePort>(
     port: &mut Port,
     case: &ConfHttpCase,
     answer: Option<&str>,
+    paged: bool,
     status: &impl ::core::ops::Fn(u16, &str, &str) -> u16,
     send: &impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
 ) -> Result<bool, String> {
@@ -433,19 +485,20 @@ fn conf_http_case<Port: ConformancePort>(
         body: case.body.as_ref().map(|b| conf_http_times(b, now)),
         caller: case.caller.clone(),
         left: case.left.iter().map(|(k, v)| (k.clone(), conf_http_times(v, now))).collect(),
+        page: None,
         rows: rows.clone(),
         now: conf_http_time(now),
     };
     {seed};
     let before = {snapshot};
-    let sent = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| conf_catch(|| send(port, request))));
-    let response = match sent {
-        Ok(response) => response?,
-        Err(payload) => {
-            let why = conf_message(&*payload).unwrap_or("no text");
-            return Err(format!("panics: {why}"));
+    let response = conf_http_send(port, request.clone(), send)?;
+    if let (Some(how), true, 200..300) = (&case.list, paged, response.status) {
+        // A fault that the page of the service itself has is told of that one, below.
+        let own = conf_http_list(&before, &case.said, how, &response.body, true);
+        if own.is_ok_and(|n| n > 0 || case.said.is_empty()) {
+            conf_http_pages(port, &before, &request, &case.said, how, send)?;
         }
-    };
+    }
     let after = {snapshot};
     let is = response.status;
     let mut said: String = response.body.chars().take(300).collect();
@@ -475,9 +528,11 @@ fn conf_http_case<Port: ConformancePort>(
         }
         if let Some(how) = &case.list {
             unchanged()?;
-            return conf_http_list(&before, &case.said, how, &response.body)
-                .map(|()| true)
-                .map_err(|why| format!("is answered {is}, but {why}"));
+            return match conf_http_list(&before, &case.said, how, &response.body, paged) {
+                Ok(0) if paged && !case.said.is_empty() => Err(format!("is answered {is}, but its list has 0 items, and the model has {}", case.said.len())),
+                Ok(_) => Ok(true),
+                Err(why) => Err(format!("is answered {is}, but {why}")),
+            };
         }
         let want: Vec<String> = case.after.iter().map(|line| conf_http_times(line, now)).collect();
         return match conf_http_rows(&after, &want)? {
@@ -515,6 +570,63 @@ fn conf_http_case<Port: ConformancePort>(
     unchanged().map(|()| true)
 }
 
+/// What `send` returns, or why it returns nothing.
+fn conf_http_send<Port>(
+    port: &mut Port,
+    request: HttpRequest,
+    send: &impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
+) -> Result<HttpResponse, String> {
+    let sent = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| conf_catch(|| send(port, request))));
+    sent.unwrap_or_else(|payload| {
+        let why = conf_message(&*payload).unwrap_or("no text");
+        Err(format!("panics: {why}"))
+    })
+}
+
+/// Asks for a list by pages of one item, and of three, so that a page begins after each of them:
+/// together they have to hold the items of `said`.
+fn conf_http_pages<Port>(
+    port: &mut Port,
+    rows: &StoreSnapshot,
+    request: &HttpRequest,
+    said: &[String],
+    how: &str,
+    send: &impl ::core::ops::Fn(&mut Port, HttpRequest) -> HttpResponse,
+) -> Result<(), String> {
+    for size in [1, 3] {
+        let (mut skip, mut last) = (0, None);
+        loop {
+            let at = format!("by pages of {size}, after {skip} items,");
+            let page = HttpPage { size, skip, last: last.take() };
+            let is_first = page.last.is_none();
+            let response = conf_http_send(port, HttpRequest { page: Some(page), ..request.clone() }, send)?;
+            let is = response.status;
+            if response == HttpResponse::end() && !is_first {
+                break;
+            }
+            if !(200..300).contains(&is) {
+                let body: String = response.body.chars().take(300).collect();
+                return Err(format!("{at} is answered {is} {body}, and the model lists {} more rows: 200", said.len() - skip));
+            }
+            let items = conf_http_list(rows, &said[skip..], how, &response.body, true)
+                .map_err(|why| format!("{at} is answered {is}, but {why}"))?;
+            if items > size {
+                return Err(format!("{at} is answered {is}, but its list has {items} items"));
+            }
+            if items == 0 {
+                break;
+            }
+            skip += items;
+            last = Some(response.body);
+        }
+        if let Some(line) = said.get(skip) {
+            let name = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+            return Err(format!("by pages of {size} ends after {skip} items, and the model has {}: {name} is missing", said.len()));
+        }
+    }
+    Ok(())
+}
+
 /// Compares what the body says of the rows, a line of `said` for each, with the store.
 fn conf_http_body(before: &StoreSnapshot, after: &StoreSnapshot, said: &[String], body: &str, now: i64) -> Result<(), String> {
     if said.is_empty() {
@@ -533,8 +645,9 @@ fn conf_http_body(before: &StoreSnapshot, after: &StoreSnapshot, said: &[String]
 
 /// Compares the list that `body` holds with the items that the model says, a line of `said` for
 /// each. `how` has whether they come in an order, whether the list has pages, and the member of
-/// the body that holds it: `ordered page items`, with `*` for its one array.
-fn conf_http_list(rows: &StoreSnapshot, said: &[String], how: &str, body: &str) -> Result<(), String> {
+/// the body that holds it: `ordered page items`, with `*` for its one array. With `part` the body
+/// may hold the first of them alone. Returns how many it holds.
+fn conf_http_list(rows: &StoreSnapshot, said: &[String], how: &str, body: &str, part: bool) -> Result<usize, String> {
     let mut words = how.splitn(3, ' ');
     let mut word = || words.next().unwrap_or_default();
     let (ordered, pages, member) = (word() == "ordered", word() == "page", word());
@@ -547,15 +660,19 @@ fn conf_http_list(rows: &StoreSnapshot, said: &[String], how: &str, body: &str) 
         }
     };
     let name = |line: &str| line.split(' ').take(2).collect::<Vec<_>>().join(" ");
-    let counts = format!("its list has {} items, and the model has {}", items.len(), said.len());
-    let short = if pages { ". The first page has to hold up to 10 rows: where it is smaller, let `send` ask for more" } else { "" };
+    let size = items.len();
+    let counts = format!("its list has {size} items, and the model has {}{}", said.len(), if part { " from there on" } else { "" });
+    let short = if pages { ". The first page has to hold up to 10 rows: where it is smaller, let `send` ask for more, or for the pages that `request.page` names" } else { "" };
     if ordered {
         for (i, line) in said.iter().enumerate() {
             let Some(item) = items.get(i) else {
+                if part {
+                    break;
+                }
                 return Err(format!("{counts}: {} is missing{short}", name(line)));
             };
             if let Some(why) = differs(line, item)? {
-                let counts = if items.len() == said.len() { String::new() } else { format!("; {counts}") };
+                let counts = if part || size == said.len() { String::new() } else { format!("; {counts}") };
                 return Err(format!("item {} of its list is not {}: {why}{counts}", i + 1, name(line)));
             }
         }
@@ -576,7 +693,7 @@ fn conf_http_list(rows: &StoreSnapshot, said: &[String], how: &str, body: &str) 
     let more = if ordered { items.get(said.len()) } else { items.first() };
     match more {
         Some(item) => Err(format!("{counts}: {} is too many", item.chars().take(300).collect::<String>())),
-        None => Ok(()),
+        None => Ok(size),
     }
 }
 
