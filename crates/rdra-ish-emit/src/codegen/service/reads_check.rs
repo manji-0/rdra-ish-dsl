@@ -15,7 +15,9 @@ use super::super::ir::{DomainModel, Field, FieldType, Limit, Scalar};
 use super::super::limit::LARGEST_INT;
 use super::computed::{self, NULL};
 use super::flat;
-use crate::sql::{DeclaredRead, Dialect, StoreColumn, StoreTable, StoreTables, Unique, ValueType};
+use crate::sql::{
+    Asks, DeclaredRead, Dialect, StoreColumn, StoreTable, StoreTables, Unique, ValueType,
+};
 
 /// The most rows that differ in the columns of the sort alone.
 const MOST_SORTED: usize = 27;
@@ -109,20 +111,15 @@ pub(super) fn case(
     read: &DeclaredRead,
 ) -> Option<Case> {
     let fields = &domain.flat_row(&read.entity).1[..];
-    let columns = (fields.iter())
-        .map(|f| match &flat(domain, f)[..] {
-            [one] => Some(one.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<Field>>>()?;
+    let columns = stored_columns(domain, fields)?;
     let table = &tables.tables[&read.entity];
     let plan = Plan {
         domain,
         dialect: tables.dialect,
-        table,
+        table: Some(table),
         fields,
         columns,
-        read,
+        asks: &read.asks,
     };
     let base = plan.base()?;
     let near = plan.near(&base);
@@ -133,7 +130,17 @@ pub(super) fn case(
             .into_iter()
             .find(|row| plan.add(&mut rows, row, &asked));
     }
-    Some(plan.case(&rows, asked))
+    Some(plan.case(read, &rows, asked))
+}
+
+/// The columns with the type that is stored, an id's own; `None` where one is stored as several.
+fn stored_columns(domain: &DomainModel, fields: &[Field]) -> Option<Vec<Field>> {
+    (fields.iter())
+        .map(|f| match &flat(domain, f)[..] {
+            [one] => Some(one.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The values a call reads by: one per column of `Asks::equal`, and the range.
@@ -146,11 +153,12 @@ struct Asked {
 struct Plan<'a> {
     domain: &'a DomainModel,
     dialect: Dialect,
-    table: &'a StoreTable,
+    /// `None` for a check that writes no statement.
+    table: Option<&'a StoreTable>,
     fields: &'a [Field],
     /// The same with the type that is stored: an id's own.
     columns: Vec<Field>,
-    read: &'a DeclaredRead,
+    asks: &'a Asks,
 }
 
 impl Plan<'_> {
@@ -161,23 +169,26 @@ impl Plan<'_> {
     }
 
     fn stored(&self, at: usize) -> &StoreColumn {
-        &self.table.columns[&self.columns[at].wire]
+        let table = self
+            .table
+            .expect("a check that writes statements has a table");
+        &table.columns[&self.columns[at].wire]
     }
 
     fn is_key(&self, at: usize) -> bool {
-        self.read.asks.key.contains(&self.columns[at].wire)
+        self.asks.key.contains(&self.columns[at].wire)
     }
 
     /// Whether two rows may not hold one value in the column, alone or with others.
     fn is_unique(&self, at: usize) -> bool {
         let name = &self.columns[at].wire;
-        let uniques = &self.read.asks.uniques;
+        let uniques = &self.asks.uniques;
         self.is_key(at) || uniques.iter().any(|u| u.columns.contains(name))
     }
 
     /// Whether an index of the table refuses one of the two rows.
     fn clash(&self, a: &Row, b: &Row) -> bool {
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let same = |columns: &[String]| {
             let same = |at: usize| match [&a[at], &b[at]].map(String::as_str) {
                 [NULL, _] | [_, NULL] => false,
@@ -206,7 +217,7 @@ impl Plan<'_> {
 
     /// The columns that say which rows the read is of, the ones every call shares first.
     fn filters(&self) -> Vec<usize> {
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let compared = asks.fixed.iter().filter_map(|c| match c {
             EntityCondition::Comparison(p) => match &p.rhs {
                 CmpRhs::Column(c) => Some(c),
@@ -351,7 +362,7 @@ impl Plan<'_> {
             FieldType::Scalar(Scalar::Int | Scalar::Money | Scalar::Decimal)
         );
         if numbers {
-            for n in self.read.asks.fixed.iter().flat_map(numbers_of) {
+            for n in self.asks.fixed.iter().flat_map(numbers_of) {
                 out.extend([-1, 0, 1].map(|by| n.saturating_add(by).to_string()));
             }
         }
@@ -372,7 +383,7 @@ impl Plan<'_> {
         let mut row: Row = (0..self.columns.len())
             .map(|at| self.value(at, 2))
             .collect();
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let given: Vec<usize> = asks
             .equal
             .iter()
@@ -417,14 +428,14 @@ impl Plan<'_> {
     fn near(&self, base: &Row) -> Vec<Vec<Row>> {
         let filters = self.filters();
         // Which rows a sum is of shows only where they hold a number.
-        let summed = match &self.read.asks.aggregate {
+        let summed = match &self.asks.aggregate {
             Some(Aggregate::Sum(column)) => self.sources([column].into_iter()),
             _ => Vec::new(),
         };
         let mut out = vec![vec![base.clone()]];
         for at in &filters {
             // Two at the edges of a range: a page may begin after one.
-            let is_range = (self.read.asks.range.as_ref()).is_some_and(|c| self.at(c) == *at);
+            let is_range = (self.asks.range.as_ref()).is_some_and(|c| self.at(c) == *at);
             for value in self.candidates(*at) {
                 if value == base[*at] {
                     continue;
@@ -451,7 +462,7 @@ impl Plan<'_> {
 
     /// What the first call reads by, so that it finds `base` and leaves some of `near` out.
     fn asked(&self, base: &Row, near: &[Vec<Row>]) -> Option<Asked> {
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let range = match &asks.range {
             None => None,
             Some(range) => {
@@ -480,16 +491,16 @@ impl Plan<'_> {
         let filters = self.filters();
         // Whether no two rows that are read hold one value in the column.
         let is_alone = |at: usize| {
-            let sorted = |c: &String| self.read.asks.order.iter().any(|k| k.column == *c);
+            let sorted = |c: &String| self.asks.order.iter().any(|k| k.column == *c);
             let told = |c: &String| self.at(c) == at || filters.contains(&self.at(c)) && !sorted(c);
-            let uniques = &self.read.asks.uniques;
+            let uniques = &self.asks.uniques;
             let of = |u: &&Unique| u.columns.contains(&self.columns[at].wire);
             uniques
                 .iter()
                 .filter(of)
                 .any(|u| u.columns.iter().all(told))
         };
-        let order = self.read.asks.order.iter().map(|k| &k.column);
+        let order = self.asks.order.iter().map(|k| &k.column);
         let of_sort: Vec<(usize, Vec<String>)> = (self.sources(order).into_iter())
             .filter(|at| !self.is_key(*at) && (!is_alone(*at) || self.few(*at).is_some()))
             .map(|at| {
@@ -565,7 +576,7 @@ impl Plan<'_> {
                 self.computed(row)
             })
             .collect::<Vec<Row>>();
-        if self.read.asks.key.len() < 2 {
+        if self.asks.key.len() < 2 {
             return rows.into_iter().map(|row| vec![row]).collect();
         }
         // Rows whose keys differ in one of their columns alone, with one sort and with others.
@@ -611,7 +622,7 @@ impl Plan<'_> {
 
     /// Whether the sort tells every two rows apart.
     fn is_total(&self) -> bool {
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let told = |c| asks.equal.contains(c) || asks.order.iter().any(|k| k.column == *c);
         !asks.key.is_empty() && asks.key.iter().all(told)
     }
@@ -619,7 +630,7 @@ impl Plan<'_> {
     /// Adds `row`, unless the table refuses it beside another, or the read does not say which of it and another comes
     /// first. Returns whether it did.
     fn add(&self, rows: &mut Vec<Row>, row: &Row, asked: &Asked) -> bool {
-        let sorted = !self.read.asks.order.is_empty() && !self.is_total();
+        let sorted = !self.asks.order.is_empty() && !self.is_total();
         let tied = |r: &Row| sorted && self.reads(r, asked) && self.sort(r, row) == Ordering::Equal;
         if rows.iter().any(|r| self.clash(r, row))
             || self.reads(row, asked) && rows.iter().any(tied)
@@ -637,7 +648,7 @@ impl Plan<'_> {
                 computed::compare_numbers(a, b)
             }
             // PostgreSQL has a type for each enum, which sorts as it is declared.
-            FieldType::Enum(_) if self.stored(at).bare.starts_with('"') => {
+            FieldType::Enum(_) if self.table.is_some() && self.stored(at).bare.starts_with('"') => {
                 let values = self.few(at).unwrap_or_default();
                 let place = |v: &str| values.iter().position(|known| known == v);
                 place(a).cmp(&place(b))
@@ -649,7 +660,7 @@ impl Plan<'_> {
 
     /// The order of two rows by the sort of the read.
     fn sort(&self, a: &Row, b: &Row) -> Ordering {
-        let each = self.read.asks.order.iter().map(|k| {
+        let each = self.asks.order.iter().map(|k| {
             let at = self.at(&k.column);
             let above = match self.dialect {
                 Dialect::Postgres => Ordering::Greater,
@@ -672,7 +683,7 @@ impl Plan<'_> {
 
     /// Whether the read is of `row` when it is called with `asked`.
     fn reads(&self, row: &Row, asked: &Asked) -> bool {
-        let asks = &self.read.asks;
+        let asks = self.asks;
         let equal = |(c, value): (&String, &String)| {
             let at = self.at(c);
             row[at] != NULL && self.compare(at, &row[at], value) == Ordering::Equal
@@ -688,11 +699,10 @@ impl Plan<'_> {
             && (asks.fixed.iter()).all(|c| computed::meets(self.domain, self.fields, row, c))
     }
 
-    fn case(&self, rows: &[Row], asked: Asked) -> Case {
-        let asks = &self.read.asks;
-        // One value of a column changed each, which must change the answer.
+    /// `asked` with one value of `.by` changed each, which must change the answer.
+    fn others(&self, rows: &[Row], asked: &Asked) -> Vec<Asked> {
         let mut others: Vec<Asked> = Vec::new();
-        for (i, column) in asks.equal.iter().enumerate() {
+        for (i, column) in self.asks.equal.iter().enumerate() {
             let at = self.at(column);
             let held = rows.iter().map(|r| r[at].clone());
             // Where no other row can hold the rest, a value that none has.
@@ -705,6 +715,19 @@ impl Plan<'_> {
                 others.push(more);
             }
         }
+        others
+    }
+
+    /// The rows that the read is of, in its order.
+    fn found<'r>(&self, rows: &'r [Row], asked: &Asked) -> Vec<&'r Row> {
+        let mut found: Vec<&Row> = rows.iter().filter(|r| self.reads(r, asked)).collect();
+        found.sort_by(|a, b| self.sort(a, b));
+        found
+    }
+
+    fn case(&self, read: &DeclaredRead, rows: &[Row], asked: Asked) -> Case {
+        let asks = self.asks;
+        let mut others = self.others(rows, &asked);
         if let Some([from, _]) = &asked.range {
             others.push(Asked {
                 range: Some([from.clone(), from.clone()]),
@@ -723,7 +746,7 @@ impl Plan<'_> {
         let mut answers = Vec::new();
         let mut calls = Vec::new();
         let mut call = |rows: &[Row], asked: &Asked, page: &[usize; 2]| {
-            let answered = self.answer(rows, asked, *page);
+            let answered = self.answer(read, rows, asked, *page);
             let want = answered.into_iter().map(|answer| match answer {
                 None => Want::EndOfPage,
                 Some(text) => {
@@ -737,7 +760,7 @@ impl Plan<'_> {
             calls.push(Call {
                 on_none: rows.is_empty(),
                 want: want.collect(),
-                given: self.given(asked, *page),
+                given: self.given(read, asked, *page),
             });
         };
         for page in pages[0] {
@@ -760,10 +783,15 @@ impl Plan<'_> {
     }
 
     /// The values of the first statement's parameters.
-    fn given(&self, asked: &Asked, [limit, offset]: [usize; 2]) -> Vec<String> {
-        let asks = &self.read.asks;
+    fn given(
+        &self,
+        read: &DeclaredRead,
+        asked: &Asked,
+        [limit, offset]: [usize; 2],
+    ) -> Vec<String> {
+        let asks = self.asks;
         let [mut of_range, mut of_rows] = [0, 0];
-        let params = self.read.statements[0].params.iter();
+        let params = read.statements[0].params.iter();
         let values = params.map(|p| match &p.ty {
             ValueType::Column { column, .. } => {
                 let equal = asks.equal.iter().position(|c| c == column && p.name == *c);
@@ -788,12 +816,13 @@ impl Plan<'_> {
     /// What the pages from the first on return: a text for each row, and `None` where one ends.
     fn answer(
         &self,
+        read: &DeclaredRead,
         rows: &[Row],
         asked: &Asked,
         [limit, offset]: [usize; 2],
     ) -> Vec<Option<String>> {
-        let asks = &self.read.asks;
-        let mut found: Vec<&Row> = rows.iter().filter(|r| self.reads(r, asked)).collect();
+        let asks = self.asks;
+        let found = self.found(rows, asked);
         match &asks.aggregate {
             Some(Aggregate::Count) => return vec![Some(found.len().to_string())],
             Some(Aggregate::Sum(column)) => {
@@ -804,9 +833,8 @@ impl Plan<'_> {
             }
             None => {}
         }
-        found.sort_by(|a, b| self.sort(a, b));
-        let texts: Vec<String> = found.iter().map(|r| self.shown(r)).collect();
-        if self.read.cursor.is_empty() {
+        let texts: Vec<String> = found.iter().map(|r| self.shown(read, r)).collect();
+        if read.cursor.is_empty() {
             let paged = asks.page.is_some();
             let limit = if paged { limit } else { texts.len() };
             let mut texts: Vec<String> = texts.into_iter().skip(offset).take(limit).collect();
@@ -828,8 +856,7 @@ impl Plan<'_> {
     }
 
     /// The columns of `row` that the read returns.
-    fn shown(&self, row: &Row) -> String {
-        let read = self.read;
+    fn shown(&self, read: &DeclaredRead, row: &Row) -> String {
         let columns: Vec<usize> = if read.whole {
             (0..self.columns.len()).collect()
         } else {
@@ -872,7 +899,9 @@ impl Plan<'_> {
             .collect();
         format!(
             "INSERT INTO {schema}{} ({}) VALUES\n{}",
-            self.table.name,
+            self.table
+                .expect("a check that writes statements has a table")
+                .name,
             names.join(", "),
             lines.join(",\n")
         )
