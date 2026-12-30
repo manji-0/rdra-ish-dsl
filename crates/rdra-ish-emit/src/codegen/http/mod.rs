@@ -6,12 +6,14 @@
 //! into the harness. A call that the generator cannot decide is not sent, and the coverage says so.
 
 mod answer;
+mod gaps;
 pub mod go;
 mod lines;
 mod machine;
 mod plan;
 mod reads;
 pub mod rust;
+mod shown;
 #[cfg(test)]
 mod tests;
 pub mod ts;
@@ -25,14 +27,16 @@ use rdra_ish_core::SemanticModel;
 
 use super::api_ir::{self, DtoDecl, DtoField, Operand, Test};
 use super::ir::{
-    ArgCheck, DomainModel, Field, FieldType, FnDecl, PortDecl, PortEntity, PortMethod, Scalar,
+    ArgCheck, DomainModel, Field, FieldType, PortDecl, PortEntity, PortMethod, Scalar,
 };
 use super::service::computed;
 use super::{CodegenError, Lang};
 use crate::sql::{declared_reads, Dialect, Wire};
 use answer::Of;
+use gaps::{Gap, Gaps};
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use plan::{Goes, Plan};
+use shown::Shown;
 use walk::{Step, Steps};
 
 /// The format line every cases file starts with; the runner refuses another.
@@ -220,18 +224,8 @@ pub fn cases(
     out.lost = lost;
     out.apis = boundary.apis.len();
     let mut unsent: BTreeMap<Unsent, usize> = BTreeMap::new();
-    let mut omitted = Vec::new();
-    let mut constant = Vec::new();
-    let mut never_run = Vec::new();
-    let mut alone = Vec::new();
-    let mut swapped = Vec::new();
-    let (mut one_item, mut one_row, mut unlike_first) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut swapped_further, mut none_refused, mut none_equal) =
-        (Vec::new(), Vec::new(), Vec::new());
-    let mut shared = Vec::new();
-    let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
+    let mut gaps = Gaps::default();
     let (mut at_clock, mut capped) = (0, 0);
-    let mut untold = Vec::new();
     // Only which rows a read is of is taken from here, which is the same for every database.
     let declared = declared_reads(model, Dialect::Postgres, Wire::Sqlx);
     for api in &boundary.apis {
@@ -243,11 +237,12 @@ pub fn cases(
                     out.lists += lists.requests;
                     match lists.callerless {
                         true => out.callerless += 1,
-                        false => no_auth.push(api.id.clone()),
+                        false => gaps.add(Gap::NoAuth, &api.id),
                     }
-                    unsaid.extend(lists.unsaid);
+                    gaps.extend(Gap::Unsaid, lists.unsaid);
                     if !lists.untold.is_empty() {
-                        untold.push(format!("{} ({})", api.id, lists.untold.join(", ")));
+                        let untold = lists.untold.join(", ");
+                        gaps.add(Gap::Untold, format!("{} ({untold})", api.id));
                     }
                 }
                 Err(why) => out.uncalled.push((api.id.clone(), why)),
@@ -262,7 +257,7 @@ pub fn cases(
                 continue;
             }
         };
-        omitted.extend(left_out);
+        gaps.extend(Gap::Omitted, left_out);
         let mut seen = BTreeSet::new();
         let mut found: Vec<(Step<'_>, Case, String)> = Vec::new();
         let mut why_not = BTreeSet::new();
@@ -283,7 +278,7 @@ pub fn cases(
             })
             .collect();
         if shares {
-            shared.push(api.id.clone());
+            gaps.add(Gap::Shared, &api.id);
         }
         for step in joined.into_iter().chain(steps) {
             match case(model, &machine, &plan, &step) {
@@ -303,9 +298,9 @@ pub fn cases(
         for (_, _, why) in why_not {
             *unsent.entry(why).or_default() += 1;
         }
-        unsaid.extend(plan.unsaid.iter().cloned());
+        gaps.extend(Gap::Unsaid, plan.unsaid.iter().cloned());
         if api.response.is_empty() {
-            silent.push(api.id.clone());
+            gaps.add(Gap::Silent, &api.id);
         }
         let kept = spread(
             found
@@ -341,215 +336,27 @@ pub fn cases(
                     write_case(&mut out.text, &machine, &plan, step, &case);
                     out.callerless += 1;
                 } else {
-                    no_auth.push(api.id.clone());
+                    gaps.add(Gap::NoAuth, &api.id);
                 }
             }
-            _ => no_auth.push(api.id.clone()),
+            _ => gaps.add(Gap::NoAuth, &api.id),
         }
-        let named = &machine.fns(plan.method)[0].rows;
-        let mut beside = vec![false; named.len()];
-        let before = out.runs;
-        let places = places(&machine, &plan);
-        let mut values: Vec<BTreeSet<String>> = vec![BTreeSet::new(); places.len()];
-        // Whether a request has several items, and per field of an item whether two of one request
-        // have other values.
-        let mut several = false;
-        let items = plan.lines.as_ref();
-        let mut apart = vec![false; items.map_or(0, |l| l.first.len())];
-        // The fields that hold one value in each further item, and whether one such item is
-        // refused, or like another one.
-        let mut alike_further = items.map_or(Vec::new(), |l| alike_fields(&machine, &plan, l));
-        let (mut refused_further, mut equal_items) = (false, false);
-        let mut alike: BTreeSet<(usize, usize)> = (0..places.len())
-            .flat_map(|b| (0..b).map(move |a| (a, b)))
-            // One value of the call may go to two places.
-            .filter(|(a, b)| places[*a].2 == places[*b].2 && places[*a].1 != places[*b].1)
-            .collect();
+        let mut shown = Shown::new(&machine, &plan);
         for i in kept {
             let (step, case, text) = &found[i];
             at_clock += usize::from(case.clock);
-            if let (Some(lines), false) = (items, case.answer == Answer::NotRead) {
-                let first = lines::first(&machine, &plan, lines, &step.args);
-                let all: Vec<&Vec<String>> = [&first].into_iter().chain(&step.more).collect();
-                equal_items |= (1..all.len()).any(|i| all[..i].contains(&all[i]));
-                refused_further |=
-                    all.len() > 1 && !matches!(case.answer, Answer::Runs(_) | Answer::NoCaller);
+            match case.answer {
+                Answer::Runs(_) => out.runs += 1,
+                _ => out.refused += 1,
             }
-            if matches!(case.answer, Answer::Runs(_)) {
-                out.runs += 1;
-                let text = |i: usize| part_text(&machine, &plan, &step.args, places[i].1);
-                alike.retain(|(a, b)| text(*a) == text(*b));
-                for r in &step.beside {
-                    beside[*r] = true;
-                }
-                for (i, values) in values.iter_mut().enumerate() {
-                    values.insert(text(i));
-                }
-                if let Some(lines) = items {
-                    several |= !step.more.is_empty();
-                    // The fields of an item are the last places.
-                    let sent = (0..lines.first.len()).filter(|j| lines.first[*j].is_some());
-                    let own = places.len() - sent.clone().count();
-                    for (values, j) in values[own..].iter_mut().zip(sent) {
-                        values.extend(step.more.iter().map(|item| item[j].clone()));
-                    }
-                    alike_further.retain(|(a, b)| step.more.iter().all(|i| i[*a] == i[*b]));
-                    let first = lines::first(&machine, &plan, lines, &step.args);
-                    for (j, apart) in apart.iter_mut().enumerate() {
-                        *apart |= step.more.iter().any(|item| item[j] != first[j]);
-                    }
-                }
-            } else {
-                out.refused += 1;
-            }
+            shown.add(step, case);
             out.text.push_str(text);
         }
-        if out.runs == before {
-            never_run.push(api.id.clone());
-            continue;
-        }
-        let only = (named.iter().zip(&beside)).filter(|(_, beside)| !**beside);
-        let only: BTreeSet<String> = only
-            .map(|(row, _)| format!("{} ({})", api.id, row.entity))
-            .collect();
-        alone.extend(only);
-        // The key of a row that has another beside it is read, or the wrong one changes.
-        let told = |(i, _): plan::Part| beside.get(i).copied().unwrap_or(false);
-        let fields = (places.iter().zip(&values)).skip(plan.params.len());
-        let same = fields.filter(|((_, at, _), values)| values.len() == 1 && !told(*at));
-        constant.extend(same.map(|((name, ..), _)| name.clone()));
-        match items {
-            Some(lines) if several => {
-                let fields = (lines.item.fields.iter().zip(&lines.first).zip(&apart))
-                    .filter(|((_, part), apart)| part.is_some() && !**apart)
-                    .map(|((f, _), _)| format!("{}.{}", lines.item.id, f.field.wire));
-                unlike_first.extend(fields.filter(|name| !constant.contains(name)));
-                let name =
-                    |j: usize| format!("{}.{}", lines.item.id, lines.item.fields[j].field.wire);
-                let pairs = alike_further.iter().map(|(a, b)| (name(*a), name(*b)));
-                let new = pairs.filter(|(a, b)| !(constant.contains(a) && constant.contains(b)));
-                swapped_further.extend(new.map(|(a, b)| format!("{a} and {b}")));
-                let step = machine.fns(lines.step);
-                let refuses = |f: &&FnDecl| f.rows.len() > 1 || !f.conditions.is_empty();
-                if !refused_further && step.iter().any(refuses) {
-                    none_refused.push(api.id.clone());
-                }
-                if !equal_items && lines.list.max != Some(1) {
-                    none_equal.push(api.id.clone());
-                }
-            }
-            Some(_) => one_item.push(api.id.clone()),
-            None if creates_more(port, plan.method) => one_row.push(api.id.clone()),
-            None => {}
-        }
-        let pairs = (0..places.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
-        for (a, b) in pairs.filter(|pair| alike.contains(pair)) {
-            // A field with one value is named above already.
-            if ![a, b].iter().all(|i| constant.contains(&places[*i].0)) {
-                swapped.push(format!("{} and {}", places[a].0, places[b].0));
-            }
-        }
+        shown.gaps(&mut gaps);
     }
     let uncalled = (out.uncalled.iter()).map(|(api, why)| format!("no call of {api}: {why}"));
     let mut lines: Vec<String> = uncalled.collect();
-    if !omitted.is_empty() {
-        lines.push(format!(
-            "never sent, since no maps_field ties it to a column the use case takes: {}",
-            omitted.join(", ")
-        ));
-    }
-    if !never_run.is_empty() {
-        lines.push(format!(
-            "only refused calls, so a handler that refuses each passes: {}",
-            never_run.join(", ")
-        ));
-    }
-    if !alone.is_empty() {
-        lines.push(format!(
-            "one row in every call that runs, so a handler that takes any passes: {}",
-            alone.join(", ")
-        ));
-    }
-    if !constant.is_empty() {
-        lines.push(format!(
-            "one value in every call that runs, so a handler that ignores it passes: {}",
-            constant.join(", ")
-        ));
-    }
-    if !untold.is_empty() {
-        lines.push(format!(
-            "not told by the rows of a list, so a handler that leaves it out passes: {}",
-            untold.join(", ")
-        ));
-    }
-    if !swapped.is_empty() {
-        lines.push(format!(
-            "the same value in both in every call that runs, so a handler that swaps them passes: {}",
-            swapped.join(", ")
-        ));
-    }
-    if !one_item.is_empty() {
-        lines.push(format!(
-            "one item in the list of every call that runs, so a handler that takes the first alone passes: {}",
-            one_item.join(", ")
-        ));
-    }
-    if !one_row.is_empty() {
-        lines.push(format!(
-            "one row of the several that the use case can create, since the request has no list for them: {}",
-            one_row.join(", ")
-        ));
-    }
-    if !swapped_further.is_empty() {
-        lines.push(format!(
-            "the same value in both in every item of a list after its first, so a handler that swaps them there passes: {}",
-            swapped_further.join(", ")
-        ));
-    }
-    if !none_refused.is_empty() {
-        lines.push(format!(
-            "no item of a list after its first is refused, so a handler that leaves such an item out passes: {}",
-            none_refused.join(", ")
-        ));
-    }
-    if !shared.is_empty() {
-        lines.push(format!(
-            "no two items of a list share a value that has to be unique, since the database alone refuses them, so a handler that leaves one out passes: {}",
-            shared.join(", ")
-        ));
-    }
-    if !none_equal.is_empty() {
-        lines.push(format!(
-            "no two items of a list are equal, so a handler that keeps one of them passes: {}",
-            none_equal.join(", ")
-        ));
-    }
-    if !unlike_first.is_empty() {
-        lines.push(format!(
-            "the same value in each item of a list, so a handler that takes the first one's for all passes: {}",
-            unlike_first.join(", ")
-        ));
-    }
-    if !unsaid.is_empty() {
-        unsaid.sort();
-        unsaid.dedup();
-        lines.push(format!(
-            "not compared in the body, since no maps_field ties it to a column of its type in the one row of its entity in the call: {}",
-            unsaid.join(", ")
-        ));
-    }
-    if !silent.is_empty() {
-        lines.push(format!(
-            "no body compared, since the model has no response for it: {}",
-            silent.join(", ")
-        ));
-    }
-    if !no_auth.is_empty() {
-        lines.push(format!(
-            "not tried without a caller, since the model has no `auth` or no actor for it, or each call needs the clock: {}",
-            no_auth.join(", ")
-        ));
-    }
+    lines.extend(gaps.lines());
     for (why, n) in unsent {
         lines.push(format!("not sent: {n} calls {}", why.why()));
     }
