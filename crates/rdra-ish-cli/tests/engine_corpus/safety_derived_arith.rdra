@@ -1,10 +1,10 @@
 // trap: a derived number is the true one: past the top of the Int range, below 0, and null.
-// total is qty times price, up to 9 where a column holds 3. An engine that kept it in the
-// range, or gave it a state of its own, would miss the order of 9 (rule 1). Approve takes only
-// a total up to 6 (rule 0). net is total less a discount that may be null: it is null then, so
+// total is qty times price, up to 4 where a column holds 2. An engine that kept it in the
+// range, or gave it a state of its own, would miss the order of 4 (rule 1). Approve takes only
+// a total up to 2 (rule 0). net is total less a discount that may be null: it is null then, so
 // it is less than nothing (rule 2), and it is -1 for a discount one above the total (rule 3),
 // which the TLA+ writes a null Int as.
-// flags: --int-range-max 3
+// flags: --int-range-max 2
 // expect Forbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Forbidden_Order_1: native=counterexample tlc=counterexample z3=refuted
 // expect Forbidden_Order_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
@@ -31,11 +31,11 @@ sets(Cut, Order.discount == present)
 transitions(Approve, Order.status, open -> approved)
 
 condition Small "Small enough to approve"
-holds(Small, Order.total <= 6)
+holds(Small, Order.total <= 2)
 applies_to(Small, Approve)
 
-forbidden(Order, status == approved, total > 6)
-forbidden(Order, total > 8)
+forbidden(Order, status == approved, total > 2)
+forbidden(Order, total > 3)
 forbidden(Order, net < 3, discount == null)
 forbidden(Order, net < 0)
 forbidden(Order, net == total, discount == present)

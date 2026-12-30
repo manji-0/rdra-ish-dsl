@@ -318,12 +318,15 @@ fn check(enc: &Enc, shape: &Shape, encode: Encoder) -> Result<(), String> {
     })
 }
 
+/// What each symbol of a term reads.
+type Symbols<'s> = &'s dyn Fn(&str) -> Option<Val>;
+
 /// `f` on every value of two sides, with what the symbols of their terms read there, up to the
 /// first error.
 fn each_value(
     (l, ls): (&Side, &Sides<'_>),
     (r, rs): (&Side, &Sides<'_>),
-    f: &mut dyn FnMut(&Operand, &Operand, &dyn Fn(&str) -> Option<Val>) -> Result<(), String>,
+    f: &mut dyn FnMut(&Operand, &Operand, Symbols<'_>) -> Result<(), String>,
 ) -> Result<(), String> {
     // Both sides `now` read one clock.
     let tied = *l == Side::Now && *r == Side::Now;

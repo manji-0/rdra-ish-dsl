@@ -377,6 +377,23 @@ impl Conc<'_> {
                 self.column(state, entity, slot, field).0,
             );
         }
+        // A stored row holds what the expression of a derived column gives, which a condition
+        // may read. One declared after another may read it.
+        let model = self.model;
+        let columns = &(model.entities.values().find(|e| e.id == entity))
+            .expect("an entity")
+            .columns;
+        let mut row: BTreeMap<String, Json> = out.clone().into_iter().collect();
+        for column in columns {
+            let Some(expr) = &column.derived_expr else {
+                continue;
+            };
+            let null = out.get(&column.name).is_none_or(Json::is_null);
+            if let (false, Some(value)) = (null, derived(model, columns, expr, &row)) {
+                row.insert(column.name.clone(), value.clone());
+                out.insert(column.name.clone(), value);
+            }
+        }
         Json::Object(out)
     }
 
