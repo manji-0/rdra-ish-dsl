@@ -1,0 +1,93 @@
+// The lists of a ticket service: the shows on sale, the orders of a member, and those of a show.
+// expect check: ok
+// expect verify: ok
+actor Organizer "Organizer"
+actor Member "Member"
+business Tickets "Tickets"
+buc BucSell "Sell tickets"
+buc BucBuy "Buy tickets"
+belongs(BucSell, Tickets)
+belongs(BucBuy, Tickets)
+performs(Organizer, BucSell)
+performs(Member, BucBuy)
+
+entity Account "Account" {
+  id: Int @pk @generated(identity)
+  name: String(1..50)
+}
+entity Show "Show" {
+  id: Int @pk @generated(identity)
+  title: String(1..100)
+  status: Enum(draft, on_sale, closed) @default(draft) @end(closed, draft, on_sale)
+  starts_at: DateTime
+}
+entity Order "Order" {
+  id: Int @pk @generated(identity)
+  total: Money(12, 2) @range(0..*)
+  note: String(1..200) @null
+  status: Enum(placed, paid) @default(placed) @end(paid, placed)
+  placed_at: DateTime
+  paid_at: DateTime @null
+}
+relate(Order, Account, N:1)
+relate(Order, Show, N:1)
+invariant(Order).when(status == paid).then(paid_at == present).label("A paid order has its time")
+invariant(Order).when(status == placed).then(paid_at == null).label("Another has none")
+
+usecase Register "Register"
+usecase AddShow "Add a show"
+usecase OpenSales "Open the sales"
+usecase CloseSales "Close the sales"
+usecase PlaceOrder "Place an order"
+usecase Pay "Pay"
+usecase ViewShows "See the shows"
+usecase ViewOrders "See one's orders"
+usecase ViewSales "See the orders of a show"
+contains(BucBuy, Register)
+contains(BucSell, AddShow)
+contains(BucSell, OpenSales)
+contains(BucSell, CloseSales)
+contains(BucBuy, PlaceOrder)
+contains(BucBuy, Pay)
+contains(BucBuy, ViewShows)
+contains(BucBuy, ViewOrders)
+contains(BucSell, ViewSales)
+creates(Register, Account)
+creates(AddShow, Show)
+transitions(OpenSales, Show.status, draft -> on_sale)
+transitions(CloseSales, Show.status, on_sale -> closed)
+creates(PlaceOrder, Order)
+transitions(Pay, Order.status, placed -> paid)
+sets(Pay, Order.paid_at == present)
+reads(ViewShows, Show).where(status == on_sale).order(starts_at).page(cursor)
+reads(ListOrdersApi, Order).by(account_id).order(placed_at.desc).page(cursor)
+reads(ViewSales, Order).by(show_id)
+
+dto ShowView "Show" { id: Int  title: String(1..100)  starts_at: DateTime }
+dto OrderView "Order" {
+  id: Int
+  total: Money(12, 2)
+  note: String(1..200) @null
+  status: Enum(placed, paid)
+  paid_at: DateTime @null
+}
+dto SalesView "Orders of a show" { orders: List(OrderView)  warnings: List(ShowView) }
+maps_field(ShowView.id, Show.id)
+maps_field(ShowView.title, Show.title)
+maps_field(ShowView.starts_at, Show.starts_at)
+maps_field(OrderView.id, Order.id)
+maps_field(OrderView.total, Order.total)
+maps_field(OrderView.note, Order.note)
+maps_field(OrderView.status, Order.status)
+maps_field(OrderView.paid_at, Order.paid_at)
+
+api ListShowsApi "Shows on sale" method GET path "/shows"
+api ListOrdersApi "One's orders" method GET path "/orders" auth bearer
+api ListSalesApi "Orders of a show" method GET path "/shows/{show_id}/orders" auth bearer
+maps_field(ListSalesApi.show_id, Show.id)
+response(ListShowsApi, ShowView)
+response(ListOrdersApi, OrderView)
+response(ListSalesApi, SalesView)
+invokes(ViewShows, ListShowsApi)
+invokes(ViewOrders, ListOrdersApi)
+invokes(ViewSales, ListSalesApi)

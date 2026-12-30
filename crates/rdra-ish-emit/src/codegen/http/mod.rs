@@ -10,6 +10,7 @@ pub mod go;
 mod lines;
 mod machine;
 mod plan;
+mod reads;
 pub mod rust;
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ use super::ir::{
 };
 use super::service::computed;
 use super::{CodegenError, Lang};
+use crate::sql::{declared_reads, Dialect, Wire};
 use answer::Of;
 use machine::{open, Arg, Machine, Refusal, Row, Verdict, ANY, NULL, SOME};
 use plan::{Goes, Plan};
@@ -71,6 +73,8 @@ pub struct Cases {
     pub refused: usize,
     /// The calls again without a caller.
     pub callerless: usize,
+    /// The requests for a list.
+    pub lists: usize,
     /// The APIs that have a call, and all of them.
     pub called: usize,
     pub apis: usize,
@@ -115,8 +119,12 @@ fn refuse_taken(
 impl Cases {
     /// What the file holds, for the line that says it is written.
     pub fn summary(&self) -> String {
+        let lists = match self.lists {
+            0 => String::new(),
+            n => format!(", {n} for a list"),
+        };
         format!(
-            "{} requests that run, {} refused and {} without a caller, through {} of {} APIs",
+            "{} requests that run{lists}, {} refused and {} without a caller, through {} of {} APIs",
             self.runs, self.refused, self.callerless, self.called, self.apis
         )
     }
@@ -223,7 +231,32 @@ pub fn cases(
     let mut shared = Vec::new();
     let (mut unsaid, mut no_auth, mut silent) = (Vec::new(), Vec::new(), Vec::new());
     let (mut at_clock, mut capped) = (0, 0);
+    let mut untold = Vec::new();
+    // Only which rows a read is of is taken from here, which is the same for every database.
+    let declared = match lang {
+        Lang::Rust => declared_reads(model, Dialect::Postgres, Wire::Sqlx),
+        Lang::TypeScript | Lang::Go => Vec::new(),
+    };
     for api in &boundary.apis {
+        if lang == Lang::Rust && reads::only_reads(port, api) {
+            match reads::lists(model, &machine, &boundary, api, &declared) {
+                Ok(lists) => {
+                    out.text.push_str(&lists.text);
+                    out.called += 1;
+                    out.lists += lists.requests;
+                    match lists.callerless {
+                        true => out.callerless += 1,
+                        false => no_auth.push(api.id.clone()),
+                    }
+                    unsaid.extend(lists.unsaid);
+                    if !lists.untold.is_empty() {
+                        untold.push(format!("{} ({})", api.id, lists.untold.join(", ")));
+                    }
+                }
+                Err(why) => out.uncalled.push((api.id.clone(), why)),
+            }
+            continue;
+        }
         let (planned, left_out) = plan::plan(model, domain, port, &boundary, api);
         let plan = match planned {
             Ok(plan) => plan,
@@ -444,6 +477,12 @@ pub fn cases(
         lines.push(format!(
             "one value in every call that runs, so a handler that ignores it passes: {}",
             constant.join(", ")
+        ));
+    }
+    if !untold.is_empty() {
+        lines.push(format!(
+            "not told by the rows of a list, so a handler that leaves it out passes: {}",
+            untold.join(", ")
         ));
     }
     if !swapped.is_empty() {
@@ -1094,7 +1133,8 @@ fn json(text: &str) -> String {
 
 /// A case as lines: `H` the request, `L` a key it has no place for, `B` its body, `N` how many items its list has where it has several, `R` the rows
 /// before it, `M` a refusal it may get instead, then the rows after it (`E`), what the body says of one (`A`) and `C`, or `X` with the
-/// refusal.
+/// refusal. A list ([`reads`]) has an `A` for each item, and ends with `G`: whether they have an order, whether
+/// the read has pages, and the member of the body that holds them, `*` for its one array.
 fn write_case(
     out: &mut String,
     machine: &Machine<'_>,
