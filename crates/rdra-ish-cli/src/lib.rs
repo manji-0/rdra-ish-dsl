@@ -24,6 +24,7 @@ pub mod property_cone;
 mod prove;
 mod refines_cmd;
 mod session;
+mod source_file;
 mod state_findings;
 mod states;
 pub mod tlc_batch;

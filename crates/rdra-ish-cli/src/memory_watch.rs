@@ -39,19 +39,24 @@ pub(crate) fn watch(limit: MemorySize, over: impl Fn(u64) -> String + Send + 'st
 }
 
 fn end(message: &str) -> ! {
+    exit_with_children(1, || eprintln!("{message}"))
+}
+
+/// Kills the listed children, runs `last`, and ends the process with `code`.
+pub(crate) fn exit_with_children(code: i32, last: impl FnOnce()) -> ! {
     // Held until the process is gone: a child started now waits in `Listed::of`.
     let children = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
     for pid in children.iter() {
         kill(*pid);
     }
-    eprintln!("{message}");
-    std::process::exit(1)
+    last();
+    std::process::exit(code)
 }
 
 /// The TLC processes that run now. One left behind would go on without its reader.
 static CHILDREN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// A child the watch kills when it ends the process, until this is dropped.
+/// A child killed when `exit_with_children` ends the process, until this is dropped.
 pub(crate) struct Listed(u32);
 
 impl Listed {

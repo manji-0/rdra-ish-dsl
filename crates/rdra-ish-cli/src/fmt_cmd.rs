@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use rdra_ish_syntax::format_source;
 use std::fs;
 
+use crate::source_file;
 use rdra_ish_core::collect_rdra_files;
 
 pub fn run_fmt(inputs: &[PathBuf], write: bool, check: bool) -> Result<()> {
@@ -30,7 +31,7 @@ pub fn run_fmt(inputs: &[PathBuf], write: bool, check: bool) -> Result<()> {
         if formatted != src {
             changed.push(file.clone());
             if write {
-                fs::write(&file, &formatted)
+                source_file::replace(&file, &formatted)
                     .with_context(|| format!("failed to write {}", file.display()))?;
             }
         }

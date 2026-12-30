@@ -59,3 +59,20 @@ fn a_worker_panic_prints_once() {
     assert!(!stderr.contains("thread 'main' "), "{stderr}");
     assert!(!stderr.contains("a scoped thread panicked"), "{stderr}");
 }
+
+/// A reader that closes a stream before the run prints to it ends the run quietly: no tool
+/// bug, and not a success either.
+#[test]
+fn a_closed_reader_is_no_tool_bug() {
+    let sample = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/clinic-ops");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["fmt", sample])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("rdra-ish runs");
+    drop(run.stdout.take());
+    let out = run.wait_with_output().expect("rdra-ish ends");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(141));
+}

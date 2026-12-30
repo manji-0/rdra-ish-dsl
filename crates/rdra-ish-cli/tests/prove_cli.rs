@@ -652,6 +652,38 @@ fn an_unverified_z3_version_is_a_note() {
     assert!(err.contains("z3"), "{err}");
 }
 
+/// A z3 that dies hides nothing BFS found: the violation prints with its trace, then the
+/// error, and the run is a tool error.
+#[cfg(unix)]
+#[test]
+fn a_z3_that_dies_leaves_the_violation_printed() {
+    use std::os::unix::fs::PermissionsExt;
+    let z3 = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_dead_z3");
+    std::fs::write(&z3, "#!/bin/sh\necho 'Z3 version 5.1.0 - 64 bit'\n").unwrap();
+    std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let z3 = z3.to_string_lossy();
+    let model = sample("unique_double_booking");
+
+    let found = verify(&["--no-prove", &model]);
+    let found = String::from_utf8_lossy(&found.stderr);
+    let (violation, _) = found
+        .split_once("result: counterexample")
+        .expect("a violation");
+    assert!(
+        violation.contains("error[Unique_Booking_room_id_slot]"),
+        "{found}"
+    );
+
+    let out = verify(&["--z3", &z3, &model]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let after = stderr
+        .strip_prefix(violation)
+        .expect("the same findings first");
+    assert!(after.starts_with("result: tool_error\n"), "{stderr}");
+    assert!(after.contains("z3 failed: "), "{stderr}");
+}
+
 /// `--no-prove` with a flag of the proof is a usage error.
 #[test]
 fn no_prove_conflicts_with_the_proofs_flags() {

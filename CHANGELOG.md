@@ -419,6 +419,12 @@
 
 ### Fixed
 
+- `fmt --write` leaves a file as it was when it cannot write all of the new text, on a full disk for example. It left
+  the file cut short. `codegen --init` does the same for an `rdra.toml` it adds to.
+- `verify` prints the violations it found also when z3 fails, then the error of z3. It printed the error alone;
+  `--format json` already had both.
+- Output to a reader that closes early (`rdra-ish fmt model | head`) ends the run quietly with exit code 141. It was
+  reported as a tool bug with exit code 101, and under `--with-tlc` the run went on until TLC ended.
 - `check --code=build` and `--code=run` pass on a model with nothing to call yet, such as one of entities alone, and say so.
   With `probe` or `skeletons` in the table, `codegen --code` wrote no service, or a probe that named one that was not there, and
   the check failed with an error of the compiler about a missing file.

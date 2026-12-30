@@ -129,7 +129,8 @@ pub(crate) fn run(inputs: &[PathBuf], lang: CodegenLang, into: Option<&Path>) ->
             format!("[model]\nname = {}\n\n{table}", quoted(&name))
         }
     };
-    std::fs::write(&path, text).with_context(|| format!("cannot write {}", shown(&path)))?;
+    crate::source_file::replace(&path, &text)
+        .with_context(|| format!("cannot write {}", shown(&path)))?;
 
     println!(
         "wrote [code.{}] to {}:\n\n{table}",

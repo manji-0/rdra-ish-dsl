@@ -585,7 +585,6 @@ fn run_checks(
         (bfs, natives, explored, proof, cones_ran)
     });
     rdra_ish_core::perf::pass("report");
-    let proof = if text { Ok(proof?) } else { proof };
     // A lemma the proof left open, or every selected lemma when no proof ran, that no cone
     // checks is decided by nothing in the run: it is not decided, as a check a cap left open
     // is (`lemmas.rs`).
@@ -729,6 +728,10 @@ fn run_checks(
             .extend(undecided.iter().map(|line| line.trim_start().to_string()));
     }
     if let Some(e) = proof_error {
+        // The JSON report's `result` starts as this one.
+        if text {
+            eprintln!("result: tool_error");
+        }
         return Err(e);
     }
     // Under `-o` the whole-model module of each property its cone leaves undecided is

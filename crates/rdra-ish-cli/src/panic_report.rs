@@ -1,5 +1,6 @@
 //! Labels a panic of the CLI as a tool bug: an integer overflow, a failed `expect`, a
-//! `shadow:` twin that disagrees. The process still exits 101.
+//! `shadow:` twin that disagrees. The process still exits 101. A print to a reader that has
+//! gone (`rdra-ish fmt m | head`) panics too, and is no bug: it ends the process quietly.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,12 +11,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// (`a scoped thread panicked`), which says nothing new.
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
+/// The exit code when the reader of stdout or stderr has gone: what a shell reports of a
+/// program SIGPIPE ends. Not 0, since the run did not get to say what it found.
+const READER_GONE: i32 = 141;
+
+/// Whether `print!` or `eprint!` panicked on a pipe whose reader has gone. The standard
+/// library gives the error as text alone: EPIPE, or on Windows ERROR_BROKEN_PIPE and
+/// ERROR_NO_DATA.
+fn reader_gone(info: &std::panic::PanicHookInfo) -> bool {
+    let codes: &[i32] = if cfg!(windows) { &[109, 232] } else { &[32] };
+    (info.payload().downcast_ref::<String>()).is_some_and(|message| {
+        message.starts_with("failed printing to std")
+            && (codes.iter()).any(|code| message.ends_with(&format!("(os error {code})")))
+    })
+}
+
 /// Installs the hook. On the first panic it prints, to stderr, the label line and then what
 /// Rust's default hook prints: the thread, the place and the message verbatim, and the
 /// backtrace as `RUST_BACKTRACE` asks.
 pub fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if reader_gone(info) {
+            // Not by an unwind, which would wait for the TLC runs of an enclosing scope.
+            crate::memory_watch::exit_with_children(READER_GONE, || {});
+        }
         if REPORTED.swap(true, Ordering::SeqCst) {
             return;
         }

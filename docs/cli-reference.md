@@ -54,6 +54,7 @@ this page shortens it.
 | `1` | The command failed: a load error, an error finding, a refused output, a failed `--check`, or a malformed `rdra.toml`. |
 | `2` | Usage error: an unknown flag, a bad flag value, a removed value (its message names the replacement), or two flags that do not go together. |
 | `101` | A tool bug: the run panicked, on an integer overflow or a failed internal check. |
+| `141` | The reader of the output closed it early, as `head` does. Nothing is printed about it. |
 
 **A tool bug** that stops the run (a panic) prints to stderr one label line, then Rust's panic
 text: the thread, the place, and the message verbatim on its own line, and a backtrace under

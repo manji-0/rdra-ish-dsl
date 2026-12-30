@@ -575,7 +575,8 @@ counterexample; the bounded engines do that.
 
 z3 is looked for as `--z3`, then `RDRA_Z3`, then `z3` on `PATH`; a `--z3` or `RDRA_Z3` that
 names no file is z3 not found. `--no-prove` with `--prove`, `--deny-unproved` or `--z3` is a
-usage error (exit 2). A z3 that is found but fails is an error, whatever the flags. A run
+usage error (exit 2). A z3 that is found but fails is an error, whatever the flags: it
+comes after what BFS found, and the result is `tool_error`. A run
 that asks for the proof with `--prove` or `--deny-unproved` cannot pass unproved for want of
 z3, so CI that must prove should pass one of them.
 
