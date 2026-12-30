@@ -810,6 +810,10 @@ use case with no actor needs one for its permissions (`UseCasePermissionNoActor`
   ([Runs of a split use case](./state-derivation.md#runs)). The first step carries the use
   case's `applies_to` guards; a guard applied to an API is on that API's step. An entity a use
   case only `sets` or transitions counts as updated.
+- Two invoked APIs that write one entity work on one row: the later one goes on with the row the
+  earlier one wrote, unless it creates the entity. A `sets`, `transitions` or `chooses` of the use case
+  applies to the row once, in the first API that writes it. To move a row twice, or to change two
+  rows of one entity in turn (take from one account, add to another), write one use case for each.
 
 **System boundaries.**
 

@@ -6,6 +6,12 @@
 
 - `check --code=run` fails on a store written by hand that refuses a key over several columns for good once its row was deleted. It asked
   for that refusal. Drop the check for deleted ids from `insert` of such an entity, unless it has a `@soft_delete` column.
+- A use case that updates or deletes one entity through two APIs works on one row: the later API goes on with
+  the row the earlier one wrote, and the use case's `sets`, `transitions` and `chooses` apply to it once. `verify` took
+  another row for the later API, so at one instance it warned that the step can never run, and the
+  generated code ran a line in both steps. The results of such a model change. A model that means
+  two rows, such as a transfer between two accounts, needs one use case for each
+  ([Runs of a split use case](docs/state-derivation.md#runs)).
 - A use case that `creates` and `updates` one entity, or `updates` and `deletes` it, is the error
   `ConflictingEffects`, as one that creates and deletes it already was; so is an API with two such
   lines. `check` and `verify` kept the create, or the delete, and dropped the update without a

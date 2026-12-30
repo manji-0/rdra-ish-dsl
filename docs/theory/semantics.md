@@ -341,7 +341,7 @@ write. The groups, in order, are:
 
 A direct write of an entity that an invoked API writes makes no group of its own: the entity
 is in that API's group. A direct `creates` or `deletes` there, where the build departs from D4
-and D8, and an entity two APIs of one use case write, where it departs from D2, D7 and D10, are open gaps of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
+and D8, is an open gap of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
 case's group when the use case has exactly one; with none or several it would be a group of its
 own, and a group of published writes alone, an API's included, is the error
 `PublishedNotInSourceTx`. A write through an API stays in that API's group.
@@ -392,9 +392,9 @@ to a slot. The role of a parameter comes from the line that introduces it:
 | Line in `M` | Role | Admissible slot |
 |---|---|---|
 | `creates(UC, E)` | `New` | the lowest slot of `E` whose `Exists` is `absent`; none if there is none |
-| `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, D10) |
+| `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, or, where an earlier step of the run wrote a row of `E`, that row, D10) |
 | a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on the parent of an `.optional()` key of a created child, a `links` or `relinks` to a parent the step does not write and no earlier step of its run wrote | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it; for a `links` or `relinks`, the slot the step links the child to (D8) |
-| a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
+| a row of `E` that an earlier step of a split use case wrote and this step does not write again (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
 | the first step of a handler of an event with a candidate that on no candidate has exactly one row that can be the raiser's (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
 
 Two keys between one pair of entities give independent parent parameters. A parent the
@@ -516,7 +516,15 @@ on that row:
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
 - `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
   that wrote it, and sets the mark to `i`, or to
-  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing` at mark `none` (as `New` when it creates the row, D7), and marks the same way (an entity only the last step writes has no mark);
+  `none` at `i = k`. Two such rows of one entity are two slots. A row step `i` is the first to write it binds as `Existing` at mark `none` (as `New` when it creates the row, D7), and marks the same way (an entity only the last step writes has no mark);
+- a run holds one row of `E` from the first step that writes it, and one more for each later
+  step that creates one. Where `UC_i` updates or deletes `E` and the run holds a row of it, that
+  parameter is the row, `Existing` at mark `i-1` in place of its `Earlier`, so it is `present`;
+  with several, it is one of them;
+- a line of D8 that writes a column, a proposition or a key of `E` (`sets`, `transitions`,
+  `chooses`, `drives`, `links`, `relinks`, `unlinks`) takes effect in each step that writes `E`, but not on a
+  row the run already holds: it applies once to each row of the run. A later step only deletes such a row, or
+  moves it under a parent the step creates (D8), or leaves it as it is;
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
@@ -524,9 +532,8 @@ use case that never runs. A delete does not reset the mark, so a run finishes on
 earlier step deleted. A condition applied to the use case guards step 1 only. A condition
 applied to an API guards that API's step, or step 1 when the use case writes nothing through the API.
 
-*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`). The build departs from
-D10 where two API groups write one entity, and the reference does not read that case (claim
-[I1](./claims.md#0-the-build), open).
+*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_rows`, `run_marks`), with
+`build/mod.rs::ActionDraft::param_of` for the lines.
 
 <a id="d10a"></a>**D10a (Calls of several rows).** `creates(UC, C).many()`, on a use case with one
 transaction group that creates a parent `P` of `C` under an N:1 key `κ`, adds the action

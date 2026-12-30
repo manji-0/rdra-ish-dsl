@@ -577,6 +577,22 @@ fn split_models(shard: usize, of: usize) {
     sweep_with(gen::split_model, seeds, &what, 6);
 }
 
+// The builder's system equals the reference's on random models with a use case two or three of
+// whose APIs write one entity (`gen::same_row_model`): the later step goes on with the run's
+// row, and the use case's lines apply to it once (D10).
+shards!(same_row_models, of 4:
+    the_builder_agrees_with_the_reference_on_random_same_row_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_same_row_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_same_row_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_same_row_models_shard_3 = 3,
+);
+
+fn same_row_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..300, shard, of).map(|(_, seed)| seed);
+    let what = format!("same row 0..300 shard {shard} of {of}");
+    sweep_with(gen::same_row_model, seeds, &what, 5);
+}
+
 // The builder's system equals the reference's on random models with an `after(UC).assert`
 // that reads the row a guard's `.along(..)` path joins (`gen::after_model`, D17): the
 // assertions' names and which of them some step breaks; in shards as the keyed models above.

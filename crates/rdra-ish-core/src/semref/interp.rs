@@ -41,7 +41,10 @@
 //!   before the last writes carries a run mark per split use case (`Row::runs`): a step binds
 //!   a row it does not create only in no run, binds one row of each entity an earlier step
 //!   wrote whose mark is its number (`Earlier`, present or not), and leaves every row it binds
-//!   at the next mark, or none after the last step;
+//!   at the next mark, or none after the last step; a later update or delete of an entity
+//!   writes the row of it the run holds, which took the use case's lines when first written;
+//! - `invokes(UC, Api)` where every write of the use case is one of its APIs', a transaction
+//!   group per API (D6);
 //! - `sets(UC, E.c == v)` with `v` an Enum value, `true`/`false`, an Int in `0..=m`, `null`,
 //!   or `present` (one successor per Int in `0..=m` on a nullable Int), with or without
 //!   `.when(Cond)`;
@@ -80,7 +83,9 @@
 //!
 //! Out (refused): N:M keys and junctions, several keys between two entities, a key from an
 //! entity to itself, `@soft_delete`; `@unique`; a `@pk` checked as a unique set; `drives`;
-//! `links`/`relinks`/`unlinks`; a copy from another row, or with `.when` or `.role`; `invokes` and APIs; `triggers`; published entities;
+//! `links`/`relinks`/`unlinks`; a copy from another row, or with `.when` or `.role`; direct
+//! writes beside those of an API, a key between
+//! rows that two steps of a run write, and a condition applied to an API; `triggers`; published entities;
 //! `@derived`; `now` and the clock; multi-entity rules; `.along` on a rule or a quantifier,
 //! and on a `holds` body beside a quantifier, or with an entity read on a witness that is
 //! also a parent row the step reads; `.role`; a quantifier over the parent of a row the step
@@ -117,6 +122,7 @@ use crate::model::{
     NodeRef, Number, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalFormula,
     TemporalRhs, UseCaseKey,
 };
+use crate::tx::{UcWrite, WriteKind};
 
 /// One value of a column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -464,6 +470,8 @@ struct Added {
 struct Param {
     ent: usize,
     kind: Kind,
+    /// D10: the row an earlier step of the run wrote, which the use case's lines changed then.
+    again: bool,
 }
 
 /// A parent row the step only reads, on key `key` of `Act::params[param]` (D7 `Parent`).
@@ -506,8 +514,8 @@ struct RunStep {
     split: usize,
     step: usize,
     last: bool,
-    /// The entities earlier steps write: the step binds one row of each whose mark is `step`
-    /// (`Earlier`, present or not).
+    /// The entity of each row earlier steps wrote that this one does not write again: the step
+    /// binds a row of it whose mark is `step` (`Earlier`, present or not).
     earlier: Vec<usize>,
 }
 
@@ -904,10 +912,16 @@ impl RefModel {
                     Kind::Create => (rows.iter().position(|r| r.ex == Ex::Absent))
                         .into_iter()
                         .collect(),
-                    // D10: a step binds a row it does not create only in no run.
+                    // D10: a step binds a row it does not create only in no run, or, when an
+                    // earlier step of its run wrote one, that row.
                     Kind::Update | Kind::Delete => (0..rows.len())
                         .filter(|&k| rows[k].ex == Ex::Present)
-                        .filter(|&k| act.run.as_ref().is_none_or(|r| rows[k].runs[r.split] == 0))
+                        .filter(|&k| {
+                            act.run.as_ref().is_none_or(|r| {
+                                let at = if p.again { r.step } else { 0 };
+                                usize::from(rows[k].runs[r.split]) == at
+                            })
+                        })
                         .collect(),
                 }
             })
@@ -969,6 +983,15 @@ impl RefModel {
                     t[p.ent][k].runs[r.split] = next;
                 }
                 for pick in product(&earlier) {
+                    // Two rows of one entity the run wrote are two rows.
+                    let rows: Vec<(usize, usize)> = (act.params.iter().zip(&bound))
+                        .filter(|(p, _)| p.again)
+                        .map(|(p, &k)| (p.ent, k))
+                        .chain(r.earlier.iter().copied().zip(pick.iter().copied()))
+                        .collect();
+                    if (rows.iter().enumerate()).any(|(i, x)| rows[..i].contains(x)) {
+                        continue;
+                    }
                     let mut t = t.clone();
                     for (&x, &j) in r.earlier.iter().zip(&pick) {
                         t[x][j].runs[r.split] = next;
@@ -1549,7 +1572,7 @@ impl Reader<'_> {
         let mut splits = Vec::new();
         for (uc, (groups, guards)) in &writes {
             if let [ws] = groups.as_slice() {
-                acts.push(self.action(&ents, *uc, ws, guards, &[])?);
+                acts.push(self.action(&ents, *uc, ws, guards, &[], &[])?);
                 continue;
             }
             // D10: one action per group, `<UC>_<n>`; the use case's guards on step 1.
@@ -1557,14 +1580,29 @@ impl Reader<'_> {
             let id = m.use_cases[*uc].id.clone();
             splits.push(id.clone());
             let ent = |k: &EntityKey| self.ent_of[k];
+            let mut held: Vec<usize> = Vec::new();
             for (n, ws) in groups.iter().enumerate() {
                 let foreign: Vec<usize> = (groups.iter().enumerate())
                     .filter(|(o, _)| *o != n)
                     .flat_map(|(_, g)| g.iter().map(|(k, _)| ent(k)))
+                    .filter(|x| !ws.iter().any(|(k, _)| ent(k) == *x))
                     .collect();
+                // A row the run holds is the one a later update or delete writes.
+                let mut earlier = held.clone();
+                let mut again = Vec::new();
+                for (k, kind) in ws {
+                    let row = earlier.iter().rposition(|x| *x == ent(k));
+                    match row {
+                        Some(i) if *kind != Kind::Create => {
+                            earlier.remove(i);
+                            again.push(ent(k));
+                        }
+                        _ => held.push(ent(k)),
+                    }
+                }
                 let none = Vec::new();
                 let g = if n == 0 { guards } else { &none };
-                let mut act = self.action(&ents, *uc, ws, g, &foreign)?;
+                let mut act = self.action(&ents, *uc, ws, g, &foreign, &again)?;
                 act.name = format!("{id}_{}", n + 1);
                 if m.use_cases.values().any(|u| u.id == act.name) {
                     return out("a step name a use case takes");
@@ -1573,7 +1611,7 @@ impl Reader<'_> {
                     split,
                     step: n,
                     last: n + 1 == groups.len(),
-                    earlier: groups[..n].iter().flatten().map(|(k, _)| ent(k)).collect(),
+                    earlier,
                 });
                 acts.push(act);
             }
@@ -1799,6 +1837,7 @@ impl Reader<'_> {
         let m = self.model;
         let mut crud: BTreeMap<UseCaseKey, Vec<(EntityKey, Kind)>> = BTreeMap::new();
         let mut guards: BTreeMap<UseCaseKey, Vec<ConditionKey>> = BTreeMap::new();
+        let mut invoking: BTreeSet<UseCaseKey> = BTreeSet::new();
         for r in &m.relations {
             let kind = match r.kind {
                 RelKind::Creates => Kind::Create,
@@ -1815,7 +1854,13 @@ impl Reader<'_> {
                     continue;
                 }
                 RelKind::Triggers => return out("triggers"),
-                RelKind::Invokes => return out("invokes"),
+                RelKind::Invokes => {
+                    let (NodeRef::UseCase(uc), NodeRef::Api(_)) = (&r.from, &r.to) else {
+                        return out("invokes on something other than a use case and an API");
+                    };
+                    invoking.insert(*uc);
+                    continue;
+                }
                 RelKind::Compensates => return out("compensates"),
                 RelKind::RelateManyToMany => return out("an N:M relate"),
                 // The key facts of `SemanticModel::foreign_keys`, read with the entities.
@@ -1857,6 +1902,8 @@ impl Reader<'_> {
                 (NodeRef::UseCase(uc), NodeRef::Entity(e)) => {
                     crud.entry(*uc).or_default().push((*e, kind))
                 }
+                // Read with the use cases that invoke it, below.
+                (NodeRef::Api(_), NodeRef::Entity(_)) => {}
                 _ => return out("a create/update/delete not from a use case to an entity"),
             }
         }
@@ -1885,6 +1932,70 @@ impl Reader<'_> {
         }
         let txs = crate::tx::infer_usecase_transactions(m);
         let mut writes = BTreeMap::new();
+        // D6: a use case that invokes APIs, read where all its writes are theirs.
+        for uc in invoking {
+            let direct = crud.remove(&uc).unwrap_or_default();
+            let Some(utx) = txs.iter().find(|t| t.usecase == uc) else {
+                continue;
+            };
+            if direct.iter().any(|(_, k)| *k != Kind::Update)
+                || utx.writes().any(|w| w.via_api.is_none())
+            {
+                return out("a use case that writes beside the APIs it invokes");
+            }
+            let mut groups = Vec::new();
+            for g in utx.groups() {
+                let ws: Vec<(EntityKey, Kind)> = (g.ordered_writes.iter())
+                    .map(|w| {
+                        let kind = match w.kind {
+                            WriteKind::Creates => Kind::Create,
+                            WriteKind::Updates => Kind::Update,
+                            WriteKind::Deletes => Kind::Delete,
+                        };
+                        (w.entity, kind)
+                    })
+                    .collect();
+                match ws.as_slice() {
+                    [_] => {}
+                    [(a, _), (b, _)] if m.keys_between(*a, *b).count() == 1 => {}
+                    _ => return out("a transaction group of entities no one key joins"),
+                }
+                // The build refuses it (`ConflictingEffects`).
+                let lines = |w: &UcWrite| {
+                    let from = w.via_api.map(NodeRef::Api);
+                    (m.relations.iter())
+                        .filter(|r| {
+                            Some(&r.from) == from.as_ref()
+                                && r.to == NodeRef::Entity(w.entity)
+                                && matches!(
+                                    r.kind,
+                                    RelKind::Creates | RelKind::Updates | RelKind::Deletes
+                                )
+                        })
+                        .count()
+                };
+                if g.ordered_writes.iter().any(|w| lines(w) > 1) {
+                    return out("an API that writes one entity by two lines");
+                }
+                groups.push(ws);
+            }
+            // D7: a key between rows two steps write joins the later one's to the run's.
+            let steps = |k: EntityKey| {
+                let at = move |(n, ws): (usize, &Vec<(EntityKey, Kind)>)| {
+                    ws.iter().any(|(e, _)| *e == k).then_some(n)
+                };
+                groups.iter().enumerate().filter_map(at).collect::<Vec<_>>()
+            };
+            let written: BTreeSet<EntityKey> = groups.iter().flatten().map(|(e, _)| *e).collect();
+            let across = |a: EntityKey, b: EntityKey| {
+                m.keys_between(a, b).next().is_some()
+                    && (steps(a) != steps(b) || steps(a).len() > 1)
+            };
+            if (written.iter()).any(|a| written.iter().any(|b| a < b && across(*a, *b))) {
+                return out("a key between rows that two steps of a run write");
+            }
+            writes.insert(uc, (groups, guards.remove(&uc).unwrap_or_default()));
+        }
         for (uc, ws) in crud {
             let ents: BTreeSet<EntityKey> = ws.iter().map(|(e, _)| *e).collect();
             let mut per = Vec::new();
@@ -2312,12 +2423,14 @@ impl Reader<'_> {
         ws: &[(EntityKey, Kind)],
         guards: &[ConditionKey],
         foreign: &[usize],
+        again: &[usize],
     ) -> Result<Act, Why> {
         let m = self.model;
         let params: Vec<Param> = (ws.iter())
             .map(|(k, kind)| Param {
                 ent: self.ent_of[k],
                 kind: *kind,
+                again: again.contains(&self.ent_of[k]),
             })
             .collect();
         let param_of = |k: EntityKey| params.iter().position(|p| p.ent == self.ent_of[&k]);
@@ -2365,7 +2478,9 @@ impl Reader<'_> {
         }
         let mut writes: BTreeMap<(usize, usize), Vec<Choice>> = BTreeMap::new();
         let mut sets: BTreeMap<(usize, usize), Vec<bool>> = BTreeMap::new();
-        let in_step = |k: EntityKey| ws.iter().any(|(e, _)| *e == k);
+        // D10: a line writes the run's row once, in the first step that writes the row.
+        let in_step =
+            |k: EntityKey| ws.iter().any(|(e, _)| *e == k) && !again.contains(&self.ent_of[&k]);
         let dated = |ce: &&crate::model::ColumnEffect| matches!(ce.value, SetValue::Time { .. });
         if (m.column_effects.iter())
             .filter(dated)
