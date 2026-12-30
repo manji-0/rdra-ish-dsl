@@ -261,6 +261,27 @@ fn probe_of(
     }
 }
 
+/// The table for a model with nothing that a probe could call yet, such as one of entities alone:
+/// it names no probe, nor what the probe alone runs. `None` where there is something to call.
+pub(crate) fn without_calls(target: &CodeTarget, generated: &Generated) -> Option<CodeTarget> {
+    target.probe.as_ref()?;
+    if target.adapter.is_some() {
+        return None;
+    }
+    let port = generated.domain.as_ref()?.port_with_contracts();
+    // The skeletons are a service for the use cases with a function alone.
+    if port.is_some_and(|port| target.skeletons.is_none() || !port.methods.is_empty()) {
+        return None;
+    }
+    Some(CodeTarget {
+        probe: None,
+        pbt: None,
+        http_test: None,
+        run: None,
+        ..target.clone()
+    })
+}
+
 /// `build`: the build command (rdra.toml's, else the backend's) in the root, its errors
 /// mapped to use cases; `None` when there is no command.
 fn build(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
@@ -1529,6 +1550,8 @@ pub(crate) fn run(
             }
         };
         let generated = generate(&loaded, &request)?;
+        let without_calls = without_calls(target, &generated);
+        let target = without_calls.as_ref().unwrap_or(target);
         let mut t = Target {
             name,
             target,
@@ -1611,6 +1634,10 @@ pub(crate) fn run(
                 break;
             }
             match step(backend.as_ref(), &t) {
+                None if without_calls.is_some() => {
+                    eprintln!("note: --code={what} has nothing to {what} for [code.{name}]: the model has no use case with a function to call yet");
+                    break;
+                }
                 None => {
                     eprintln!("note: --code={what} is not supported for [code.{name}]; checked up to the level before it");
                     break;
