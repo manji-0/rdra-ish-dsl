@@ -4,7 +4,7 @@ use crate::analysis_diag::{push_error, push_error_cmp};
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::DiagCtxt;
 use crate::model::{
-    ColumnType, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
+    ColumnType, DerivedExpr, EffectValue, EntityKey, ModelColumn, Number, QualifiedModelColumnRef,
     SemanticModel, SetValue, Variation, VariationKey,
 };
 use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef};
@@ -184,7 +184,7 @@ pub(crate) fn resolve_copy(
         push_error(ctx, diags, cmp.span.clone(), err);
         return Err(());
     }
-    if let Err(reason) = copyable(&target, &source_col) {
+    if let Err(reason) = copyable(&target, &source_col, &model.entities[source_entity].columns) {
         let source_id = &model.entities[source_entity].id;
         let err = RdraError::SetsCopyMismatch {
             target: format!(
@@ -217,7 +217,7 @@ pub(crate) fn resolve_copy(
 /// offset. With two columns the base may be another column than the one written. `Err` after
 /// reporting an unknown column, or any other form (`SetsOffsetUnsupported`): another operator, a
 /// number added to another column, a column that is not an `Int`, `Money` or `Decimal`, one marked
-/// `@null` or `@derived`, or an amount column where one of the columns is not an `Int`.
+/// `@null` or `@derived`, one read that may be null, or an amount column where one of the columns is not an `Int`.
 pub(crate) fn resolve_offset(
     model: &SemanticModel,
     entity: EntityKey,
@@ -273,8 +273,15 @@ pub(crate) fn resolve_offset(
             let _ = refuse(diags, reason);
             return Err(());
         }
-        if read.derived_expr.is_some() {
-            let reason = format!("the {what} `{text}` is `@derived`, which no step holds");
+        if let Some(null) = null_operand(&model.entities[source].columns, &read) {
+            let reason = format!(
+                "the {what} `{text}` is null while `{null}` is, and a null has no value to add"
+            );
+            let _ = refuse(diags, reason);
+            return Err(());
+        }
+        if reads_no_column(&model.entities[source].columns, &read) {
+            let reason = format!("the {what} `{text}` is the same number on every row");
             let _ = refuse(diags, reason);
             return Err(());
         }
@@ -460,10 +467,18 @@ fn holds_state(col: &ModelColumn) -> bool {
 
 /// Whether every value `source` may hold is a value of `target`: one Enum's variants, one
 /// variation, Bool, two Int-typed (Int, Money, Decimal) or two Date-typed (Date, DateTime)
-/// columns, or two Strings; a nullable source needs a nullable target.
-fn copyable(target: &ModelColumn, source: &ModelColumn) -> Result<(), &'static str> {
-    if source.derived_expr.is_some() {
-        return Err("have a @derived source, which no step holds as a value");
+/// columns, or two Strings; a nullable source needs a nullable target. A `@derived` source is
+/// arithmetic over the other `columns` of its entity, and null while one it reads is.
+fn copyable(
+    target: &ModelColumn,
+    source: &ModelColumn,
+    columns: &[ModelColumn],
+) -> Result<(), &'static str> {
+    if matches!(source.derived_expr, Some(DerivedExpr::Logical(_))) {
+        return Err("have a @derived source that is a condition, which no step holds as a value");
+    }
+    if reads_no_column(columns, source) {
+        return Err("have a @derived source that reads no column: set the number itself");
     }
     let same = match (&target.col_type, &source.col_type) {
         (ColumnType::Enum(a), ColumnType::Enum(b)) => a == b,
@@ -474,10 +489,51 @@ fn copyable(target: &ModelColumn, source: &ModelColumn) -> Result<(), &'static s
     if !same {
         return Err("hold different sets of values");
     }
-    if source.is_nullable && !target.is_nullable {
+    if target.is_nullable {
+        return Ok(());
+    }
+    if source.is_nullable {
         return Err("differ in nullability: the source may be null and the target may not");
     }
+    if null_operand(columns, source).is_some() {
+        return Err("differ in nullability: the source reads a column that may be null, and the target may not be");
+    }
     Ok(())
+}
+
+/// The columns that the arithmetic of the `@derived` column `of` reads, through other derived
+/// ones too; none for a column with no such expression.
+fn operands<'c>(columns: &'c [ModelColumn], of: &'c ModelColumn) -> Vec<&'c ModelColumn> {
+    let mut seen: Vec<&ModelColumn> = Vec::new();
+    let mut left = vec![of];
+    while let Some(column) = left.pop() {
+        let Some(DerivedExpr::Arith(expr)) = &column.derived_expr else {
+            continue;
+        };
+        for read in expr
+            .columns()
+            .filter_map(|name| columns.iter().find(|c| c.name == name))
+        {
+            if !seen.iter().any(|c| c.name == read.name) {
+                seen.push(read);
+                left.push(read);
+            }
+        }
+    }
+    seen
+}
+
+/// The column with `@null` that the `@derived` column `of` reads: `of` is null while it is.
+fn null_operand<'c>(columns: &'c [ModelColumn], of: &'c ModelColumn) -> Option<&'c str> {
+    (operands(columns, of).into_iter())
+        .find(|read| read.is_nullable)
+        .map(|read| read.name.as_str())
+}
+
+/// Whether the arithmetic of the `@derived` column `of` is of literals alone.
+fn reads_no_column(columns: &[ModelColumn], of: &ModelColumn) -> bool {
+    matches!(of.derived_expr, Some(DerivedExpr::Arith(_)))
+        && !(operands(columns, of).iter()).any(|read| read.derived_expr.is_none())
 }
 
 #[cfg(test)]

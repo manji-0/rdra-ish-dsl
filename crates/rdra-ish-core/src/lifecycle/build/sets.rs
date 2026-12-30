@@ -9,7 +9,7 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
     Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers, Param,
-    ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind,
+    ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind, ARITH_MOST,
 };
 use crate::model::{
     CmpOpModel, CmpRhs, ColumnEffect, ConditionKey, CrossConstraintScope, EffectValue, EntityKey,
@@ -284,6 +284,9 @@ impl<'m> Builder<'m> {
     /// (`E.column == B.base - F.amount`) the sum starts at what the row of `B` holds, read the same
     /// way, and the row may be one the step creates. On a row the step creates the column itself
     /// is its `@default`.
+    ///
+    /// The column read may be an arithmetic `@derived` one: its expression over the row stands in
+    /// for it, and the step does not run where the number it gives is outside the Int range.
     pub(super) fn copy_effects(
         &mut self,
         uc: UseCaseKey,
@@ -354,30 +357,66 @@ impl<'m> Builder<'m> {
                         break;
                     }
                 };
-                let entity = self.ent_of.get(&source.entity);
-                let var = entity.and_then(|s| self.col_var.get(&(*s, source.column.clone())));
-                read.extend(var.map(|var| (*var, at)));
+                // A copy of a column with no var (a String's) is no step of the lifecycle's.
+                read.extend(match self.derived(source.entity, &source.column) {
+                    Some(_) => self.read_slot(source.entity, &source.column, at, &site),
+                    None => self.slot(source.entity, &source.column, at),
+                });
             }
             if read.len() < ce.value.sources().count() {
                 continue;
             }
-            let slot = |(var, at)| Term::Slot { var, at };
-            let target = slot((var, At::Next(p)));
+            let target = Term::Slot {
+                var,
+                at: At::Next(p),
+            };
+            // A calculated number of the created row that reads the column it goes to.
+            if created
+                && read
+                    .iter()
+                    .any(|(t, _)| t.leaves().any(|leaf| *leaf == target))
+            {
+                let diag = StateDiag::OffsetOnCreatedRow {
+                    usecase: model.use_cases[uc].id.clone(),
+                    column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
+                    site,
+                };
+                self.diag(vec![ce.entity], diag);
+                continue;
+            }
             let (copy, why) = match (&ce.value, read.as_slice()) {
-                (SetValue::AddColumn { minus, .. }, [base @ .., amount]) => {
-                    let base = base.first().copied().unwrap_or((var, At::Param(p)));
+                (SetValue::AddColumn { minus, .. }, [base @ .., (amount, _)]) => {
+                    let own = Term::Slot {
+                        var,
+                        at: At::Param(p),
+                    };
                     let sum = Sum {
-                        before: slot(base),
-                        amount: slot(*amount),
+                        before: base.first().map_or(own, |(base, _)| base.clone()),
+                        amount: amount.clone(),
                         after: target,
                         minus: *minus,
                     };
-                    (sum.pred(&self.bounds), GuardWhy::Sum { minus: *minus })
+                    let pred = sum.pred(&self.bounds);
+                    if let Pred::Cmp(_, _, total) = &pred {
+                        if total.span(self.bounds.int_max).is_none() {
+                            let of = (ce.value.sources())
+                                .find(|s| self.derived(s.entity, &s.column).is_some())
+                                .expect("a sum with arithmetic reads a derived column");
+                            let reason = format!(
+                                "the sum it goes into can pass {ARITH_MOST} at this Int range; lower `--int-range-max`"
+                            );
+                            self.derived_read(of.entity, &of.column, reason, &site);
+                            continue;
+                        }
+                    }
+                    (pred, GuardWhy::Sum { minus: *minus })
                 }
-                (_, [source, ..]) => {
-                    let domain = |v: VarId| &self.ts.vars[v.index()].domain;
-                    let ends = ((target, domain(var)), (slot(*source), domain(source.0)));
-                    (slots_eq(ends.0, ends.1), GuardWhy::Copy)
+                (_, [(source, from), ..]) => {
+                    let domain = &self.ts.vars[var.index()].domain;
+                    (
+                        slots_eq((target, domain), (source.clone(), from)),
+                        GuardWhy::Copy,
+                    )
                 }
                 (_, []) => unreachable!("the value has a source"),
             };

@@ -394,8 +394,13 @@ fn a_sum_of_two_columns_wants_ints_and_a_number_goes_to_its_own_column() {
         ("tax: Int", "tax: Money", "the amount `Bill.tax` is Money"),
         (
             "net: Int",
-            "net: Int @derived(tax + 1)",
-            "the base `Bill.net` is `@derived`",
+            "net: Int @derived(2 + 1)",
+            "the base `Bill.net` is the same number on every row",
+        ),
+        (
+            "net: Int",
+            "fee: Int @null\n  net: Int @derived(tax - fee)",
+            "the base `Bill.net` is null while `fee` is",
         ),
         (
             "Bill.net + Bill.tax",

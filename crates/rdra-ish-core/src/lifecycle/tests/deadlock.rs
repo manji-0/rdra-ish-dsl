@@ -614,12 +614,34 @@ transitions(Credit, Transfer.state, sent -> posted)
 sets(Credit, Account.balance == Account.balance + Transfer.amount)
 "#;
 
+/// Charge writes a calculated number, up to 25 where the range ends at 5.
+const CHARGE: &str = r#"
+entity Bill "請求" {
+  id: Int @pk
+  state: Enum(open, done) @default(open)
+  qty: Int
+  price: Int
+  amount: Int @derived(qty * price)
+  charged: Int @default(0)
+}
+usecase Write "作成"
+usecase Charge "請求"
+creates(Write, Bill)
+chooses(Write, Bill.qty)
+chooses(Write, Bill.price)
+transitions(Charge, Bill.state, open -> done)
+sets(Charge, Bill.charged == Bill.amount)
+"#;
+
 #[test]
 fn a_way_out_blocked_only_by_the_int_range_is_a_warning() {
+    let added = CHARGE.replace("== Bill.amount", "== Bill.charged + Bill.amount");
     for (src, stuck) in [
         (CREDIT, "Transfer#1 stays at state = sent forever; Credit"),
         (LOCK, "Lock#1 stays at state = free forever; Acquire"),
         (LEASE, "Lease#1 stays at state = live forever; Expire"),
+        (CHARGE, "Bill#1 stays at state = open forever; Charge"),
+        (&added, "Bill#1 stays at state = open forever; Charge"),
     ] {
         let text = format!(
             "deadlock at the bound: {stuck} needs a number above 5, the top of the Int bound"
@@ -630,8 +652,12 @@ fn a_way_out_blocked_only_by_the_int_range_is_a_warning() {
 
 #[test]
 fn a_way_out_no_larger_number_opens_stays_an_error() {
-    let found = deadlocks_at_one_row(BLOCKED_LEASE);
-    assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
+    // The column has a top of its own.
+    let ranged = CHARGE.replace("@default(0)", "@default(0) @range(0..4)");
+    for src in [BLOCKED_LEASE, &ranged] {
+        let found = deadlocks_at_one_row(src);
+        assert!(matches!(&found[..], [(Severity::Error, _)]), "{found:?}");
+    }
 }
 
 #[test]

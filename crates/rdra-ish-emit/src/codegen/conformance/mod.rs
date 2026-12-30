@@ -28,6 +28,7 @@ use rdra_ish_core::lifecycle::{
 };
 use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::SemanticModel;
+use rdra_ish_syntax::ast::ArithOp;
 
 use super::actions::reads_a_mark;
 use super::ir::{
@@ -2303,11 +2304,11 @@ impl<'a> Cx<'a> {
             .filter(|g| {
                 matches!(
                     g.why,
-                    GuardWhy::Room | GuardWhy::Floor | GuardWhy::Sum { .. }
+                    GuardWhy::Room | GuardWhy::Floor | GuardWhy::Sum { .. } | GuardWhy::Copy
                 )
             })
             .any(|g| match &g.pred {
-                Pred::Or(_) => g.sum().is_some_and(|sum| {
+                _ if g.sum().is_some() || g.calculated_copy().is_some() => {
                     let read = |t: &Term| match t {
                         Term::Slot {
                             var,
@@ -2338,25 +2339,35 @@ impl<'a> Cx<'a> {
                             };
                             ts.var(*var).domain.number(value)
                         }
+                        Term::Int(n) => Some(*n),
                         _ => None,
                     };
-                    let Term::Slot { var, .. } = sum.after else {
+                    let (after, wrote) = match (g.sum(), g.calculated_copy()) {
+                        (Some(sum), _) => {
+                            let op = if sum.minus {
+                                ArithOp::Sub
+                            } else {
+                                ArithOp::Add
+                            };
+                            let sides = number(&sum.before, &read).zip(number(&sum.amount, &read));
+                            (sum.after, sides.map(|(a, b)| eval::calculate(op, a, b)))
+                        }
+                        (None, Some((to, from))) => (to.clone(), number(from, &read)),
+                        (None, None) => unreachable!("one of the two"),
+                    };
+                    let Term::Slot { var, .. } = after else {
                         return false;
                     };
                     let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
                         return false;
                     };
-                    let minus = g.why == GuardWhy::Sum { minus: true };
-                    let past =
-                        (read(&sum.before).zip(read(&sum.amount))).is_some_and(|(own, by)| {
-                            match minus {
-                                true => own < by,
-                                false => own + by > i64::from(ts.bounds.int_max),
-                            }
-                        });
-                    let further = if minus { &lowered } else { &raised };
-                    past && further.contains(&format!("{}.{column}", ts.entity(*entity).id))
-                }),
+                    let further = match wrote {
+                        Some(n) if n < 0 => &lowered,
+                        Some(n) if n > i64::from(ts.bounds.int_max) => &raised,
+                        _ => return false,
+                    };
+                    further.contains(&format!("{}.{column}", ts.entity(*entity).id))
+                }
                 Pred::Cmp(
                     Term::Slot {
                         var,
@@ -2983,7 +2994,7 @@ impl<'a> Cx<'a> {
             (entity, usize::from(params[p]))
         });
         let elems = f.elems.iter().map(|x| x.entity.clone()).collect();
-        Rows::new(self.ts, self.model, state, bound.collect(), elems)
+        Rows::new(self.ts, self.model, state, bound.collect(), elems).calculating(&f.locals)
     }
 
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
@@ -3220,6 +3231,21 @@ struct GivenAmount<'e> {
     minus: bool,
     /// The end of the column's range the sum goes toward.
     end: i64,
+}
+
+/// The number `term` is worth, arithmetic calculated over what `read` says its leaves hold.
+fn number(
+    term: &rdra_ish_core::lifecycle::Term,
+    read: &dyn Fn(&rdra_ish_core::lifecycle::Term) -> Option<i64>,
+) -> Option<i64> {
+    match term {
+        rdra_ish_core::lifecycle::Term::Arith(a) => Some(eval::calculate(
+            a.op,
+            number(&a.lhs, read)?,
+            number(&a.rhs, read)?,
+        )),
+        leaf => read(leaf),
+    }
 }
 
 impl GivenAmount<'_> {

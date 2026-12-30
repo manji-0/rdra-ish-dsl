@@ -245,7 +245,9 @@ writes `W`. Then `π_W(s') = r'`.
 target only through a `Choose` over the target's whole domain and rejects a second write of
 the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
 `core-root/analysis/effect.rs::copyable` admits a copy only between columns with the same values and a
-nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
+nullable source only into a nullable target. A copy of an arithmetic `@derived` column, whose number the
+target may not hold, is no copy guard here: `types.rs::Guard::copy_target` gives none for it, so the
+action reads its columns and keeps it as any other guard. So the `Choose` on `τ` has a fork equal to the
 source's value the guard reads (in `s` for an updated or earlier row, in `s'` for a row the step
 creates, D8), which does not depend on `τ`. Take that fork. Every guard of `a` holds at
 `(s, s')`, so `s' ∈ Post_a(s, p)`. The target is on a row the step keeps, by (iii), so the

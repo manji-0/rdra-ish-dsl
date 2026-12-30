@@ -5,7 +5,7 @@
 
 use super::ir::{
     Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, Local, Operand,
-    RecordDecl, RecordKind, RowKey, Scalar, SumDecl, SENSITIVE,
+    RecordDecl, RecordKind, RowKey, Scalar, Step, SumDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -1743,15 +1743,15 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             }
         }
     }
-    for c in &f.conditions {
-        out.push_str(&format!(
-            "  if (!({})) {{\n{}  }}\n",
-            expr(cx.domain, &c.expr, &row, &compared_input),
-            fail("    ", &rejected(&c.id, &c.label, c.site.as_deref()))
-        ));
-    }
-    for l in &f.locals {
-        print_local(l, &read, &compared_input, out);
+    for step in f.steps() {
+        match step {
+            Step::Condition(c) => out.push_str(&format!(
+                "  if (!({})) {{\n{}  }}\n",
+                expr(cx.domain, &c.expr, &row, &compared_input),
+                fail("    ", &rejected(&c.id, &c.label, c.site.as_deref()))
+            )),
+            Step::Local(l) => print_local(l, &read, &compared_input, out),
+        }
     }
     // What the verified model keeps of a written column, checked before the result is
     // built from it: a nullable source it keeps present, a second lifecycle column in a
@@ -1871,6 +1871,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                                 Amount::Field { row, field } => compared(*row, field),
                                 Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
                                 Amount::Number(n) => n.to_string(),
+                                Amount::Local(name) => local(name),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let v = super::ir::sum_text(
@@ -1910,6 +1911,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                         Assigned::MarkId { mark, .. } => {
                             format!("{}.id", local(&f.marks_in[*mark].name))
                         }
+                        Assigned::Written { .. } => unreachable!("lowering resolves it"),
                         Assigned::Null => "null".to_string(),
                         Assigned::Derived { expr: e, fails, .. } => {
                             let test = |e| expr(cx.domain, e, &row, &compared_input);
@@ -2074,6 +2076,36 @@ fn expr(
         let (name, wrapped) = input(i);
         value(&name, nullable, wrapped)
     };
+    // What a side of a sum holds.
+    let held = |amount: &Amount| match amount {
+        Amount::Field { row, field } => read(*row, field),
+        Amount::Input(i) => given(*i, false),
+        Amount::Number(n) => n.to_string(),
+        Amount::Local(name) => local(name),
+        Amount::Written { .. } => unreachable!("lowering resolves it"),
+    };
+    // The one value a condition holds to a limit: what to test for null, and its value.
+    let one = |o: &Operand| match o {
+        Operand::Field { row: r, field } => {
+            let at = place(*r, field);
+            let x = value(&at, false, field.wrapped);
+            (at, x)
+        }
+        Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
+            (input(*i).0, given(*i, false))
+        }
+        Operand::Local { name, .. } => (local(name), local(name)),
+        Operand::Sum {
+            base,
+            amount,
+            minus,
+        } => {
+            let sum =
+                super::ir::sum_text(&held(base), &held(amount), *minus, super::Lang::TypeScript);
+            (sum.clone(), sum)
+        }
+        Operand::Number { .. } => unreachable!("a limit is on a column's value"),
+    };
     let cmp = |op: &CmpOp| match op {
         CmpOp::Eq => "===",
         CmpOp::Ne => "!==",
@@ -2132,37 +2164,24 @@ fn expr(
             amount,
             signed,
             ceiling,
-        } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(*row, field),
-                Amount::Input(i) => given(*i, false),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::amount_fits(
-                (&by(amount), *signed),
-                (&by(base), *base_signed),
-                ceiling,
-                super::Lang::TypeScript,
-            )
-        }
-        Expr::InputCeiling {
-            input: i,
-            ty,
-            nullable,
+        } => super::ir::amount_fits(
+            (&held(amount), *signed),
+            (&held(base), *base_signed),
             ceiling,
-        } => {
-            // Only the test for null narrows the input, so no `?.` reads it after one.
-            let x = given(*i, false);
+            super::Lang::TypeScript,
+        ),
+        Expr::ValueCeiling { value: of, ceiling } => {
+            // Only the test for null narrows the value, so no `?.` reads it after one.
+            let (at, x) = one(of);
             let top = ceiling.name(super::Lang::TypeScript);
-            let within = match ty {
-                Scalar::Int => format!("0 <= {x} && {x} <= {top}"),
+            let within = match of.scalar() {
+                Some(Scalar::Int) => format!("0 <= {x} && {x} <= {top}"),
                 _ => format!(
                     "$compareDecimals({x}, \"0\") >= 0 && $compareDecimals({x}, `${{{top}}}`) <= 0"
                 ),
             };
-            if *nullable {
-                format!("{} === null || ({within})", input(*i).0)
+            if of.nullable() {
+                format!("{at} === null || ({within})")
             } else {
                 within
             }
@@ -2212,14 +2231,8 @@ fn expr(
                     amount,
                     minus,
                 } => {
-                    let by = |a: &Amount| match a {
-                        Amount::Field { row, field } => read(*row, field),
-                        Amount::Input(i) => given(*i, false),
-                        Amount::Number(n) => n.to_string(),
-                        Amount::Written { .. } => unreachable!("lowering resolves it"),
-                    };
                     let lang = super::Lang::TypeScript;
-                    let sum = super::ir::sum_text(&by(base), &by(amount), *minus, lang);
+                    let sum = super::ir::sum_text(&held(base), &held(amount), *minus, lang);
                     (sum.clone(), sum)
                 }
             };
@@ -2249,19 +2262,7 @@ fn expr(
             column,
             ..
         } => {
-            let (at, x) = match of {
-                Operand::Field { row: r, field } => {
-                    let at = place(*r, field);
-                    let x = value(&at, false, field.wrapped);
-                    (at, x)
-                }
-                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => {
-                    (input(*i).0, given(*i, false))
-                }
-                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
-                    unreachable!("a condition is on a column's value")
-                }
-            };
+            let (at, x) = one(of);
             let bounds = match &column.limit {
                 Limit::Text {
                     format: Some(format),
@@ -2300,13 +2301,7 @@ fn expr(
             }
         }
         Expr::SumTaken { base, add, column } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(*row, field),
-                Amount::Input(i) => given(*i, false),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::TypeScript)
+            super::ir::sum_taken(&held(base), add, &held, column, super::Lang::TypeScript)
         }
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i).0),
         Expr::LocalIsNull { name } => format!("{} === null", local(name)),

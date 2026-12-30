@@ -37,7 +37,7 @@ use rdra_ish_core::lifecycle::{
     Action, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, TransitionSystem, Value, VarKind,
 };
 use rdra_ish_core::model::{
-    ArithOperand, CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, ModelColumn,
+    ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, DerivedExpr, EffectValue, ModelColumn,
 };
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::now;
@@ -389,7 +389,7 @@ impl Conc<'_> {
                 continue;
             };
             let null = out.get(&column.name).is_none_or(Json::is_null);
-            if let (false, Some(value)) = (null, derived(model, columns, expr, &row)) {
+            if let (false, Some(value)) = (null, derived(model, columns, column, expr, &row)) {
                 row.insert(column.name.clone(), value.clone());
                 out.insert(column.name.clone(), value);
             }
@@ -616,6 +616,10 @@ fn expected(
     let n_event = usize::from(f.event_in.is_some());
     let input_arg = |i: usize| &args[n_rows + n_marks + n_event + i];
     let row_arg = |r: usize, wire: &str| args[r].get(wire).cloned().unwrap_or(Json::Null);
+    let local = |name: &str| {
+        let read = |r: usize, wire: &str| row_arg(r, wire);
+        local_value(f, name, &read, &|i| input_arg(i).clone())
+    };
     let mut out = Vec::new();
     for o in &f.outputs {
         let entity = entity_of(o.param);
@@ -649,7 +653,7 @@ fn expected(
                     let column = columns.iter().find(|col| col.name == wire)?;
                     match (&column.derived_expr, assigned) {
                         (_, Some(Assigned::Input { .. })) => None,
-                        (Some(e), Some(_)) => Some(e),
+                        (Some(e), Some(_)) => Some((column, e)),
                         _ => None,
                     }
                 };
@@ -711,6 +715,7 @@ fn expected(
                                         row_arg(*row, &field.wire).as_i64()
                                     }
                                     Amount::Input(i) => input_arg(*i).as_i64(),
+                                    Amount::Local(name) => local(name),
                                     Amount::Written { .. } => {
                                         panic!("{}: lowering replaces it", f.name)
                                     }
@@ -735,8 +740,14 @@ fn expected(
                                 .unwrap_or(Json::Null),
                             Assigned::MarkId { mark, .. } => args[n_rows + *mark].clone(),
                             Assigned::Null => Json::Null,
-                            Assigned::Derived { .. } | Assigned::Local { .. } => {
+                            Assigned::Local { name, .. } => {
+                                local(name).map_or(Json::Null, |n| number_of(&target.ty, n))
+                            }
+                            Assigned::Derived { .. } => {
                                 panic!("{}: {entity}.{} is printed as derived", f.name, field.wire)
+                            }
+                            Assigned::Written { .. } => {
+                                panic!("{}: lowering replaces it", f.name)
                             }
                         },
                     };
@@ -752,10 +763,10 @@ fn expected(
                     })
                     .collect();
                 for (target, _) in fields {
-                    let Some(e) = by_expression(&target.wire) else {
+                    let Some((column, e)) = by_expression(&target.wire) else {
                         continue;
                     };
-                    let value = derived(c.model, columns, e, &row).unwrap_or_else(|| {
+                    let value = derived(c.model, columns, column, e, &row).unwrap_or_else(|| {
                         panic!(
                             "{}: this test cannot evaluate {entity}.{} = {} on {row:?}",
                             f.name,
@@ -792,11 +803,54 @@ fn expected(
     out
 }
 
+/// The whole number `v` holds, as the text of a Money too.
+fn whole(v: &Json) -> Option<i64> {
+    match v {
+        Json::String(text) => text.parse().ok(),
+        other => other.as_i64(),
+    }
+}
+
+/// Whether `got` is `want`, or the same amount written with zeros after its point.
+fn same(got: &Json, want: &Json) -> bool {
+    let amount = |v: &Json| {
+        let (units, digits) = v.as_str()?.split_once('.')?;
+        (digits.bytes().all(|b| b == b'0')).then(|| json!(units))
+    };
+    got == want || amount(got).is_some_and(|got| got == *want)
+}
+
+/// The whole number `f` calculates as `name` from what `row` and `input` say it is given; `None`
+/// for null.
+fn local_value(
+    f: &FnDecl,
+    name: &str,
+    row: &dyn Fn(usize, &str) -> Json,
+    input: &dyn Fn(usize) -> Json,
+) -> Option<i64> {
+    let side = |o: &Operand| match o {
+        Operand::Field { row: r, field } => whole(&row(*r, &field.wire)),
+        Operand::Input { input: i, .. } => whole(&input(*i)),
+        Operand::Number { n, .. } => Some(*n),
+        Operand::Local { name, .. } => local_value(f, name, row, input),
+        other => panic!("{}: a local reads {other:?}", f.name),
+    };
+    let l =
+        (f.locals.iter().find(|l| l.name == name)).expect("a row holds a local of its function");
+    let (a, b) = (side(&l.left)?, side(&l.right)?);
+    Some(match l.op {
+        ArithOp::Add => a + b,
+        ArithOp::Sub => a - b,
+        ArithOp::Mul => a * b,
+    })
+}
+
 /// A `@derived` expression on a row's columns, as SQL reads it: a null operand makes it null.
 /// `None` when an operand is missing or this test does not evaluate its type.
 fn derived(
     model: &SemanticModel,
     columns: &[ModelColumn],
+    column: &ModelColumn,
     e: &DerivedExpr,
     row: &BTreeMap<String, Json>,
 ) -> Option<Json> {
@@ -810,15 +864,21 @@ fn derived(
         ArithOperand::Int(n) => Some(Some(*n)),
         ArithOperand::Column(c) => match row.get(c)? {
             Json::Null => Some(None),
-            n => n.as_i64().map(Some),
+            n => whole(n).map(Some),
         },
     };
     Some(match (number(&e.lhs)?, number(&e.rhs)?) {
-        (Some(l), Some(r)) => json!(match e.op {
-            ArithOp::Add => l + r,
-            ArithOp::Sub => l - r,
-            ArithOp::Mul => l * r,
-        }),
+        (Some(l), Some(r)) => {
+            let n = match e.op {
+                ArithOp::Add => l + r,
+                ArithOp::Sub => l - r,
+                ArithOp::Mul => l * r,
+            };
+            match column.col_type {
+                ColumnType::Money | ColumnType::Decimal => json!(n.to_string()),
+                _ => json!(n),
+            }
+        }
         _ => Json::Null,
     })
 }
@@ -1741,7 +1801,7 @@ fn judge(
                     let got = at(ran, path);
                     let ok = match known {
                         Known::Present => got.is_some_and(|g| !g.is_null()),
-                        _ => got == Some(want),
+                        _ => got.is_some_and(|got| same(got, want)),
                     };
                     if !ok {
                         let by = match known {
@@ -1819,6 +1879,18 @@ fn printed_code_computes_the_derived_columns() {
 fn printed_code_checks_conditions_on_derived_numbers() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_conditions.rdra".to_string(),
+    ]);
+}
+
+/// `sets` that read a calculated number: one taken away, a copy, a sum of a sum, and the total of
+/// the rows of one call (tests/fixtures/codegen/derived_sets.rdra, derived_copies.rdra,
+/// many_derived_total.rdra).
+#[test]
+fn printed_code_writes_calculated_numbers() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_sets.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_copies.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/many_derived_total.rdra".to_string(),
     ]);
 }
 

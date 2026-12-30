@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 
 use super::ir::{
     Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
-    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, SumDecl, VariantDecl, SENSITIVE,
-    SENSITIVE_OF,
+    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step, SumDecl, VariantDecl,
+    SENSITIVE, SENSITIVE_OF,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -66,7 +66,7 @@ pub(super) fn print(
         super::service::go::print(domain, &mut service);
     }
     let text_ceiling = |c: &super::ir::CondGuard| match &c.expr {
-        super::ir::Expr::InputCeiling { ty, .. } => *ty != Scalar::Int,
+        super::ir::Expr::ValueCeiling { value, .. } => value.scalar() != Some(Scalar::Int),
         _ => false,
     };
     let counts = |c: &super::ir::CondGuard| match &c.expr {
@@ -1691,7 +1691,14 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         };
         out.push_str(&format!("\tif {cond} {{\n{}\t}}\n", invalid(message, "\t")));
     }
-    for c in &f.conditions {
+    for step in f.steps() {
+        let c = match step {
+            Step::Condition(c) => c,
+            Step::Local(l) => {
+                print_local(l, &acc, &compared_input, &invalid(&l.message, "\t"), out);
+                continue;
+            }
+        };
         out.push_str(&format!(
             "\tif {} {{\n{}\t}}\n",
             expr(
@@ -1709,9 +1716,6 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                 "\t"
             )
         ));
-    }
-    for l in &f.locals {
-        print_local(l, &acc, &compared_input, &invalid(&l.message, "\t"), out);
     }
     // Values read before the result: a nullable column the model keeps present, and a
     // second lifecycle column's next value.
@@ -1783,6 +1787,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 }
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
                                 Amount::Number(n) => n.to_string(),
+                                Amount::Local(name) => local(name),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let v = super::ir::sum_text(
@@ -1850,6 +1855,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             ),
                             *w,
                         ),
+                        Assigned::Written { .. } => unreachable!("lowering resolves it"),
                         Assigned::Null => "nil".to_string(),
                         Assigned::Derived {
                             expr: e,
@@ -2069,6 +2075,30 @@ fn expr(
         let (name, wrapped) = input(i);
         value(&name, wrapped)
     };
+    // What a side of a sum holds.
+    let held = |amount: &Amount| match amount {
+        Amount::Field { row, field } => read(*row, field),
+        Amount::Input(i) => given(*i),
+        Amount::Number(n) => n.to_string(),
+        Amount::Local(name) => local(name),
+        Amount::Written { .. } => unreachable!("lowering resolves it"),
+    };
+    // The place of the one value a condition holds to a limit, and whether it is wrapped.
+    let one = |o: &Operand| match o {
+        Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
+        Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
+        Operand::Local { name, .. } => (local(name), false),
+        Operand::Sum {
+            base,
+            amount,
+            minus,
+        } => {
+            let sum = super::ir::sum_text(&held(base), &held(amount), *minus, super::Lang::Go);
+            // gofmt binds it tighter than the comparison.
+            (sum.replace(' ', ""), false)
+        }
+        Operand::Number { .. } => unreachable!("a limit is on a column's value"),
+    };
     let sub = |x: &Expr| expr(domain, x, row, row_ty, acc, input, ind);
     let quantified = |helper: &str, i: usize, elem: usize, body: &Expr| {
         format!(
@@ -2175,40 +2205,27 @@ fn expr(
             amount,
             signed,
             ceiling,
-        } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(*row, field),
-                Amount::Input(i) => given(*i),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::amount_fits(
-                (&by(amount), *signed),
-                (&by(base), *base_signed),
-                ceiling,
-                super::Lang::Go,
-            )
-        }
-        Expr::InputCeiling {
-            input: i,
-            ty,
-            nullable,
+        } => super::ir::amount_fits(
+            (&held(amount), *signed),
+            (&held(base), *base_signed),
             ceiling,
-        } => {
+            super::Lang::Go,
+        ),
+        Expr::ValueCeiling { value: of, ceiling } => {
             let top = ceiling.name(super::Lang::Go);
-            let within = |x: &str| match ty {
-                Scalar::Int => format!("0 <= {x} && {x} <= {top}"),
+            let within = |x: &str| match of.scalar() {
+                Some(Scalar::Int) => format!("0 <= {x} && {x} <= {top}"),
                 _ => {
                     let least = format!("compareDecimals(string({x}), \"0\") >= 0");
                     let text = format!("strconv.FormatInt({top}, 10)");
                     format!("{least} && compareDecimals(string({x}), {text}) <= 0")
                 }
             };
-            if *nullable {
-                let (name, wrapped) = input(*i);
+            let (name, wrapped) = one(of);
+            if of.nullable() {
                 format!("{name} == nil || ({})", within(&deref(&name, wrapped)))
             } else {
-                within(&given(*i))
+                within(&value(&name, wrapped))
             }
         }
         Expr::TimeCmp {
@@ -2262,14 +2279,12 @@ fn expr(
                         amount,
                         minus,
                     } => {
-                        let by = |a: &Amount| match a {
-                            Amount::Field { row, field } => read(*row, field),
-                            Amount::Input(i) => given(*i),
-                            Amount::Number(n) => n.to_string(),
-                            Amount::Written { .. } => unreachable!("lowering resolves it"),
-                        };
-                        let sum =
-                            super::ir::sum_text(&by(base), &by(amount), *minus, super::Lang::Go);
+                        let sum = super::ir::sum_text(
+                            &held(base),
+                            &held(amount),
+                            *minus,
+                            super::Lang::Go,
+                        );
                         // gofmt binds it tighter than the comparison.
                         (sum.replace(' ', ""), false)
                     }
@@ -2318,13 +2333,7 @@ fn expr(
             id,
             column,
         } => {
-            let (at, wrapped) = match of {
-                Operand::Field { row: r, field } => (acc(*r, field), field.wrapped),
-                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
-                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
-                    unreachable!("a condition is on a column's value")
-                }
-            };
+            let (at, wrapped) = one(of);
             let x = match of.nullable() {
                 true => deref(&at, wrapped),
                 false => value(&at, wrapped),
@@ -2371,13 +2380,7 @@ fn expr(
             }
         }
         Expr::SumTaken { base, add, column } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(*row, field),
-                Amount::Input(i) => given(*i),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::Go)
+            super::ir::sum_taken(&held(base), add, &held, column, super::Lang::Go)
         }
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i).0),
         Expr::LocalIsNull { name } => format!("{} == nil", local(name)),

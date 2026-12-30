@@ -46,6 +46,7 @@ mod deadlock;
 mod delete_restrict;
 mod derived_arith;
 mod derived_chains;
+mod derived_sets;
 mod effects;
 mod events;
 mod explored;

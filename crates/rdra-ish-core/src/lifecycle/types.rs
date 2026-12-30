@@ -622,13 +622,14 @@ pub struct Guard {
 }
 
 impl Guard {
-    /// The clock's guard, an addition's `Room` or a `Sum`: it reads the Int range's top, which the
-    /// prover's encoding does not have, so the prover drops it.
+    /// The clock's guard, an addition's `Room` or the cases of a `Sum`: it reads the Int range's
+    /// top, which the prover's encoding does not have, so the prover drops it.
     pub fn reads_bound(&self) -> bool {
-        matches!(
-            self.why,
-            GuardWhy::Clock | GuardWhy::Room | GuardWhy::Sum { .. }
-        )
+        match self.why {
+            GuardWhy::Clock | GuardWhy::Room => true,
+            GuardWhy::Sum { .. } => matches!(self.pred, Pred::Or(_)),
+            _ => false,
+        }
     }
 
     pub fn reads_successor(&self) -> bool {
@@ -640,8 +641,17 @@ impl Guard {
         let GuardWhy::Sum { minus } = self.why else {
             return None;
         };
-        let Pred::Or(cases) = &self.pred else {
-            return None;
+        let cases = match &self.pred {
+            Pred::Or(cases) => cases,
+            Pred::Cmp(after, CmpOp::Eq, Term::Arith(sum)) => {
+                return Some(Sum {
+                    before: sum.lhs.clone(),
+                    amount: sum.rhs.clone(),
+                    after: after.clone(),
+                    minus,
+                })
+            }
+            _ => return None,
         };
         let Some(Pred::And(case)) = cases.first() else {
             return None;
@@ -658,12 +668,24 @@ impl Guard {
         })
     }
 
+    /// The column a `GuardWhy::Copy` guard gives the calculated value of a `@derived` column, and
+    /// that value; `None` for a copy of what a column holds.
+    pub fn calculated_copy(&self) -> Option<(&Term, &Term)> {
+        match &self.pred {
+            Pred::Cmp(to, CmpOp::Eq, from @ Term::Arith(_)) if self.why == GuardWhy::Copy => {
+                Some((to, from))
+            }
+            _ => None,
+        }
+    }
+
     /// The var a `GuardWhy::Copy` guard pins in the successor. The guard constrains nothing
     /// else, so a system without that var drops it. The guard is `target' = source`, or, between
     /// an Enum or Bool column with null and one without, a disjunction of `target' = v /\
-    /// source = v`; either way its first term is the target.
+    /// source = v`; either way its first term is the target. `None` for a copy of a calculated
+    /// number: one outside the Int range stops the step, so the guard constrains more.
     pub fn copy_target(&self) -> Option<VarId> {
-        if self.why != GuardWhy::Copy {
+        if self.why != GuardWhy::Copy || self.calculated_copy().is_some() {
             return None;
         }
         match self.pred.terms().next() {
@@ -676,7 +698,8 @@ impl Guard {
     }
 }
 
-/// `after = before - amount` (`+` unless `minus`) over Int slots.
+/// `after = before - amount` (`+` unless `minus`). `after` is an Int slot; the other two are Int
+/// slots or the arithmetic of a `@derived` column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sum {
     pub before: Term,
@@ -686,10 +709,28 @@ pub struct Sum {
 }
 
 impl Sum {
+    /// Whether it adds what two columns hold, and no calculated number.
+    pub fn of_slots(&self) -> bool {
+        !matches!(self.before, Term::Arith(_)) && !matches!(self.amount, Term::Arith(_))
+    }
+
     /// The sum as a predicate over the Int range up to `int_max`: one case for each value of
     /// `before` and `amount` whose sum the range holds. Written in cases, it needs no
-    /// arithmetic of its readers. `Guard::sum` reads the terms back.
+    /// arithmetic of its readers. With a calculated number in it, whose values no range lists, it
+    /// is `after = before op amount`. `Guard::sum` reads the terms back from either.
     pub fn pred(&self, bounds: &Bounds) -> Pred {
+        if !self.of_slots() {
+            let sum = Term::Arith(Box::new(Arith {
+                column: String::new(),
+                lhs: self.before.clone(),
+                op: match self.minus {
+                    true => ArithOp::Sub,
+                    false => ArithOp::Add,
+                },
+                rhs: self.amount.clone(),
+            }));
+            return Pred::Cmp(self.after.clone(), CmpOp::Eq, sum);
+        }
         let top = i64::from(bounds.int_max);
         let is = |t: &Term, n: i64| {
             let v = Domain::Int.of_number(n, bounds).expect("in the range");
@@ -1031,7 +1072,8 @@ pub enum Term {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Arith {
     /// The `@derived` column whose value it is, of the row its slots read: a printer whose
-    /// rows hold the column reads it there. No engine reads this name.
+    /// rows hold the column reads it there. Empty for the addition of a `Sum`, which no column
+    /// holds. No engine reads this name.
     pub column: String,
     pub lhs: Term,
     pub op: ArithOp,

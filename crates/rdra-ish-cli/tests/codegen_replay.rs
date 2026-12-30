@@ -184,6 +184,8 @@ fn the_generators_own_traces_replay_to_the_service() {
         ),
         ("deadlines", fixtures().join("deadlines.rdra")),
         ("sum_columns", fixtures().join("sum_columns.rdra")),
+        ("derived_sets", fixtures().join("derived_sets.rdra")),
+        ("derived_copies", fixtures().join("derived_copies.rdra")),
         ("created_copies", fixtures().join("created_copies.rdra")),
         ("given_values", fixtures().join("given_values.rdra")),
         ("given_fields", fixtures().join("given_fields.rdra")),

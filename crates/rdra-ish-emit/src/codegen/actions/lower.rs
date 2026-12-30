@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
 use rdra_ish_core::model::{ColumnChoice, LinkKind};
+use rdra_ish_syntax::ast::ArithOp;
 
+use super::pred::Given;
 use super::*;
 use crate::codegen::ir::{
     Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
@@ -81,22 +83,23 @@ pub(super) fn function(
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
     let mut outputs = f.outputs(&effects, &mut inputs, &mut checks)?;
-    f.resolve_amounts(&mut outputs)?;
-    let locals = f.derive(&mut outputs, &mut inputs, &mut doc);
+    let locals = f.calculate(&mut outputs, &mut inputs, &mut doc)?;
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     // First, so that a value the model does not list is refused as one, not by the `.when` of
     // another.
     let mut conditions = cx.choice_conditions(&effects.choices, &mut inputs, &outputs)?;
-    let (guards, elems) = f.conditions(&targets, &outputs, &mut inputs, &mut checks)?;
+    let (guards, elems) = f.conditions(&targets, &outputs, &locals, &mut inputs, &mut checks)?;
     // A sum is tested once it is known to be in its column's range, which every language holds.
     let (of_sums, guards): (Vec<_>, Vec<_>) =
         (guards.into_iter()).partition(|c| c.expr.reads_sum());
     conditions.extend(guards);
     conditions.extend(cx.number_ceilings(&effects.numbers, &inputs, &outputs)?);
-    conditions.extend(f.sum_conditions(&outputs, &inputs));
-    conditions.extend(cx.limit_conditions(&outputs, &inputs)?);
+    conditions.extend(f.sum_conditions(&outputs, &inputs, &locals));
+    conditions.extend(cx.limit_conditions(&outputs, &inputs, &locals)?);
     conditions.extend(of_sums);
+    // A number is calculated once the conditions that need none of them hold.
+    conditions.sort_by_key(|c| locals.iter().any(|l| c.expr.reads_local(&l.name)));
     f.raised_on_checks(&mut checks)?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
@@ -149,14 +152,16 @@ fn written_input(outputs: &[RowOut], param: usize, column: &str) -> Option<usize
 
 /// Whether a row of `outputs`, or one of `locals`, reads the local `name`.
 fn read_local(name: &str, outputs: &[RowOut], locals: &[Local]) -> bool {
-    let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
     let rows = outputs.iter().flat_map(|o| match &o.kind {
         OutKind::Row { fields, .. } => fields.as_slice(),
         OutKind::Deleted { .. } => &[],
     });
-    locals.iter().any(|l| is(&l.left) || is(&l.right))
+    (locals.iter()).any(|l| l.left.reads_local(name) || l.right.reads_local(name))
         || rows.into_iter().any(|(_, a)| match a {
             Assigned::Local { name: n, .. } => n == name,
+            Assigned::SumOf { base, amount, .. } => {
+                base.reads_local(name) || amount.reads_local(name)
+            }
             Assigned::Derived { expr, fails, .. } => {
                 expr.reads_local(name) || fails.as_ref().is_some_and(|e| e.reads_local(name))
             }
@@ -401,10 +406,12 @@ impl ActionCx<'_> {
             out.push(CondGuard {
                 id: format!("Ceiling_{entity}_{column}"),
                 label: format!("{entity}.{column} is from 0 to its ceiling"),
-                expr: Expr::InputCeiling {
-                    input,
-                    ty,
-                    nullable: inputs[input].nullable,
+                expr: Expr::ValueCeiling {
+                    value: Operand::Input {
+                        input,
+                        nullable: inputs[input].nullable,
+                        ty,
+                    },
                     ceiling: Ceiling {
                         entity,
                         column: column.clone(),
@@ -497,6 +504,7 @@ impl ActionCx<'_> {
         &self,
         outputs: &[RowOut],
         inputs: &[FnInput],
+        locals: &[Local],
     ) -> Result<Vec<CondGuard>, Skip> {
         let int_max = self.ts.bounds.int_max;
         let mut out: Vec<CondGuard> = Vec::new();
@@ -571,10 +579,11 @@ impl ActionCx<'_> {
                     add: Addend::Amount {
                         amount: amount.clone(),
                         minus: *minus,
-                        signed: signed(amount, inputs),
+                        signed: signed(amount, inputs, locals),
                     },
                     column: column.clone(),
                 },
+                Assigned::Local { name, .. } => takes(held(name, locals)),
                 // `check` refuses a literal outside the limit.
                 _ => continue,
             };
@@ -929,18 +938,11 @@ impl ActionCx<'_> {
         // of the choice the effect forks.
         for guard in &self.action.guards {
             if let Some(sum) = guard.sum() {
-                let column = |term: &Term| {
-                    let Term::Slot { var, at } = term else {
-                        return Err(unsupported("a sum of a term that is not a column"));
-                    };
-                    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
-                        return Err(unsupported("a sum of a var that is not a column"));
-                    };
-                    match at {
-                        At::Next(p) => Ok((usize::from(*p), column.clone(), true)),
-                        At::Param(p) => Ok((usize::from(*p), column.clone(), false)),
-                        _ => Err(unsupported("a sum over rows the step does not bind")),
-                    }
+                let column = |term: &Term| match self.column_read(term) {
+                    Some((At::Next(p), column)) => Ok((usize::from(p), column, true)),
+                    Some((At::Param(p), column)) => Ok((usize::from(p), column, false)),
+                    Some(_) => Err(unsupported("a sum over rows the step does not bind")),
+                    None => Err(unsupported("a sum of a term that is not a column")),
                 };
                 // `Written` names the row either way until `assign` finds the argument.
                 let side = |term: &Term| {
@@ -971,35 +973,24 @@ impl ActionCx<'_> {
             if guard.why != GuardWhy::Copy {
                 continue;
             }
-            let Pred::Cmp(
-                Term::Slot {
-                    var: target,
-                    at: At::Next(c),
-                },
-                TsCmp::Eq,
-                Term::Slot { var: source, at },
-            ) = &guard.pred
-            else {
+            let Pred::Cmp(target, TsCmp::Eq, source) = &guard.pred else {
                 return Err(unsupported(match guard.pred {
                     // `slots_eq` enumerates the common Bool or Enum values.
                     Pred::Or(_) => "a copy between a column that holds null and one that does not",
                     _ => "a copy that is not an equality between columns",
                 }));
             };
-            let (VarKind::Column { column: to, .. }, VarKind::Column { column: from, .. }) =
-                (&ts.var(*target).kind, &ts.var(*source).kind)
+            let (Some((At::Next(c), to)), Some((at, from))) =
+                (self.column_read(target), self.column_read(source))
             else {
                 return Err(unsupported("a copy of a var that is not a column"));
             };
             let s = match at {
                 // A row the step creates holds what the step writes to it (`copied`).
-                At::Param(s) | At::Next(s) => *s,
+                At::Param(s) | At::Next(s) => s,
                 At::Bound(_) => return Err(unsupported("a copy from a quantified row")),
             };
-            writes.insert(
-                (usize::from(*c), to.clone()),
-                Write::Copy(usize::from(s), from.clone()),
-            );
+            writes.insert((usize::from(c), to), Write::Copy(usize::from(s), from));
         }
         Ok(Effects {
             writes,
@@ -1009,6 +1000,18 @@ impl ActionCx<'_> {
             choices,
             raised_at,
         })
+    }
+
+    /// The column `term` reads, a `@derived` one among them, and of which row.
+    fn column_read(&self, term: &Term) -> Option<(At, String)> {
+        match term {
+            Term::Slot { var, at } => match &self.ts.var(*var).kind {
+                VarKind::Column { column, .. } => Some((*at, column.clone())),
+                _ => None,
+            },
+            Term::Arith(a) => Some((term.row()?, a.column.clone())),
+            _ => None,
+        }
     }
 
     /// `chooses(UC, E.column)` on a column no rule reads: the system has no var for it, and no
@@ -1554,7 +1557,7 @@ impl Frame<'_> {
             let target = self.target(p, param, &effects.writes)?;
             let mut fields = Vec::new();
             for field in &target.fields {
-                // `derive` gives a derived column its value, from what the others hold.
+                // `calculate` gives a derived column its value, from what the others hold.
                 let assigned = if field.derived.is_some() {
                     Assigned::Null
                 } else {
@@ -1587,75 +1590,42 @@ impl Frame<'_> {
         Ok(outputs)
     }
 
-    /// Gives each `@derived` column of the rows its value, computed from what the function writes
-    /// to the others, or an input where it cannot be. Returns the numbers it calculates for them.
-    fn derive(
+    /// Gives each sum, each copy of a calculated number and each `@derived` column of the rows its
+    /// value, each once those it reads have theirs. Returns the numbers the function calculates.
+    fn calculate(
         &self,
         outputs: &mut [RowOut],
         inputs: &mut Vec<FnInput>,
         doc: &mut Vec<String>,
-    ) -> Vec<Local> {
-        let mut locals = Vec::new();
+    ) -> Result<Vec<Local>, Skip> {
         let prefix = self.cx.local_prefix();
-        for o in outputs.iter_mut() {
-            let OutKind::Row {
-                tag,
-                fields,
-                always_null,
-                ..
-            } = &mut o.kind
-            else {
-                continue;
-            };
-            let entity = self.cx.entity_id(o.param);
-            let key = self.cx.ts.entity(self.cx.action.params[o.param].entity).key;
-            let columns = &self.cx.model.entities[key].columns;
-            for i in 0..fields.len() {
-                let field = fields[i].0.clone();
-                let Some(expr) = &field.derived else { continue };
-                let column = (columns.iter())
-                    .find(|c| c.name == field.wire)
-                    .expect("a field has a column");
-                let mut values = derived::RowValues {
-                    model: self.cx.model,
-                    domain: self.cx.domain,
-                    key,
-                    row: &o.name,
-                    prefix: &prefix,
-                    fields,
-                    tag: tag.as_ref(),
-                    null: always_null,
-                    inputs,
-                    locals: std::mem::take(&mut locals),
-                };
-                let value = values.value(column);
-                locals = values.locals;
-                fields[i].1 = value.unwrap_or_else(|why| {
-                    let name = self.input_name(&entity, &field.wire);
-                    let input = input_index(
-                        inputs,
-                        name.clone(),
-                        InputType::Value(field.ty.clone()),
-                        format!("{entity}.{} of the written row.", field.wire),
-                    );
-                    inputs[input].nullable = field.nullable;
-                    inputs[input].wrapped = field.wrapped;
-                    doc.push(format!(
-                        "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
-                        field.wire,
-                        expr.display()
-                    ));
-                    Assigned::Input { input, wrap: false }
-                });
+        let mut cells = Cells {
+            frame: self,
+            outputs,
+            inputs,
+            doc,
+            prefix: &prefix,
+            locals: Vec::new(),
+            begun: BTreeSet::new(),
+            settled: BTreeSet::new(),
+        };
+        for derived in [false, true] {
+            for o in 0..cells.outputs.len() {
+                for i in 0..cells.fields(o).len() {
+                    if cells.fields(o)[i].0.derived.is_some() == derived {
+                        cells.settle((o, i))?;
+                    }
+                }
             }
         }
+        let mut locals = cells.locals;
         // A test may have folded without one it was to read.
         while let Some(unread) =
             (locals.iter()).position(|l| !read_local(&l.name, outputs, &locals))
         {
             locals.remove(unread);
         }
-        locals
+        Ok(locals)
     }
 
     /// The state and type row `p` ends in.
@@ -1738,157 +1708,85 @@ impl Frame<'_> {
         Ok((r, source))
     }
 
-    /// Says where each side of a sum comes from: the argument row's field, or for a row the step
-    /// creates what the function writes to the column, a literal among them.
-    fn resolve_amounts(&self, outputs: &mut [RowOut]) -> Result<(), Skip> {
-        let params = &self.cx.action.params;
-        let written: Vec<(usize, Field, Assigned)> = (outputs.iter())
-            .flat_map(|o| {
-                match &o.kind {
-                    OutKind::Row { fields, .. } => fields.as_slice(),
-                    OutKind::Deleted { .. } => &[],
-                }
-                .iter()
-                .map(|(f, a)| (o.param, f.clone(), a.clone()))
-            })
-            .collect();
-        for (target, assigned) in outputs.iter_mut().flat_map(|o| match &mut o.kind {
-            OutKind::Row { fields, .. } => fields.as_mut_slice(),
-            OutKind::Deleted { .. } => &mut [],
-        }) {
-            let Assigned::SumOf {
-                base,
-                amount,
-                minus,
-            } = assigned
-            else {
-                continue;
-            };
-            let resolved = |side: &Amount| {
-                let Amount::Written { param, column } = side else {
-                    return Ok(side.clone());
-                };
-                let found = if params[*param].role == ParamRole::New {
-                    (written.iter())
-                        .find(|(p, f, _)| p == param && f.wire == *column)
-                        .filter(|(_, f, _)| f.ty == FieldType::Scalar(Scalar::Int))
-                        .map(|(_, _, a)| a.clone())
-                } else {
-                    self.row_of.get(param).and_then(|r| {
-                        Some(Assigned::From {
-                            row: *r,
-                            field: self.field(*r, column)?.clone(),
-                            adapt: Adapt::Same,
-                        })
-                    })
-                };
-                match found {
-                    Some(Assigned::Input { input, .. }) => Ok(Amount::Input(input)),
-                    Some(Assigned::From { row, field, .. })
-                        if !field.nullable && field.ty == FieldType::Scalar(Scalar::Int) =>
-                    {
-                        Ok(Amount::Field { row, field })
-                    }
-                    Some(Assigned::Lit {
-                        lit: Lit::Int(n), ..
-                    }) => Ok(Amount::Number(n)),
-                    _ => Err(unsupported("a sum of a column the function does not hold as a number: a key, or a sum of the same step")),
-                }
-            };
-            let (base, amount, minus) = (resolved(base)?, resolved(amount)?, *minus);
-            let signed = |n: i64| if minus { -n } else { n };
-            *assigned = match (base, amount) {
-                // Past the checked range, or on a column with a limit of its own, it stays a sum,
-                // which `sum_conditions` or `limit_conditions` holds to what the column takes.
-                (Amount::Number(a), Amount::Number(b))
-                    if target.limit.is_none()
-                        && (0..=i64::from(self.cx.ts.bounds.int_max))
-                            .contains(&(a + signed(b))) =>
-                {
-                    Assigned::Lit {
-                        lit: Lit::Int(a + signed(b)),
-                        wrap: target.nullable,
-                    }
-                }
-                (Amount::Field { row, field }, Amount::Number(n)) => Assigned::Sum {
-                    row,
-                    field,
-                    k: signed(n),
-                },
-                (base, amount) => Assigned::SumOf {
-                    base,
-                    amount,
-                    minus,
-                },
-            };
-        }
-        Ok(())
-    }
-
-    /// The range each sum of two columns keeps its column in, as a condition on the amount.
-    fn sum_conditions(&self, outputs: &[RowOut], inputs: &[FnInput]) -> Vec<CondGuard> {
+    /// The range each sum of two columns, and each copy of a calculated number, keeps its column
+    /// in, as a condition on what is written.
+    fn sum_conditions(
+        &self,
+        outputs: &[RowOut],
+        inputs: &[FnInput],
+        locals: &[Local],
+    ) -> Vec<CondGuard> {
         let cx = self.cx;
         let mut out = Vec::new();
         for guard in &cx.action.guards {
-            let Some(sum) = guard.sum() else { continue };
-            let Term::Slot {
-                var,
-                at: At::Next(p),
-            } = sum.after
-            else {
+            let sum = guard.sum();
+            let to = match (&sum, guard.calculated_copy()) {
+                (Some(sum), _) => &sum.after,
+                (None, Some((to, _))) => to,
+                (None, None) => continue,
+            };
+            let Some((At::Next(p), column)) = cx.column_read(to) else {
                 continue;
             };
-            let VarKind::Column { column, .. } = &cx.ts.var(var).kind else {
+            let Some(assigned) = assigned_to(outputs, usize::from(p), &column) else {
                 continue;
             };
-            let assigned = outputs.iter().find_map(|o| match &o.kind {
-                OutKind::Row { fields, .. } if o.param == usize::from(p) => fields
-                    .iter()
-                    .find(|(f, _)| f.wire == *column)
-                    .map(|(_, a)| a.clone()),
-                _ => None,
-            });
             let entity = cx.entity_id(usize::from(p));
-            // `limit_conditions` holds the sum in the column's own range.
-            if cx.has_range(&entity, column) {
+            // `limit_conditions` holds the number in the column's own range.
+            if cx.has_range(&entity, &column) {
                 continue;
             }
-            let ceiling = (!sum.minus).then(|| Ceiling {
+            let minus = sum.as_ref().is_some_and(|sum| sum.minus);
+            let ceiling = Ceiling {
                 entity: entity.clone(),
                 column: column.clone(),
                 top: i64::from(cx.ts.bounds.int_max),
                 set: None,
-            });
-            let expr = match (assigned, ceiling) {
-                (Some(Assigned::SumOf { base, amount, .. }), ceiling) => Expr::Amount {
-                    base_signed: signed(&base, inputs),
+            };
+            let within = |value| Expr::ValueCeiling {
+                value,
+                ceiling: ceiling.clone(),
+            };
+            let expr = match assigned.clone() {
+                Assigned::SumOf { base, amount, .. } => Expr::Amount {
+                    base_signed: signed(&base, inputs, locals),
                     base,
-                    signed: signed(&amount, inputs),
+                    signed: signed(&amount, inputs, locals),
                     amount,
-                    ceiling,
+                    ceiling: (!minus).then_some(ceiling),
                 },
-                (Some(Assigned::Sum { row, field, k }), Some(ceiling)) => Expr::Ceiling {
+                Assigned::Sum { row, field, k } if !minus => Expr::Ceiling {
                     row,
                     field,
                     k,
                     ceiling,
                 },
-                (Some(Assigned::Sum { row, field, k }), None) => Expr::IntCmp {
+                Assigned::Sum { row, field, k } => Expr::IntCmp {
                     row,
                     field,
                     op: CmpOp::Ge,
                     value: -k,
                 },
+                Assigned::Local { name, .. } => within(held(&name, locals)),
+                Assigned::From { row, field, .. } => within(Operand::Field { row, field }),
+                // `number_ceilings` holds an input to the ceiling. A literal is in it.
                 _ => continue,
             };
-            let (id, label) = match sum.minus {
-                true => ("Floor", "at 0 or more after the subtraction"),
-                false => ("Ceiling", "at or below its ceiling after the addition"),
+            let (id, label) = match (&sum, &expr) {
+                (None, _) => ("Ceiling", "is from 0 to its ceiling"),
+                (Some(_), Expr::ValueCeiling { .. }) => {
+                    ("Floor", "stays from 0 to its ceiling after the subtraction")
+                }
+                (Some(_), _) if minus => ("Floor", "stays at 0 or more after the subtraction"),
+                (Some(_), _) => (
+                    "Ceiling",
+                    "stays at or below its ceiling after the addition",
+                ),
             };
             out.push(self.condition(
                 guard,
                 format!("{id}_{entity}_{column}"),
-                format!("{entity}.{column} stays {label}"),
+                format!("{entity}.{column} {label}"),
                 expr,
             ));
         }
@@ -1929,13 +1827,11 @@ impl Frame<'_> {
         }
         let source = (row.fields.iter().find(|f| f.wire == column))
             .ok_or_else(|| unsupported("a copy from a column with no field"))?;
-        if source.derived.is_some() {
-            return Err(unsupported(
-                "a copy from a @derived column of a created row",
-            ));
-        }
         if source.ty != target.ty {
             return Err(unsupported("a copy between columns of different types"));
+        }
+        if source.derived.is_some() {
+            return Ok(Assigned::Written { param: s, column });
         }
         let mut value = self.assign(s, param, &self.cx.entity_id(s), source, writes, inputs)?;
         match (source.nullable, target.nullable) {
@@ -2265,6 +2161,7 @@ impl Frame<'_> {
         &self,
         targets: &BTreeMap<usize, (VarId, Value)>,
         outputs: &[RowOut],
+        locals: &[Local],
         inputs: &mut Vec<FnInput>,
         checks: &mut Vec<ArgCheck>,
     ) -> Result<(Vec<CondGuard>, Vec<RowParam>), Skip> {
@@ -2280,6 +2177,7 @@ impl Frame<'_> {
         };
         // The input a choice of a written row's column became, by the column's var.
         let chosen: Vec<FnInput> = inputs.clone();
+        let inputs_now = &chosen;
         let next_input = |var: VarId| -> Option<(usize, FnInput)> {
             let VarKind::Column { entity, column, .. } = &cx.ts.var(var).kind else {
                 return None;
@@ -2288,27 +2186,19 @@ impl Frame<'_> {
             let i = chosen.iter().position(|x| x.name == name)?;
             Some((i, chosen[i].clone()))
         };
-        let next_sum = |var: VarId| -> Option<Operand> {
-            let VarKind::Column { entity, column, .. } = &cx.ts.var(var).kind else {
-                return None;
-            };
-            let fields = outputs.iter().find_map(|o| match &o.kind {
-                OutKind::Row { fields, .. } if cx.action.params[o.param].entity == *entity => {
-                    Some(fields)
-                }
-                _ => None,
-            })?;
-            match &fields.iter().find(|(f, _)| f.wire == *column)?.1 {
+        let next_value = |p: u8, column: &str| -> Option<Given> {
+            let local = |name: &str| held(name, locals);
+            Some(match assigned_to(outputs, usize::from(p), column)? {
                 Assigned::SumOf {
                     base,
                     amount,
                     minus,
-                } => Some(Operand::Sum {
+                } => Given::Value(Operand::Sum {
                     base: Box::new(base.clone()),
                     amount: Box::new(amount.clone()),
                     minus: *minus,
                 }),
-                Assigned::Sum { row, field, k } => Some(Operand::Sum {
+                Assigned::Sum { row, field, k } => Given::Value(Operand::Sum {
                     base: Box::new(Amount::Field {
                         row: *row,
                         field: field.clone(),
@@ -2316,14 +2206,31 @@ impl Frame<'_> {
                     amount: Box::new(Amount::Number(k.abs())),
                     minus: *k < 0,
                 }),
-                _ => None,
-            }
+                Assigned::Local { name, .. } => Given::Value(local(name)),
+                Assigned::From { row, field, .. } => Given::Value(Operand::Field {
+                    row: *row,
+                    field: field.clone(),
+                }),
+                Assigned::Input { input, .. } => match inputs_now[*input].ty {
+                    InputType::Value(FieldType::Scalar(ty)) => Given::Value(Operand::Input {
+                        input: *input,
+                        nullable: inputs_now[*input].nullable,
+                        ty,
+                    }),
+                    _ => return None,
+                },
+                Assigned::Lit {
+                    lit: Lit::Int(n), ..
+                } => Given::Number(*n),
+                Assigned::Null => Given::Null,
+                _ => return None,
+            })
         };
         let mut quant = Quant {
             model: cx.model,
             row_type: &row_type,
             next_input: &next_input,
-            next_sum: &next_sum,
+            next_value: &next_value,
             base: 0,
             n_rows: self.rows.len(),
             elems: Vec::new(),
@@ -2823,13 +2730,298 @@ impl Frame<'_> {
     }
 }
 
-/// Whether a side of a sum may be below 0: one its column's `@range` lets be.
-fn signed(amount: &Amount, inputs: &[FnInput]) -> bool {
-    let limit = match amount {
-        Amount::Field { field, .. } => &field.limit,
-        Amount::Input(input) => &inputs[*input].limit,
-        Amount::Number(n) => return *n < 0,
-        Amount::Written { .. } => return false,
-    };
+/// What the function writes to `column` of row `param`.
+fn assigned_to<'o>(outputs: &'o [RowOut], param: usize, column: &str) -> Option<&'o Assigned> {
+    outputs.iter().find_map(|o| match &o.kind {
+        OutKind::Row { fields, .. } if o.param == param => {
+            (fields.iter().find(|(f, _)| f.wire == column)).map(|(_, a)| a)
+        }
+        _ => None,
+    })
+}
+
+/// The local `name` of `locals`.
+fn held(name: &str, locals: &[Local]) -> Operand {
+    (locals.iter().find(|l| l.name == name))
+        .expect("a row holds a local of the function")
+        .operand()
+}
+
+/// Whether a side of a sum may be below 0: one its column's `@range` lets be, or a calculated
+/// number that is not a sum or a product of numbers from 0 up.
+fn signed(amount: &Amount, inputs: &[FnInput], locals: &[Local]) -> bool {
+    match amount {
+        Amount::Field { field, .. } => field.derived.is_some() || takes_negatives(&field.limit),
+        Amount::Input(input) => takes_negatives(&inputs[*input].limit),
+        Amount::Number(n) => *n < 0,
+        Amount::Local(name) => signed_local(name, inputs, locals),
+        Amount::Written { .. } => false,
+    }
+}
+
+fn takes_negatives(limit: &Option<Limit>) -> bool {
     limit.as_ref().is_some_and(Limit::takes_negatives)
+}
+
+fn signed_local(name: &str, inputs: &[FnInput], locals: &[Local]) -> bool {
+    let side = |o: &Operand| match o {
+        Operand::Field { field, .. } => field.derived.is_some() || takes_negatives(&field.limit),
+        Operand::Input { input, .. } => takes_negatives(&inputs[*input].limit),
+        Operand::Number { n, .. } => *n < 0,
+        Operand::Local { name, .. } => signed_local(name, inputs, locals),
+        Operand::Choice { .. } | Operand::Sum { .. } => true,
+    };
+    (locals.iter().find(|l| l.name == name))
+        .is_none_or(|l| l.op == ArithOp::Sub || side(&l.left) || side(&l.right))
+}
+
+/// The columns of the rows a function writes, as `Frame::calculate` gives them their values: a
+/// cell is the index of a row and of a field of it.
+struct Cells<'f, 'c> {
+    frame: &'f Frame<'c>,
+    outputs: &'f mut [RowOut],
+    inputs: &'f mut Vec<FnInput>,
+    doc: &'f mut Vec<String>,
+    /// What the names of the locals begin with.
+    prefix: &'f str,
+    locals: Vec<Local>,
+    begun: BTreeSet<(usize, usize)>,
+    settled: BTreeSet<(usize, usize)>,
+}
+
+impl Cells<'_, '_> {
+    fn fields(&self, o: usize) -> &[(Field, Assigned)] {
+        match &self.outputs[o].kind {
+            OutKind::Row { fields, .. } => fields,
+            OutKind::Deleted { .. } => &[],
+        }
+    }
+
+    /// The cell of `column` of the row the function writes for `param`.
+    fn cell(&self, param: usize, column: &str) -> Option<(usize, usize)> {
+        let o = self.outputs.iter().position(|o| o.param == param)?;
+        let i = self.fields(o).iter().position(|(f, _)| f.wire == column)?;
+        Some((o, i))
+    }
+
+    /// Gives `cell` its value, after those it reads.
+    fn settle(&mut self, cell: (usize, usize)) -> Result<(), Skip> {
+        if self.settled.contains(&cell) {
+            return Ok(());
+        }
+        if !self.begun.insert(cell) {
+            return Err(unsupported("calculated columns that read each other"));
+        }
+        let (o, i) = cell;
+        let (target, assigned) = self.fields(o)[i].clone();
+        let value = match assigned {
+            _ if target.derived.is_some() => {
+                let param = self.outputs[o].param;
+                for column in target.derived.iter().flat_map(|e| derived::reads(e)) {
+                    if let Some(read) = self.cell(param, &column) {
+                        self.settle(read)?;
+                    }
+                }
+                self.derived(o, &target)
+            }
+            Assigned::SumOf {
+                base,
+                amount,
+                minus,
+            } => {
+                let (base, amount) = (self.amount(base)?, self.amount(amount)?);
+                self.sum(o, &target, (base, amount, minus))?
+            }
+            Assigned::Written { param, column } => self.copy(&target, param, &column)?,
+            kept => kept,
+        };
+        if let OutKind::Row { fields, .. } = &mut self.outputs[o].kind {
+            fields[i].1 = value;
+        }
+        self.settled.insert(cell);
+        Ok(())
+    }
+
+    /// What the function writes to row `o`, for the expressions that read it.
+    fn with_row<T>(&mut self, o: usize, read: impl FnOnce(&mut derived::RowValues<'_>) -> T) -> T {
+        let cx = self.frame.cx;
+        let row = &self.outputs[o];
+        let OutKind::Row {
+            tag,
+            fields,
+            always_null,
+            ..
+        } = &row.kind
+        else {
+            unreachable!("a deleted row has no cells");
+        };
+        let mut values = derived::RowValues {
+            model: cx.model,
+            domain: cx.domain,
+            key: cx.ts.entity(cx.action.params[row.param].entity).key,
+            row: &row.name,
+            prefix: self.prefix,
+            fields,
+            tag: tag.as_ref(),
+            null: always_null,
+            inputs: self.inputs,
+            locals: std::mem::take(&mut self.locals),
+        };
+        let out = read(&mut values);
+        self.locals = values.locals;
+        out
+    }
+
+    /// The value of the `@derived` column `field` of row `o`, or an input where the function
+    /// cannot compute it.
+    fn derived(&mut self, o: usize, field: &Field) -> Assigned {
+        let value = self.with_row(o, |row| row.value(&field.wire));
+        value.unwrap_or_else(|why| {
+            let entity = self.frame.cx.entity_id(self.outputs[o].param);
+            let name = self.frame.input_name(&entity, &field.wire);
+            let input = input_index(
+                self.inputs,
+                name.clone(),
+                InputType::Value(field.ty.clone()),
+                format!("{entity}.{} of the written row.", field.wire),
+            );
+            self.inputs[input].nullable = field.nullable;
+            self.inputs[input].wrapped = field.wrapped;
+            let expr = field.derived.as_ref().map(|e| e.display());
+            self.doc.push(format!(
+                "`{name}` is an input: {entity}.{} is derived ({}), and this function does not compute it because {why}. Pass the value it has on the written row.",
+                field.wire,
+                expr.unwrap_or_default()
+            ));
+            Assigned::Input { input, wrap: false }
+        })
+    }
+
+    /// Where a side of a sum comes from: the argument row's field, or for a row the step creates
+    /// what the function writes to the column.
+    fn amount(&mut self, side: Amount) -> Result<Amount, Skip> {
+        let Amount::Written { param, column } = &side else {
+            return Ok(side);
+        };
+        let frame = self.frame;
+        let refused = || unsupported("a sum of a column the function does not hold as a number");
+        let whole = |f: &Field| f.ty == FieldType::Scalar(Scalar::Int);
+        if frame.cx.action.params[*param].role != ParamRole::New {
+            let row = *frame.row_of.get(param).ok_or_else(refused)?;
+            let field = (frame.field(row, column))
+                .filter(|f| whole(f) && !f.nullable)
+                .ok_or_else(refused)?;
+            return Ok(Amount::Field {
+                row,
+                field: field.clone(),
+            });
+        }
+        let (o, i) = self.cell(*param, column).ok_or_else(refused)?;
+        if !whole(&self.fields(o)[i].0) {
+            return Err(refused());
+        }
+        self.settle((o, i))?;
+        match self.fields(o)[i].1.clone() {
+            Assigned::Input { input, .. } if !self.inputs[input].nullable => {
+                Ok(Amount::Input(input))
+            }
+            Assigned::From { row, field, .. } if whole(&field) && !field.nullable => {
+                Ok(Amount::Field { row, field })
+            }
+            Assigned::Lit {
+                lit: Lit::Int(n), ..
+            } => Ok(Amount::Number(n)),
+            Assigned::Local {
+                name,
+                nullable: false,
+                ..
+            } => Ok(Amount::Local(name)),
+            // A sum of the same step, calculated once for both.
+            Assigned::Sum { .. } | Assigned::SumOf { .. } => {
+                (self.with_row(o, |row| row.number(column))).ok_or_else(refused)
+            }
+            _ => Err(refused()),
+        }
+    }
+
+    /// The sum the function writes to `target` of row `o`.
+    fn sum(
+        &mut self,
+        o: usize,
+        target: &Field,
+        (base, amount, minus): (Amount, Amount, bool),
+    ) -> Result<Assigned, Skip> {
+        let top = i64::from(self.frame.cx.ts.bounds.int_max);
+        let by = |n: i64| if minus { n.checked_neg() } else { Some(n) };
+        let calculated = match &amount {
+            Amount::Field { field, .. } => field.derived.is_some(),
+            Amount::Local(_) => true,
+            _ => false,
+        };
+        // A number below 0 taken away adds, so the result needs both ends of the range tested.
+        if minus && calculated && signed(&amount, self.inputs, &self.locals) {
+            let name = self.with_row(o, |row| row.sum_of(&target.wire, base, minus, amount));
+            return Ok(Assigned::Local {
+                name,
+                nullable: false,
+                wrap: target.nullable,
+            });
+        }
+        Ok(match (base, amount) {
+            // Past the checked range, or on a column with a limit of its own, it stays a sum,
+            // which `sum_conditions` or `limit_conditions` holds to what the column takes.
+            (Amount::Number(a), Amount::Number(b))
+                if target.limit.is_none()
+                    && by(b)
+                        .and_then(|b| a.checked_add(b))
+                        .is_some_and(|n| (0..=top).contains(&n)) =>
+            {
+                Assigned::Lit {
+                    lit: Lit::Int(if minus { a - b } else { a + b }),
+                    wrap: target.nullable,
+                }
+            }
+            (Amount::Field { row, field }, Amount::Number(n)) if by(n).is_some() => Assigned::Sum {
+                row,
+                field,
+                k: by(n).unwrap_or_default(),
+            },
+            (base, amount) => Assigned::SumOf {
+                base,
+                amount,
+                minus,
+            },
+        })
+    }
+
+    /// What `target` holds as a copy of the calculated `column` of the row created for `param`.
+    fn copy(&mut self, target: &Field, param: usize, column: &str) -> Result<Assigned, Skip> {
+        let refused = || unsupported("a copy of a column the function does not calculate");
+        let cell = self.cell(param, column).ok_or_else(refused)?;
+        self.settle(cell)?;
+        let may_be_null = |nullable: bool| match nullable && !target.nullable {
+            true => Err(unsupported(
+                "a copy from a column that may be null to one that may not",
+            )),
+            false => Ok(target.nullable && !nullable),
+        };
+        Ok(match self.fields(cell.0)[cell.1].1.clone() {
+            Assigned::Null if target.nullable => Assigned::Null,
+            Assigned::Null => return Err(Skip::Combination),
+            Assigned::Lit { lit, .. } => Assigned::Lit {
+                lit,
+                wrap: target.nullable,
+            },
+            Assigned::Input { input, .. } => Assigned::Input {
+                input,
+                wrap: may_be_null(self.inputs[input].nullable)?,
+            },
+            Assigned::Local { name, nullable, .. } => Assigned::Local {
+                name,
+                nullable,
+                wrap: may_be_null(nullable)?,
+            },
+            _ => return Err(refused()),
+        })
+    }
 }

@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 117 cases with 298 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 119 cases with 305 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -269,6 +269,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_delete_restrict` | A delete the key's children reject waits until no present child names the row |  | `DanglingKey_OrderLine_Order`, `DanglingKey_Payment_Order` ok, z3 proved, BFS ok/ok/ok |
 | `safety_delete_set_null` | `.on_delete(set_null)` keeps its one-row delete, with no guard and no `DanglingKey_*` |  | `Forbidden_OrderLine_0` cex, z3 refuted |
 | `safety_derived_arith` | a derived number is the true one: past the top of the Int range, below 0, and null; `net` is -1 beside a null one, which the TLA+ writes as -1 | `--int-range-max 2` | `Forbidden_Order_0`, `Forbidden_Quote_2` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_3`, `Forbidden_Order_4` cex, z3 refuted |
+| `safety_derived_sets` | a `sets` writes the true value of a derived number: the step does not run where the Int range does not hold it, and taking a negative one away adds | `--int-range-max 2` | `Forbidden_Bill_0`, `Forbidden_Tank_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Bill_1` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Bill_2`, `Forbidden_Tank_3` cex, z3 refuted |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
 | `safety_column_sums` | `sets(UC, E.n == E.n - F.n)` reads the amount off another row, also one the step creates and one per line of a `.many()` call; the explorer reads the sum as cases at the run's range, z3 as one equation |  | `Forbidden_Product_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Product_1`, `Forbidden_Bin_2` cex, z3 refuted; `Forbidden_Bin_3` ok, z3 unproved |
@@ -283,6 +284,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_null_columns_eq` | `==` on two null columns never holds, and `!=` always does |  | `Forbidden_Item_0`, `Required_Item_0`, `Forbidden_Item_2`, `Required_Item_1` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted; `LimNeverMet` ok; `ABNeverMet` cex |
 | `safety_null_columns_ne` | Two `@null` columns that both hold null are not equal, so `!=` holds and `==` fails |  | `Forbidden_Item_0`, `Required_Item_0` cex, z3 refuted |
 | `safety_null_derived_chain` | a logical `@derived` column that reads another is null wherever that one is, through a chain of three |  | `Forbidden_Item_2`, `Forbidden_Item_3` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_4` cex, z3 refuted |
+| `safety_null_derived_copy` | a copy of a derived number is null while an operand is, and never for -1, which the TLA+ writes a null Int as | `--int-range-max 2` | `Forbidden_Quote_0` cex, z3 refuted; `Forbidden_Quote_1` ok, z3 proved, BFS ok/ok/ok |
 | `safety_null_derived_in` | `in` / `not in` in a logical `@derived` are null while the column is; a list with `null` holds there; rules and guards read a null as in no list |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4`, `Required_Item_0`, `Forbidden_Box_6` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_2`, `Forbidden_Item_5`, `Forbidden_Box_7` cex, z3 refuted |
 | `safety_null_enum_bool_columns` | Two `@null` Enum or Bool columns that both hold null are not equal; a column with null and one without compare value by value |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4` cex, z3 refuted; `Forbidden_Item_2`, `Required_Item_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_null_enum_bool_literals` | A `@null` Enum or Bool column starts null and holds null as a value |  | `Forbidden_Item_0`, `Forbidden_Item_3`, `Required_Item_3` cex, z3 refuted; `Forbidden_Item_1`, `Forbidden_Item_2`, `Forbidden_Item_4`, `Forbidden_Item_5`, `Required_Item_0`, `Required_Item_1`, `Required_Item_2`, `Unique_Tag_color` ok, z3 proved, BFS ok/ok/ok |

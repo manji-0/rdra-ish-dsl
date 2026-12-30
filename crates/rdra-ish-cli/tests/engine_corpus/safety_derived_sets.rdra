@@ -1,0 +1,44 @@
+// trap: a `sets` writes the true value of a derived number, and does not run where the Int range
+// does not hold it. A bill of 2 times 2 is never charged at 4, nor cut to 2 (rules 0, 1; rule 1
+// holds at this Int range alone), one of 2 times 1 is (rule 2). A tank of flow 0 has a gain of -1:
+// draining it takes -1 away, so the level rises (rules 3, 4).
+// flags: --int-range-max 2
+// expect Forbidden_Bill_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Bill_1: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Bill_2: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Tank_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Tank_4: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Bill "Bill" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  amount: Int @derived(qty * price)
+  charged: Int @default(0)
+}
+
+entity Tank "Tank" {
+  id: Int @pk
+  flow: Int
+  gain: Int @derived(flow - 1)
+  level: Int @default(1)
+}
+
+usecase Write "Write a bill"
+usecase Charge "Charge it"
+usecase Build "Build a tank"
+usecase Drain "Drain it"
+
+creates(Write, Bill)
+chooses(Write, Bill.qty)
+chooses(Write, Bill.price)
+sets(Charge, Bill.charged == Bill.amount)
+
+creates(Build, Tank)
+chooses(Build, Tank.flow)
+sets(Drain, Tank.level == Tank.level - Tank.gain)
+
+forbidden(Bill, charged > 0, charged != amount)
+forbidden(Bill, charged > 0, amount > 2)
+forbidden(Bill, charged == 2, qty == 2)
+forbidden(Tank, flow == 0, level == 2)
+forbidden(Tank, flow == 0, level < 1)

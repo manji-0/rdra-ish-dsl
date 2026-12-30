@@ -1114,10 +1114,28 @@ forbidden(Order, net < 0)
   not its number. So is one whose value can pass 2147483647, the largest number TLC holds, as the
   fourth power of a column can at a wide Int range, and one with more than 64 operations once the
   derived columns it reads are put in.
-- `unchanged(amount)` and a `sets` that reads the column are errors. Write them on the columns it is
+- `unchanged(amount)` and a `sets` that writes the column are errors. Write them on the columns it is
   derived from.
-- The generated function reads the column from the row it is given. A condition on a derived number of
-  a row the use case creates, or whose columns it writes, is checked and gets no function (a comment in the output says so).
+- The generated function reads the column from the row it is given. On a row it creates or changes, it
+  calculates the number once and uses it for the condition, the copy and the row.
+
+A `sets` reads the number too: a copy keeps it in a column that stays when its columns change, and an
+addition moves a total by it:
+
+```rdra
+creates(PlaceOrder, OrderLine)
+chooses(PlaceOrder, OrderLine.qty)
+sets(PlaceOrder, OrderLine.charged == OrderLine.amount)                    // qty * price as it is now
+sets(PlaceOrder, Account.balance == Account.balance - OrderLine.amount)
+```
+
+- The use case does not run where the column written cannot hold the result: a number past the Int range
+  of the run, below 0, or outside the column's `@range`. With `--int-range-max 5` no order of 2 times 3
+  is placed above, so raise the range to see one ([The range](#adding-to-a-column)).
+- A row the use case creates gives the number of the values it is created with. An existing row gives the
+  one it had before the step, also where the same step writes a column the expression reads.
+- A copy is null while an operand of the expression is, so its target takes `@null` then. An addition
+  takes no number that can be null.
 
 #### Value conditions
 
@@ -2179,7 +2197,7 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 | Diagnostic | When |
 |---|---|
 | `UnboundCopySource` | Any other source: an entity the use case does not write that is not the target's parent; a child of the target; an entity written in a later group (order the `invokes` lines); the parent of a child created unlinked. The copy is not applied. |
-| `SetsCopyMismatch` | The two columns are not one `Enum` (same values), one variation, two `Bool`, two of `Int` / `Money` / `Decimal`, two of `Date` / `DateTime`, or two `@null` `String`; a nullable source with a non-null target; a `@derived` source. |
+| `SetsCopyMismatch` | The two columns are not one `Enum` (same values), one variation, two `Bool`, two of `Int` / `Money` / `Decimal`, two of `Date` / `DateTime`, or two `@null` `String`; a nullable source, or an arithmetic `@derived` one that reads a nullable column, with a non-null target; a `Bool` `@derived` source, or one that reads no column. |
 | `SetsNoEffect` | `!=`, or a bare right-hand side (`E.qty == limit`). |
 | `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes ([A deleted row keeps its keys](#deleting-a-parent)). |
 | `ChoosesAndSets` | A copy and a `chooses` of one column. |
@@ -2210,7 +2228,8 @@ sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)
 Both columns are then an `Int` without `@null`, and the row of the amount is found as a
 [copy](#copying-a-value-from-another-row)'s source: a row the use case writes, or the parent of the row it adds to.
 An amount on a row the use case creates is the value the row gets, such as the quantity the caller
-gives.
+gives. It can be an arithmetic `@derived` column, such as `amount: Int @derived(qty * price)`
+([Derived numbers](#derived-numbers)); one that is below 0 moves the column the other way.
 
 On a row the use case creates, a column with a `@default` starts there, and the amount is added to it:
 
@@ -2239,9 +2258,8 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
   of them: with `chooses(Correct, Invoice.net)`, `sets(Correct, Invoice.total == Invoice.net +
   Invoice.tax)` adds the old `net`. For a value that always follows its columns, write
   `@derived(net + tax)` on the column instead.
-- The generated code reads no sum of a sum: `total == net + tax` beside `grand == total + fee` on one row the
-  use case creates is checked, and gets no function (a comment in the output says so). Write `grand` as
-  `@derived(total + fee)`, or in a second use case that updates the row.
+- On a row the use case creates, a sum can read another: `total == net + tax` beside `grand == total +
+  fee`. A use case with two that read each other gets no function.
 - A number goes to the column itself only. `sets(Add, Line.no == Order.last_no + 1)` is
   `SetsOffsetUnsupported`: in a step that adds two rows, both would get one number. Keep the next
   number on the parent, copy it to the child, and add 1 to it in the same step.
@@ -2268,7 +2286,7 @@ sets(OpenPeriod, Period.opening == Account.balance - Account.held)
 
 | Diagnostic | When |
 |---|---|
-| `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null` or is `@derived`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
+| `SetsOffsetUnsupported` | A number is added to another column than the one written, the operator is not `==`, the amount is a column and one of the columns is not an `Int` without `@null`, a column read is `@derived` and reads a nullable column or none, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
 | `OffsetOnCreatedRow` (error) | The use case creates the row and adds to its own column, which has no `@default` to start from; or it adds a number there, or takes the column from another. Give the column a `@default` and add a column to it, or write the value with a literal `sets`. |
 | `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
 | A parse error | `+` or `-` anywhere but the second argument of `sets`. |

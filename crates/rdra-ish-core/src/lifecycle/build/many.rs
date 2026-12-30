@@ -656,9 +656,10 @@ fn is_slot_of(term: &Term, vars: &[VarId]) -> bool {
     matches!(term, Term::Slot { var, .. } if vars.contains(var))
 }
 
-/// The param of the step whose row `term` reads.
+/// The param of the step whose row `term` reads, a calculated number the row of its columns.
 fn row_read(term: &Term) -> Option<u8> {
     match term {
+        Term::Arith(_) => term.leaves().find_map(row_read),
         Term::Slot {
             at: At::Param(q) | At::Next(q),
             ..

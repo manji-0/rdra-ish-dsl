@@ -3,7 +3,8 @@
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
-    ActId, Action, Arm, Choice, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Value, VarId,
+    ActId, Action, Arm, Choice, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Pred, Term,
+    Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -677,7 +678,9 @@ impl TransitionSystem {
 
     /// The system with an Int range wide enough for one more run of `act` from any state of
     /// this one: by the most its `sets(.., E.col == E.col + k)` add, by the whole range where it
-    /// adds a column, and by one where it only compares numbers. `None` when its step reads no number, or a wider range passes a byte.
+    /// adds a column, and by one where it only compares numbers. A column that takes a calculated
+    /// number goes as far as the number can, or as a byte holds. `None` when its step reads no
+    /// number, or a wider range passes a byte.
     fn with_more_ints(&self, act: ActId) -> Option<Self> {
         let numeric = |v: &VarId| self.var(*v).domain.is_numeric();
         if !self
@@ -694,19 +697,31 @@ impl TransitionSystem {
             })
             .chain(
                 (self.actions[act.index()].guards.iter())
-                    .filter(|g| g.why == GuardWhy::Sum { minus: false })
+                    .filter(|g| g.why == GuardWhy::Sum { minus: false } && g.reads_bound())
                     .map(|_| i64::from(self.bounds.int_max)),
             )
             .fold(1, i64::max);
         let top = u8::try_from(i64::from(self.bounds.int_max) + more).ok()?;
-        if !Domain::admits(Domain::int_values(top, true)) {
+        let admits = |top: u8| Domain::admits(Domain::int_values(top, true));
+        if !admits(top) {
             return None;
         }
+        let calculated: Vec<(VarId, u8)> = (self.actions[act.index()].guards.iter())
+            .filter_map(|g| {
+                let Pred::Cmp(Term::Slot { var, .. }, _, from @ Term::Arith(_)) = &g.pred else {
+                    return None;
+                };
+                (g.calculated_copy().is_some() || g.sum().is_some()).then_some(())?;
+                let (_, most) = from.span(self.bounds.int_max)?;
+                let most = u8::try_from(most.max(0)).unwrap_or(u8::MAX);
+                Some((*var, (top..=most).rev().find(|n| admits(*n)).unwrap_or(top)))
+            })
+            .collect();
         let mut room = self.clone();
         room.reduction = None;
-        room.bounds.int_max = top;
+        room.bounds.int_max = calculated.iter().map(|c| c.1).fold(top, u8::max);
         let action = &mut room.actions[act.index()];
-        // The range now holds every sum of the step.
+        // The range now holds every sum of the step's columns.
         action.guards.retain(|g| g.why != GuardWhy::Room);
         for g in &mut action.guards {
             if let Some(sum) = g.sum() {
@@ -743,6 +758,9 @@ impl TransitionSystem {
                     ..
                 } => {
                     let domain = &room.vars[var.index()].domain;
+                    let top = (calculated.iter().filter(|c| c.0 == *var))
+                        .map(|c| c.1)
+                        .fold(top, u8::max);
                     values.extend(
                         (i64::from(self.bounds.int_max) + 1..=i64::from(top))
                             .filter_map(|n| domain.of_number(n, &room.bounds))

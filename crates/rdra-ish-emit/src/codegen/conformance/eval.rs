@@ -7,10 +7,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use rdra_ish_core::lifecycle::{Domain, StateSlice, TransitionSystem, Value, VarId, VarKind};
+use rdra_ish_core::model::{ArithOperand, DerivedExpr};
 use rdra_ish_core::SemanticModel;
+use rdra_ish_syntax::ast::ArithOp;
 
 use crate::codegen::ir::{
-    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Operand, Scalar, TimeOperand,
+    Addend, Amount, ArgCheck, CmpOp, Expr, FieldType, FnDecl, Local, Operand, Scalar, TimeOperand,
 };
 
 /// The var of `entity.column` in `ts`.
@@ -60,6 +62,17 @@ pub struct Rows<'a> {
     env: RefCell<Vec<usize>>,
     /// The value of each input of the function the call is known to give ([`Rows::give`]).
     inputs: BTreeMap<usize, Given>,
+    /// The numbers the function calculates.
+    locals: Vec<Local>,
+}
+
+/// `left op right`, as the lifecycle calculates it.
+pub(super) fn calculate(op: ArithOp, left: i64, right: i64) -> i64 {
+    match op {
+        ArithOp::Add => left.saturating_add(right),
+        ArithOp::Sub => left.saturating_sub(right),
+        ArithOp::Mul => left.saturating_mul(right),
+    }
 }
 
 impl<'a> Rows<'a> {
@@ -79,7 +92,14 @@ impl<'a> Rows<'a> {
             elems,
             env: RefCell::new(vec![0; n]),
             inputs: BTreeMap::new(),
+            locals: Vec::new(),
         }
+    }
+
+    /// Has the conditions read the numbers `locals` calculate.
+    pub fn calculating(mut self, locals: &[Local]) -> Self {
+        self.locals = locals.to_vec();
+        self
     }
 
     /// Has the conditions read `value` for input `i`; for no value, as one they do not know.
@@ -159,18 +179,20 @@ impl<'a> Rows<'a> {
                 any
             }
             Expr::InputIsNull { input } => *self.inputs.get(input)? == Given::Null,
-            // Only a `@derived` column's expression reads one, and the traces evaluate none.
-            Expr::LocalIsNull { .. } => return None,
+            Expr::LocalIsNull { name } => self.local(name)?.is_none(),
             Expr::InputEnumEq { input, value, .. } => {
                 *self.inputs.get(input)? == Given::Text(value.wire.clone())
             }
             Expr::InputBoolEq { input, value, .. } => {
                 *self.inputs.get(input)? == Given::Bool(*value)
             }
-            Expr::InputCeiling { input, ceiling, .. } => self
-                .given_number(*input)?
+            Expr::ValueCeiling { value, ceiling } => self
+                .number(value)?
                 .is_none_or(|n| (0..=ceiling.value()).contains(&n)),
-            Expr::IsNull { row, field } => self.get(*row, &field.wire)?.1 == Value::NULL,
+            Expr::IsNull { row, field } => match self.get(*row, &field.wire) {
+                Some((_, v)) => v == Value::NULL,
+                None => self.held(*row, &field.wire)?.is_none(),
+            },
             Expr::EnumEq { row, field, value } => {
                 let (var, v) = self.get(*row, &field.wire)?;
                 // Null satisfies no comparison (#359); a plain Enum holds no null, and its first
@@ -211,13 +233,10 @@ impl<'a> Rows<'a> {
                 field,
                 op,
                 value,
-            } => {
-                let (var, v) = self.get(*row, &field.wire)?;
-                match self.ts.var(var).domain.number(v) {
-                    Some(n) => op.holds(n, *value),
-                    None => *op == CmpOp::Ne,
-                }
-            }
+            } => match self.held(*row, &field.wire)? {
+                Some(n) => op.holds(n, *value),
+                None => *op == CmpOp::Ne,
+            },
             Expr::TimeCmp { left, op, .. } => {
                 let time = match left {
                     TimeOperand::Field { row, field } => {
@@ -271,38 +290,10 @@ impl<'a> Rows<'a> {
                     _ => *op == CmpOp::Ne,
                 }
             }
-            Expr::Compare { left, op, right } => {
-                let number = |o: &Operand| match o {
-                    Operand::Field { row, field } if matches!(field.ty, FieldType::Id(_)) => {
-                        let (owner, slot) = self.owner(*row, &field.wire)?;
-                        let parent = self
-                            .ts
-                            .var(owner)
-                            .domain
-                            .slot(self.state.get(self.ts, owner, slot));
-                        Some(parent.map(i64::from))
-                    }
-                    Operand::Field { row, field } => {
-                        let (var, v) = self.get(*row, &field.wire)?;
-                        Some(self.ts.var(var).domain.number(v))
-                    }
-                    Operand::Input { input, .. } => self.given_number(*input),
-                    Operand::Number { n, .. } => Some(Some(*n)),
-                    Operand::Sum {
-                        base,
-                        amount,
-                        minus,
-                    } => {
-                        let (base, by) = (self.side(base)?, self.side(amount)?);
-                        Some(Some(if *minus { base - by } else { base + by }))
-                    }
-                    Operand::Choice { .. } | Operand::Local { .. } => None,
-                };
-                match (number(left)?, number(right)?) {
-                    (Some(l), Some(r)) => op.holds(l, r),
-                    _ => *op == CmpOp::Ne,
-                }
-            }
+            Expr::Compare { left, op, right } => match (self.number(left)?, self.number(right)?) {
+                (Some(l), Some(r)) => op.holds(l, r),
+                _ => *op == CmpOp::Ne,
+            },
             // An unknown value, such as one of a column the system does not track, is a sample
             // the traces pick inside the limit.
             Expr::Takes { value, column, .. } => match value {
@@ -321,9 +312,10 @@ impl<'a> Rows<'a> {
                     Given::Bool(_) => return None,
                 },
                 Operand::Number { n, .. } => column.limit.takes(&n.to_string()),
-                Operand::Choice { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
-                    return None
+                Operand::Local { name, .. } => {
+                    (self.local(name)?).is_none_or(|n| column.limit.takes(&n.to_string()))
                 }
+                Operand::Choice { .. } | Operand::Sum { .. } => return None,
             },
             Expr::SumTaken { base, add, column } => {
                 let by = match add {
@@ -364,15 +356,65 @@ impl<'a> Rows<'a> {
         })
     }
 
+    /// The number `o` holds, and `None` in it for null; `None` when it is not known.
+    fn number(&self, o: &Operand) -> Option<Option<i64>> {
+        match o {
+            Operand::Field { row, field } if matches!(field.ty, FieldType::Id(_)) => {
+                let (owner, slot) = self.owner(*row, &field.wire)?;
+                let slot = self.state.get(self.ts, owner, slot);
+                Some(self.ts.var(owner).domain.slot(slot).map(i64::from))
+            }
+            Operand::Field { row, field } => self.held(*row, &field.wire),
+            Operand::Input { input, .. } => self.given_number(*input),
+            Operand::Number { n, .. } => Some(Some(*n)),
+            Operand::Sum {
+                base,
+                amount,
+                minus,
+            } => {
+                let (base, by) = (self.side(base)?, self.side(amount)?);
+                Some(Some(if *minus { base - by } else { base + by }))
+            }
+            Operand::Local { name, .. } => self.local(name),
+            Operand::Choice { .. } => None,
+        }
+    }
+
+    /// The number the function calculates as `name`. The model's numbers are whole, so none is
+    /// rounded.
+    fn local(&self, name: &str) -> Option<Option<i64>> {
+        let l = self.locals.iter().find(|l| l.name == name)?;
+        let (left, right) = (self.number(&l.left)?, self.number(&l.right)?);
+        Some(left.zip(right).map(|(a, b)| calculate(l.op, a, b)))
+    }
+
+    /// The number row `row` holds in `column`: its var's, or what the expression of a `@derived`
+    /// one gives.
+    fn held(&self, row: usize, column: &str) -> Option<Option<i64>> {
+        if let Some((var, v)) = self.get(row, column) {
+            return Some(self.ts.var(var).domain.number(v));
+        }
+        let (entity, _) = self.at(row);
+        let (_, entity) = self.model.entities.iter().find(|(_, e)| e.id == entity)?;
+        let column = entity.columns.iter().find(|c| c.name == column)?;
+        let Some(DerivedExpr::Arith(expr)) = &column.derived_expr else {
+            return None;
+        };
+        let side = |o: &ArithOperand| match o {
+            ArithOperand::Int(n) => Some(Some(*n)),
+            ArithOperand::Column(c) => self.held(row, c),
+        };
+        let (left, right) = (side(&expr.lhs)?, side(&expr.rhs)?);
+        Some(left.zip(right).map(|(a, b)| calculate(expr.op, a, b)))
+    }
+
     /// The number a side of a sum holds.
     fn side(&self, side: &Amount) -> Option<i64> {
         match side {
-            Amount::Field { row, field } => {
-                let (var, v) = self.get(*row, &field.wire)?;
-                self.ts.var(var).domain.number(v)
-            }
+            Amount::Field { row, field } => self.held(*row, &field.wire)?,
             Amount::Input(input) => self.given_number(*input)?,
             Amount::Number(n) => Some(*n),
+            Amount::Local(name) => self.local(name)?,
             Amount::Written { .. } => None,
         }
     }

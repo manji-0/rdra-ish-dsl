@@ -619,10 +619,10 @@ creates(Calculate, Calc)
     }
 }
 
-/// A key has a type of its own, and a sum of a sum would be read before it is made: a step that
-/// adds either gets no function, with the reason, in place of code that does not compile.
+/// A key has a type of its own, and of two sums that read each other neither can be made first: a
+/// step that adds either gets no function, with the reason, in place of code that does not compile.
 #[test]
-fn a_sum_with_a_key_or_a_sum_of_the_step_gets_no_function() {
+fn a_sum_with_a_key_or_two_that_read_each_other_get_no_function() {
     let src = |sets: &str| {
         format!(
             r#"
@@ -645,8 +645,8 @@ creates(Issue, Bill)
             "a sum in a column that is a key",
         ),
         (
-            "sets(Issue, Bill.total == Bill.net + Bill.tax)\nsets(Issue, Bill.grand == Bill.total + Bill.tax)",
-            "a sum of a column the function does not hold as a number: a key, or a sum of the same step",
+            "sets(Issue, Bill.total == Bill.grand + Bill.tax)\nsets(Issue, Bill.grand == Bill.total + Bill.tax)",
+            "calculated columns that read each other",
         ),
     ] {
         for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {

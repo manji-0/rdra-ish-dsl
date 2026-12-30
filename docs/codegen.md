@@ -485,8 +485,7 @@ its actions has:
   between columns of different types, or from a column that
   may be null into one that may not.
 - **Conditions.** A condition on what a later step of the use case writes, or on a second
-  lifecycle column or a created row's own key after the use case; a condition on a `@derived`
-  number of a row the use case creates or whose columns it writes; a comparison of columns
+  lifecycle column or a created row's own key after the use case; a comparison of columns
   of two types, such as an `Int` with a `Money`; a condition atom or a guard of a form the
   generator does not print.
 - **Size.** More than 16 functions, one per combination of the source states that make a
