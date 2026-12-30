@@ -141,33 +141,34 @@ pub(super) fn mine(
         // At one row per entity, every row value goes with the one row of each other entity,
         // so the twin's ∀∃ guesses would be many and mostly false: they come from the run's.
         let part = record(systems[k], &map, &run, &counted, k == 0);
-        (k, target, cone, map, run, part)
+        // The moves go before the next cone runs, and so do the states nothing reads. A
+        // `shadow` build reads those of every cone (`reference::check`).
+        let read = cfg!(feature = "shadow") || !systems[k].cone_leaves_marks(&cone);
+        let kept = read.then(|| run.into_states());
+        (k, target, cone, map, kept, part)
     });
     let mut seen: Vec<Seen> = systems.iter().map(|_| Seen::default()).collect();
-    let runs: Vec<_> = runs
+    #[cfg_attr(not(feature = "shadow"), expect(unused_mut))]
+    let mut reached: Vec<Reached> = runs
         .into_iter()
-        .map(|(k, target, cone, map, run, part)| {
+        .filter_map(|(k, target, cone, map, kept, part)| {
             seen[k].merge(part);
-            (k, target, cone, map, run)
-        })
-        .collect();
-    #[cfg(feature = "shadow")]
-    reference::check(&systems, &runs, &counted, &seen);
-    let reached = runs
-        .into_iter()
-        .filter(|(k, _, cone, _, _)| !systems[*k].cone_leaves_marks(cone))
-        .map(|(k, target, cone, map, run)| {
-            let (system, states) = run.into_states();
-            Reached {
+            let (system, states) = kept?;
+            Some(Reached {
                 twin: k == 1,
                 target,
                 cone,
                 system,
                 map,
                 states,
-            }
+            })
         })
         .collect();
+    #[cfg(feature = "shadow")]
+    {
+        reference::check(&systems, &reached, &counted, &seen);
+        reached.retain(|r| !systems[usize::from(r.twin)].cone_leaves_marks(&r.cone));
+    }
     let mut out = candidates(ts, &seen[0]);
     if let (Some(twin), Some(seen)) = (twin, seen.get(1)) {
         let at = twin.bounds.instances;

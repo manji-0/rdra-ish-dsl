@@ -7,26 +7,24 @@
 use crate::lifecycle::narrow::id8;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::lifecycle::cone::{Cone, Target};
-use crate::lifecycle::explore::ComponentRun;
-use crate::lifecycle::restrict::Remap;
 use crate::lifecycle::types::{EntId, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
-use super::{is_row_value, Atom, Pattern, Seen};
+use super::{is_row_value, Atom, Pattern, Reached, Seen};
 
 /// Holds `seen`, the merged sets of `runs`, to the serial fold of `record` over them.
 pub(super) fn check(
     systems: &[&TransitionSystem],
-    runs: &[(usize, Target, Cone, Remap, ComponentRun)],
+    runs: &[Reached],
     counted: &BTreeSet<VarId>,
     seen: &[Seen],
 ) {
     let mut serial: Vec<Seen> = systems.iter().map(|_| Seen::default()).collect();
-    for (k, _, _, map, run) in runs {
+    for run in runs {
+        let k = usize::from(run.twin);
         // At one row per entity, every row value goes with the one row of each other entity,
         // so the twin's ∀∃ guesses would be many and mostly false: they come from the run's.
-        record(systems[*k], map, run, counted, *k == 0, &mut serial[*k]);
+        record(systems[k], run, counted, k == 0, &mut serial[k]);
     }
     for (k, (fast, slow)) in seen.iter().zip(&serial).enumerate() {
         let differ = [
@@ -53,17 +51,16 @@ pub(super) fn check(
 /// keys in `counted`, the ones a guard counts children by, and ∀∃ facts only `with_exists`.
 fn record(
     ts: &TransitionSystem,
-    map: &Remap,
-    run: &ComponentRun,
+    run: &Reached,
     counted: &BTreeSet<VarId>,
     with_exists: bool,
     seen: &mut Seen,
 ) {
+    let (sys, map) = (&run.system, &run.map);
     let back: BTreeMap<VarId, VarId> = ts
         .var_ids()
         .filter_map(|v| map.var_of(v).map(|s| (s, v)))
         .collect();
-    let sys = &run.system;
     // Per sub entity: the whole system's entity and its row vars, sub and whole ids.
     let entities: Vec<(EntId, EntId, Vec<VarId>, Vec<VarId>)> = sys
         .entity_ids()

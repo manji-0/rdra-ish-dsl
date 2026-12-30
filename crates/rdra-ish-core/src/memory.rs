@@ -10,6 +10,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 const KIB: u64 = 1 << 10;
 const MIB: u64 = 1 << 20;
@@ -110,6 +111,21 @@ impl<'de> serde::Deserialize<'de> for MemorySize {
         let text = String::deserialize(d)?;
         text.parse().map_err(serde::de::Error::custom)
     }
+}
+
+/// What the process may still take before the limit on it ends it, when it has one.
+static PROCESS_LEFT: OnceLock<Box<dyn Fn() -> u64 + Send + Sync>> = OnceLock::new();
+
+/// Tells the runs that this process ends once it holds more than a limit, of which `left`
+/// reads the bytes that remain. A second call changes nothing.
+pub fn limit_process(left: impl Fn() -> u64 + Send + Sync + 'static) {
+    let _ = PROCESS_LEFT.set(Box::new(left));
+}
+
+/// Whether `bytes` for a faster way to the same answer leave the process at least as much
+/// again under its limit, for the runs beside this one.
+pub(crate) fn process_spares(bytes: u64) -> bool {
+    (PROCESS_LEFT.get()).is_none_or(|left| bytes <= left() / 2)
 }
 
 /// The bytes the runs that share it hold, against what they may hold. A run charges its state

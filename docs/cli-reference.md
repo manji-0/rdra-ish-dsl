@@ -2003,9 +2003,10 @@ error: memory limit 100MiB reached: the process holds 104MiB, so the run ended w
 result: tool_error
 ```
 
-**The limit changes no result.** Nothing in a run reads it, so a run that stays within the limit
-prints what it prints without one, in the same time, and a run that passes it ends with no
-result, even for the checks it had decided. To stop a large cone and keep the rest of the run, use
+**The limit changes no result.** A run that stays within the limit prints what it prints without
+one. Where memory gets short, the search for deadlocks goes over the moves of a cone again and
+again instead of listing them backward, which takes less memory and more time. A run that passes the
+limit ends with no result, even for the checks it had decided. To stop a large cone and keep the rest of the run, use
 `--max-states`.
 
 **What the limit counts.** The memory of the `rdra-ish` process that is in RAM, read every

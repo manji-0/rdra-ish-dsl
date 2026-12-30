@@ -329,6 +329,9 @@
 
 ### Changed
 
+- Near the `--memory` limit `verify`, `check` and `states` search a cone for deadlocks in a way that takes less memory and
+  more time, so some runs that ended at the limit now finish. Without a limit nothing changes.
+- `verify` holds less while it reduces a cone and while it looks for lemmas.
 - The test that `value_tests` writes for a values function starts from rows you can edit, in place of the calls that
   lead to them, and has the call of your function as a comment. Such a test stopped compiling once the function took a
   parameter of its own, and in Rust and Go it took every other test with it. `codegen` does not change the tests you
