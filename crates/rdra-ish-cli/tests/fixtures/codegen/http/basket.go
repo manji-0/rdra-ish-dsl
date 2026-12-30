@@ -61,6 +61,11 @@ func taken(lines []dto.LineRequest) []dto.LineRequest {
 		return slices.Compact(slices.Clone(lines))
 	}
 	all := slices.Clone(lines)
+	for i := range all {
+		if fault("qty_one") {
+			all[i].Qty = 1
+		}
+	}
 	for i := range all[1:] {
 		line := &all[i+1]
 		switch {

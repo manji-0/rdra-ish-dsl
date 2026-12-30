@@ -42,6 +42,9 @@ fn place(
     if fault("equal_lines_once") {
         lines.dedup();
     }
+    if fault("qty_one") {
+        lines.iter_mut().for_each(|line| line.qty = 1);
+    }
     for i in 1..lines.len() {
         let first = lines[0].clone();
         if fault("first_qty") {

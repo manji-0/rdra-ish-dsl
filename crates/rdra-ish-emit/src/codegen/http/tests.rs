@@ -631,3 +631,35 @@ fn a_request_holds_several_rows() {
         "{covers}"
     );
 }
+
+/// Where the traces take small numbers alone, the stock they leave is no more than one line needs.
+/// The calls before it are then made with a larger one, so that the lines have numbers of their own.
+#[test]
+fn a_store_has_room_for_unlike_numbers() {
+    let fixture = "../rdra-ish-cli/tests/fixtures/codegen/http/basket.rdra";
+    let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture)).unwrap();
+    let (model, diags) = build_model(&parse(&src).0);
+    assert!(diags.is_empty(), "{diags:?}");
+    let states = 64;
+    let traces = generated(&model, states, false).unwrap().traces.unwrap();
+    assert!(
+        traces.text.contains("\n# traces: Int 0..1,"),
+        "{}",
+        traces.text
+    );
+    let cases = cases_of(&model, states).unwrap();
+    let covers = cases.coverage.join("\n");
+    assert!(!covers.contains("LineRequest.qty"), "{covers}");
+    assert!(!covers.contains("so a handler that"), "{covers}");
+    let orders: Vec<Vec<i64>> = (cases.text.split("\nH PlaceOrderApi").skip(1))
+        .filter(|case| case.contains("\nC"))
+        .map(|case| case.lines().find_map(|l| l.strip_prefix("B ")).unwrap())
+        .map(|body| serde_json::from_str::<serde_json::Value>(body).unwrap())
+        .map(|body| {
+            let lines = body["lines"].as_array().unwrap().iter();
+            lines.map(|l| l["qty"].as_i64().unwrap()).collect()
+        })
+        .collect();
+    let unlike = |q: &Vec<i64>| q.len() > 1 && q[0] > 1 && q[1..].iter().all(|n| *n != q[0]);
+    assert!(orders.iter().any(unlike), "{orders:?}");
+}

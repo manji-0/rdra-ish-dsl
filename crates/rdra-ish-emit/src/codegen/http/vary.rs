@@ -2,6 +2,8 @@
 //! pattern, so two fields often hold the same one, and one that a handler ignores or swaps goes
 //! unseen. [`Machine`] says what the functions do with any value.
 
+use std::rc::Rc;
+
 use rdra_ish_core::SemanticModel;
 
 use super::super::conformance::fuzzed;
@@ -10,14 +12,15 @@ use super::super::ir::{
 };
 use super::machine::{open, Machine, Row, Verdict, NULL};
 use super::plan::{Goes, Plan};
-use super::walk::{self, clashes, Step};
+use super::walk::{self, Step};
 
 /// The most calls to try as the start of one.
 const STARTS: usize = 40;
 
 /// Calls like the ones of `steps`, which the model runs, with values unlike the others of the
 /// request and unlike the ones of the traces. The second one gives the last fields the first
-/// choice: of two fields with two values, each has the other one in turn.
+/// choice: of two fields with two values, each has the other one in turn. Where a value stays, or
+/// a list has further items, a third one starts from a store with [`room`].
 pub(super) fn varied<'a>(
     model: &SemanticModel,
     machine: &Machine<'a>,
@@ -26,11 +29,11 @@ pub(super) fn varied<'a>(
 ) -> Vec<Step<'a>> {
     let wanted = (plan.args.iter()).filter(|(_, goes)| *goes == Goes::Sent);
     let wanted = wanted.count();
-    let mut out: Vec<Step<'a>> = Vec::new();
-    for last_first in [false, true] {
+    let starts = || (steps.iter().copied().filter(|s| s.refused.is_none())).take(STARTS);
+    let most_varied = |starts: &mut dyn Iterator<Item = Step<'a>>, last_first: bool| {
         let mut best: Option<(usize, Step<'a>)> = None;
-        for step in (steps.iter()).filter(|s| s.refused.is_none()).take(STARTS) {
-            let step = walk::beside(model, machine, step, !last_first);
+        for step in starts {
+            let step = walk::beside(model, machine, &step, !last_first);
             let (n, step) = vary(model, machine, plan, step, last_first);
             if best.as_ref().is_none_or(|(most, _)| n > *most) {
                 best = Some((n, step));
@@ -39,9 +42,98 @@ pub(super) fn varied<'a>(
                 break;
             }
         }
-        out.extend(best.filter(|(n, _)| *n > 0).map(|(_, step)| step));
+        best.filter(|(n, _)| *n > 0)
+    };
+    let mut out: Vec<(usize, Step<'a>)> = Vec::new();
+    for last_first in [false, true] {
+        out.extend(most_varied(&mut starts().cloned(), last_first));
     }
-    out
+    let changed = out.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    if changed < wanted || plan.lines.is_some() {
+        let mut roomy = starts().filter_map(|step| room(model, machine, plan, step));
+        let third = most_varied(&mut roomy, false);
+        out.extend(third.filter(|(n, _)| *n > changed || plan.lines.is_some() && *n == changed));
+    }
+    out.into_iter().map(|(_, step)| step).collect()
+}
+
+/// `step` after the same calls as in its trace, with larger numbers in those that then leave more
+/// values for the request: a stock of 50 has more quantities to order than one of 1. The rows are
+/// what the functions make of the calls, so they keep each rule that the functions check.
+/// `None` where no number does.
+fn room<'a>(
+    model: &SemanticModel,
+    machine: &Machine<'a>,
+    plan: &Plan<'_>,
+    step: &Step<'a>,
+) -> Option<Step<'a>> {
+    let first = plan.method.rows.len();
+    let sent: Vec<(usize, Vec<String>)> = (0..plan.method.inputs.len())
+        .filter(|k| plan.args[first + k].1 == Goes::Sent)
+        .map(|k| (first + k, values(machine, plan.method, k)))
+        .collect();
+    // How many values of its inputs the call runs with, one changed at a time.
+    let choice = |step: &Step<'_>| {
+        let runs_with = |(i, text): (usize, &String)| {
+            let mut args = step.args.clone();
+            args[i].clone_from(text);
+            runs(model, machine, plan, step, &args)
+        };
+        let each = sent
+            .iter()
+            .flat_map(|(i, texts)| texts.iter().map(|t| (*i, t)));
+        each.filter(|v| runs_with(*v)).count()
+    };
+    let mut best: Option<Step<'a>> = None;
+    let mut most = choice(step);
+    let mut used = Vec::new();
+    for (c, (method, args)) in step.before.calls.iter().enumerate() {
+        let first = args.len() - method.choices.len() - method.inputs.len();
+        for (k, input) in method.inputs.iter().enumerate() {
+            let number = |s: &Scalar| matches!(s, Scalar::Int | Scalar::Money | Scalar::Decimal);
+            if !matches!(&input.ty, FieldType::Scalar(s) if number(s)) {
+                continue;
+            }
+            // One of its own for each input, so that a handler that takes another column is seen.
+            let texts = values(machine, method, k).into_iter();
+            let mut large: Vec<u32> = texts
+                .filter_map(|t| t.parse().ok())
+                .filter(|n| !used.contains(n))
+                .collect();
+            large.sort_unstable_by(|a, b| b.cmp(a));
+            // The largest that the calls take: a column has a ceiling in the functions.
+            let from = best.as_ref().unwrap_or(step);
+            let found = large.into_iter().find_map(|n| {
+                let mut with = from.clone();
+                Rc::make_mut(&mut with.before).calls[c].1[first + k] = n.to_string();
+                with.rows = with.before.follow(model, machine)?;
+                Some((n, with))
+            });
+            let Some((large, with)) = found else { continue };
+            let more = choice(&with);
+            if more > most {
+                most = more;
+                used.push(large);
+                best = Some(with);
+            }
+        }
+    }
+    best
+}
+
+/// Whether the call of `step` runs with `args`, sent by its request.
+fn runs(
+    model: &SemanticModel,
+    machine: &Machine<'_>,
+    plan: &Plan<'_>,
+    step: &Step<'_>,
+    args: &[String],
+) -> bool {
+    super::is_read(machine, plan, args, &[])
+        && match walk::run(machine, step.method, &step.rows, args) {
+            Verdict::Runs(after) => walk::stands(model, machine, &after),
+            _ => false,
+        }
 }
 
 /// `step` with each value that the request carries changed, where one is found that the call runs
@@ -53,15 +145,6 @@ fn vary<'a>(
     mut step: Step<'a>,
     last_first: bool,
 ) -> (usize, Step<'a>) {
-    let runs = |step: &Step<'_>, args: &[String]| {
-        super::is_read(machine, plan, args, &[])
-            && match walk::run(machine, step.method, &step.rows, args) {
-                Verdict::Runs(after) => {
-                    clashes(model, machine, &after).is_none() && in_order(model, machine, &after)
-                }
-                _ => false,
-            }
-    };
     let mut changed = 0;
     let rows = &machine.fns(plan.method)[0].rows;
     for (r, row) in rows.iter().enumerate() {
@@ -81,7 +164,9 @@ fn vary<'a>(
             args[r] = machine.key(of);
             args
         };
-        let found = others.map(with).find(|args| runs(&step, args));
+        let found = others
+            .map(with)
+            .find(|args| runs(model, machine, plan, &step, args));
         changed += usize::from(!same || found.is_some());
         step.args = found.unwrap_or(step.args);
     }
@@ -115,12 +200,13 @@ fn vary<'a>(
             let found = (tries.iter())
                 .filter(|text| is_new(text) && unlike(text))
                 .map(with)
-                .find(|args| runs(&step, args));
+                .find(|args| runs(model, machine, plan, &step, args));
             // A Bool has no value unlike each other one: the one it has may do.
             let found = found.or_else(|| {
                 let alike = !unlike(&step.args[i]);
                 let any = (tries.iter()).filter(|text| alike && is_new(text));
-                any.map(with).find(|args| runs(&step, args))
+                any.map(with)
+                    .find(|args| runs(model, machine, plan, &step, args))
             });
             match found {
                 Some(args) => {

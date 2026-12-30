@@ -1,6 +1,8 @@
 //! The calls of the traces with the whole rows each starts from: the traces give every column of
 //! a trace's first rows alone, so [`Machine`] follows them through each call.
 
+use std::rc::Rc;
+
 use rdra_ish_core::model::{EffectValue, EntityCondition, EntityKey};
 use rdra_ish_core::SemanticModel;
 
@@ -10,6 +12,32 @@ use super::super::ir::{
 };
 use super::super::service::computed::{self, Number};
 use super::machine::{open, Arg, Machine, Row, Verdict, NULL};
+use super::vary;
+
+/// How a trace comes to a call: the rows it starts from, and the calls it makes before.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Before<'a> {
+    pub rows: Vec<Row>,
+    pub calls: Vec<(&'a PortMethod, Vec<String>)>,
+}
+
+impl Before<'_> {
+    /// The rows that the calls leave; `None` where one does not run, or the database would refuse
+    /// what it leaves.
+    pub fn follow(&self, model: &SemanticModel, machine: &Machine<'_>) -> Option<Vec<Row>> {
+        let mut rows = self.rows.clone();
+        for (method, args) in &self.calls {
+            let Verdict::Runs(after) = run(machine, method, &rows, args) else {
+                return None;
+            };
+            if !stands(model, machine, &after) {
+                return None;
+            }
+            rows = after;
+        }
+        Some(rows)
+    }
+}
 
 /// A call of the traces.
 #[derive(Clone, Debug)]
@@ -18,6 +46,7 @@ pub(super) struct Step<'a> {
     /// The state before it, as the traces number it.
     pub state: usize,
     pub rows: Vec<Row>,
+    pub before: Rc<Before<'a>>,
     /// The texts of its arguments, in the order of [`PortMethod::args`].
     pub args: Vec<String>,
     /// How the model refuses it: a kind, or `-` for any; `None` for a call it runs.
@@ -50,6 +79,7 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
     let mut repeated = 0;
     // The rows of the store; `None` from where a trace is not followed.
     let mut rows: Option<Vec<Row>> = None;
+    let mut before = Before::default();
     let mut state = 0;
     for (n, line) in traces.lines().enumerate() {
         let mut words = line.split_whitespace();
@@ -83,7 +113,12 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                 if !distinct_rows(model, machine, seeded) {
                     repeated += 1;
                     rows = None;
+                    continue;
                 }
+                before = Before {
+                    rows: seeded.clone(),
+                    calls: Vec::new(),
+                };
             }
             Some(kind @ ("C" | "X")) => {
                 let next = words.next();
@@ -126,13 +161,15 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     method,
                     state,
                     rows: here.clone(),
-                    args,
+                    before: Rc::new(before.clone()),
+                    args: args.clone(),
                     refused: refused.clone(),
                     taken,
                     beside: Vec::new(),
                     more: Vec::new(),
                 });
                 if refused.is_none() {
+                    before.calls.push((method, args));
                     state = number(next);
                     let Verdict::Runs(after) = after else {
                         continue;
@@ -285,6 +322,11 @@ pub(super) fn clashes(
         }
     }
     None
+}
+
+/// Whether the database holds these rows beside each other.
+pub(super) fn stands(model: &SemanticModel, machine: &Machine<'_>, rows: &[Row]) -> bool {
+    clashes(model, machine, rows).is_none() && vary::in_order(model, machine, rows)
 }
 
 /// Gives the rows of a seed that repeat a unique value another one, in a column no rule reads.

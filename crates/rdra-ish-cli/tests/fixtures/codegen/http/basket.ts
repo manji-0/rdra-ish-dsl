@@ -40,6 +40,9 @@ function taken(lines: Lines): Lines {
   if (fault("equal_lines_once")) {
     return lines.filter((line, i) => i === 0 || JSON.stringify(line) !== JSON.stringify(lines[i - 1]));
   }
+  if (fault("qty_one")) {
+    return lines.map((line) => ({ ...line, qty: 1 }));
+  }
   return lines.map((line, i) => {
     if (i === 0) {
       return line;

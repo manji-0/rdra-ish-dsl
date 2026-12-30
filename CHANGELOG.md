@@ -78,7 +78,7 @@
 - `http_test = "../tests/support/http.rs"` in `[code.rust]`, `http.ts` in `[code.ts]`, or `../service/http_test.go` in `[code.go]`: `check --code=run` sends the calls of the model's traces
   through the HTTP handlers of the service, in the process of the test, and compares the status, the rows and the body
   with the model. It tries each API that has an `auth` without a caller too. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or
-  answered 200 for a refused call passed. A use case with `creates(..).many()` gets requests with several items in their list. `codegen --code` writes the file once, with the function that gives a request to
+  answered 200 for a refused call passed. A use case with `creates(..).many()` gets requests with several items in their list, whose quantities differ. `codegen --code` writes the file once, with the function that gives a request to
   the router, and names the `maps_field` lines an API lacks to be called
   ([The HTTP check](docs/cli-reference.md#the-http-check)). A service that refuses every call the model runs
   of an API, or every one with several items, gets the warning `CodeHttpNeverRan`.
