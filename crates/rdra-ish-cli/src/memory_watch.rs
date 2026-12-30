@@ -1,11 +1,12 @@
 //! `--memory` as a hard limit: a thread reads what this process holds every `EVERY`, and once
-//! that passes the limit it ends the process with an error. Nothing in a run reads the limit,
-//! so a run that stays under it goes as it would without one.
+//! that passes the limit it ends the process with an error. A run near the limit takes the
+//! slower of two ways to one answer where that one holds less (`memory::limit_process`); the
+//! limit changes no result.
 
 use std::sync::Once;
 use std::time::Duration;
 
-use rdra_ish_core::memory::MemorySize;
+use rdra_ish_core::memory::{limit_process, MemorySize};
 
 use crate::children::exit_with_children;
 
@@ -29,6 +30,7 @@ pub(crate) fn watch(limit: MemorySize, over: impl Fn(u64) -> String + Send + 'st
             );
             return;
         }
+        limit_process(move || held().map_or(0, |bytes| limit.bytes().saturating_sub(bytes)));
         std::thread::Builder::new()
             .name("memory-limit".into())
             .spawn(move || loop {

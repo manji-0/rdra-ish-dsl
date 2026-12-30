@@ -171,12 +171,13 @@ pub(super) fn quotient_blocks(
     rises: &[(u32, u32)],
     initial: &[u32],
 ) -> Vec<u32> {
-    let graph = Stutter::new(n, silent, rises);
+    let succ = Adj::by_source(n, between(silent).count(), || between(silent));
     let mut labels: Vec<u32> = initial.to_vec();
     loop {
         // With no silent cycle inside a block, the rises split blocks in the same passes as
         // the silent edges.
-        let Some(inert) = Inert::of(&graph, &labels) else {
+        let Some(inert) = Inert::of(n, &succ, &labels) else {
+            let graph = Stutter::of(n, succ, silent, rises);
             #[cfg(test)]
             took(0);
             let mut refiner = Refiner::new(&graph, labels);
@@ -1229,17 +1230,12 @@ struct Stutter {
 }
 
 impl Stutter {
-    fn new(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
-        let inter: Vec<(u32, u32)> = (silent.iter().copied()).filter(|(a, b)| a != b).collect();
-        Stutter::of_pairs(n, &inter, rises)
-    }
-
-    /// The graph of `silent`, none a self-loop, and `rises`. The predecessors are built on a
-    /// helper when one is free, beside the successors and the rises.
-    fn of_pairs(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
-        let ((succ, rise_pred), pred) = crate::parallel::join(
-            || (Adj::new(n, silent), Adj::reversed(n, rises)),
-            || Adj::reversed(n, silent),
+    /// The graph of `silent`, whose edges between distinct states `succ` holds by source, and
+    /// `rises`. The predecessors are built on a helper when one is free, beside the rises.
+    fn of(n: usize, succ: Adj, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
+        let (rise_pred, pred) = crate::parallel::join(
+            || Adj::reversed(n, rises),
+            || Adj::by_source(n, succ.list.len(), || between(silent).map(|(a, b)| (b, a))),
         );
         Stutter {
             n,
@@ -1248,6 +1244,11 @@ impl Stutter {
             rise_pred,
         }
     }
+}
+
+/// The edges of `edges` between two states, self-loops left out.
+fn between(edges: &[(u32, u32)]) -> impl Iterator<Item = (u32, u32)> + '_ {
+    (edges.iter().copied()).filter(|(a, b)| a != b)
 }
 
 /// The states of `n` whose `same` neighbours by `succ` reach one another: each state's
@@ -1326,12 +1327,11 @@ struct Inert {
 }
 
 impl Inert {
-    /// The contraction of the silent cycles of `graph` inside the blocks of `labels`, or
-    /// `None` when each is one state.
-    fn of(graph: &Stutter, labels: &[u32]) -> Option<Inert> {
-        let n = graph.n;
+    /// The contraction of the silent cycles of the edges `from` of `n` states inside the blocks
+    /// of `labels`, or `None` when each is one state.
+    fn of(n: usize, from: &Adj, labels: &[u32]) -> Option<Inert> {
         let same = |x: u32, y: u32| labels[x as usize] == labels[y as usize];
-        let (node, nodes) = components(n, &graph.succ, same);
+        let (node, nodes) = components(n, from, same);
         if nodes == n {
             return None;
         }
@@ -1354,21 +1354,36 @@ impl Inert {
             fill[c as usize] += 1;
         }
         let mut seen = vec![u32::MAX; nodes];
-        let mut silent: Vec<(u32, u32)> = Vec::new();
+        let mut list: Vec<u32> = Vec::with_capacity(from.list.len());
+        let mut counts = vec![0u32; nodes + 1];
         for c in 0..id32(nodes) {
             seen[c as usize] = c;
             for &x in &states[start[c as usize] as usize..start[c as usize + 1] as usize] {
-                for &y in graph.succ.of(x) {
+                for &y in from.of(x) {
                     let d = node[y as usize];
                     if seen[d as usize] != c {
                         seen[d as usize] = c;
-                        silent.push((c, d));
+                        list.push(d);
+                        counts[c as usize + 1] += 1;
                     }
                 }
             }
         }
+        drop((seen, states, start, fill));
+        let succ = Adj {
+            start: Offsets::from_counts(counts),
+            list,
+        };
+        let pred = Adj::by_source(nodes, succ.list.len(), || {
+            (0..id32(nodes)).flat_map(|c| succ.of(c).iter().map(move |&d| (d, c)))
+        });
         Some(Inert {
-            graph: Stutter::of_pairs(nodes, &silent, &[]),
+            graph: Stutter {
+                n: nodes,
+                pred,
+                succ,
+                rise_pred: Adj::new(nodes, &[]),
+            },
             node,
             first,
         })
@@ -1614,8 +1629,9 @@ pub(super) fn split_edges(
     run: &crate::lifecycle::explore::ComponentRun,
     is_rise: &[bool],
 ) -> (Edges, Edges) {
-    let mut silent = Vec::new();
-    let mut rises = Vec::new();
+    let up = run.graph().edges().filter(|e| is_rise[e.2.index()]).count();
+    let mut silent = Vec::with_capacity(run.edges().len() - up);
+    let mut rises = Vec::with_capacity(up);
     for (a, b, act) in run.graph().edges() {
         if is_rise[act.index()] {
             rises.push((a, b));

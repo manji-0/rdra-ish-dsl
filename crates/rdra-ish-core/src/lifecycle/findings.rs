@@ -393,9 +393,11 @@ impl TransitionSystem {
             return Vec::new();
         }
         // The predecessors and the columns side by side are charged to the run's pool; where
-        // it has less left, the sweeps over the run's own moves find the same states with
-        // neither.
-        let (firsts, errors) = match (g.hold(self.backward_bytes(e, &open, g)), g.run_edges()) {
+        // it has less left, or the process nears its limit, the sweeps over the run's own
+        // moves find the same states with neither, in more time.
+        let bytes = self.backward_bytes(e, &open, g);
+        let held = (crate::memory::process_spares(bytes)).then(|| g.hold(bytes));
+        let (firsts, errors) = match (held.flatten(), g.run_edges()) {
             (None, Some(edges)) => {
                 let firsts = self.first_stuck(e, &open, g, 1, |present, cells, leave| {
                     leave_sweeping(&edges, present, cells, leave)
