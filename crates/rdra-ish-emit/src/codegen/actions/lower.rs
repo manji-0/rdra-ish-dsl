@@ -20,7 +20,7 @@ mod dates;
 
 pub(in crate::codegen) use dates::date_marks;
 pub(super) use dates::{dated, untracked_dates, DateWrite};
-use dates::{ChosenDate, Dates};
+use dates::{is_date, ChosenDate, Dates};
 
 /// What every combination of one action shares.
 pub(super) struct ActionCx<'a> {
@@ -1744,6 +1744,9 @@ impl Frame<'_> {
             let sum = guard.sum();
             let to = match (&sum, guard.calculated_copy()) {
                 (Some(sum), _) => &sum.after,
+                (None, Some((Term::Slot { var, .. }, _))) if is_date(cx.model, cx.ts, *var) => {
+                    continue;
+                }
                 (None, Some((to, _))) => to,
                 (None, None) => continue,
             };
@@ -2902,7 +2905,8 @@ impl Cells<'_, '_> {
         else {
             unreachable!("a deleted row has no cells");
         };
-        let dates = self.frame.dates.borrow();
+        let param = row.param;
+        let dates = self.frame.dates.borrow().by_column(param);
         let mut values = derived::RowValues {
             model: cx.model,
             domain: cx.domain,
@@ -2913,11 +2917,12 @@ impl Cells<'_, '_> {
             tag: tag.as_ref(),
             null: always_null,
             inputs: self.inputs,
-            dates: &dates.held,
+            dates,
             locals: std::mem::take(&mut self.locals),
         };
         let out = read(&mut values);
         self.locals = values.locals;
+        self.frame.dates.borrow_mut().add(param, values.dates);
         out
     }
 

@@ -46,9 +46,15 @@ impl Named {
     /// blur the marks of these.
     pub fn clock(&self, model: &SemanticModel) -> Option<ClockMarks> {
         let read = |ce: &&ColumnEffect| self.numeric.contains(&(ce.entity, ce.column.clone()));
-        let lengths = (model.column_effects.iter().filter(read))
-            .filter_map(|ce| ce.value.shift().map(Duration::minutes));
-        ClockMarks::of(lengths.collect())
+        let written = (model.column_effects.iter().filter(read)).filter_map(|ce| ce.value.shift());
+        let derived = (model.entities.iter())
+            .flat_map(|(ek, e)| e.columns.iter().map(move |c| (ek, c)))
+            .filter(|(ek, c)| self.any.contains(&(*ek, c.name.clone())))
+            .filter_map(|(_, c)| match &c.derived_expr {
+                Some(DerivedExpr::Moved(date)) => Some(&date.shift),
+                _ => None,
+            });
+        ClockMarks::of(written.chain(derived).map(Duration::minutes).collect())
     }
 
     pub fn collect(model: &SemanticModel) -> Self {
@@ -189,8 +195,8 @@ impl Named {
                     }
                     match derived {
                         DerivedExpr::Logical(expr) => n.check(model, ek, expr),
-                        DerivedExpr::Arith(expr) => {
-                            for operand in expr.columns() {
+                        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => {
+                            for operand in derived.operands().unwrap_or_default() {
                                 n.number(ek, operand);
                             }
                         }

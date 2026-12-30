@@ -118,7 +118,7 @@ fn derived_operands(col: &ModelColumn) -> Vec<&str> {
                 std::iter::once(prop.lhs_column.as_str()).chain(rhs)
             })
             .collect(),
-        Some(DerivedExpr::Arith(arith)) => arith.columns().collect(),
+        Some(expr) => expr.operands().unwrap_or_default(),
         None => Vec::new(),
     }
 }
@@ -309,6 +309,10 @@ fn resolve_derived(
 ) -> Option<DerivedExpr> {
     let (kind, fits) = match expr {
         ColumnExpr::Logical(_) => ("a condition", matches!(target.col_type, ColumnType::Bool)),
+        ColumnExpr::Arith(Arith {
+            rhs: Operand::Duration(_),
+            ..
+        }) => ("a date", type_category(&target.col_type) == "temporal"),
         ColumnExpr::Arith(_) => ("arithmetic", type_category(&target.col_type) == "numeric"),
     };
     if !fits {
@@ -328,6 +332,25 @@ fn resolve_derived(
     match expr {
         ColumnExpr::Logical(e) => {
             resolve_logical(variations, columns, &inst.id, e, ctx, diags).map(DerivedExpr::Logical)
+        }
+        ColumnExpr::Arith(
+            arith @ Arith {
+                rhs: Operand::Duration(lit),
+                ..
+            },
+        ) => {
+            let moved = moved_date(columns, target, arith, lit);
+            let refuse = |reason: Option<String>| {
+                // The parser reports a unit it does not know.
+                let Some(reason) = reason else { return };
+                let err = RdraError::DerivedDateUnsupported {
+                    entity: inst.id.clone(),
+                    column: col.name.clone(),
+                    reason,
+                };
+                push_error(ctx, diags, arith.span.clone(), err);
+            };
+            moved.map_err(refuse).ok().map(DerivedExpr::Moved)
         }
         ColumnExpr::Arith(arith) => {
             let mut operand = |o: &Operand| match o {
@@ -387,6 +410,37 @@ fn resolve_derived(
             }))
         }
     }
+}
+
+/// `column + days(30)` as the date it gives `target`, or why it gives none; `Err(None)` for what
+/// the parser reports.
+fn moved_date(
+    columns: &[ModelColumn],
+    target: &ModelColumn,
+    arith: &Arith,
+    lit: &DurationLit,
+) -> Result<MovedDate, Option<String>> {
+    let shift = Duration::read(lit, arith.op == ArithOp::Sub, &target.col_type)?;
+    if arith.op == ArithOp::Mul {
+        return Err(Some("a date takes `+` or `-` a length of time".to_string()));
+    }
+    let Operand::Column(name) = &arith.lhs else {
+        let reason = "a length of time is added to a date column";
+        return Err(Some(reason.to_string()));
+    };
+    let Some(base) = columns.iter().find(|c| &c.name == name) else {
+        return Err(Some(format!("the entity has no column `{name}`")));
+    };
+    if base.col_type != target.col_type {
+        return Err(Some(format!(
+            "`{name}` is {:?} and the column is {:?}: a date moves within one type",
+            base.col_type, target.col_type
+        )));
+    }
+    Ok(MovedDate {
+        column: name.clone(),
+        shift,
+    })
 }
 
 /// A `sets` or a `chooses` naming a derived column: its value follows from its expression.

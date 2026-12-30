@@ -1259,8 +1259,12 @@ impl Calendar {
         }
     }
 
-    /// The minutes of mark `n`.
+    /// The minutes of mark `n`: below 0 for a date before the first mark, which only a `@derived`
+    /// column holds.
     pub fn minutes(&self, n: i64) -> i64 {
+        if n < 0 {
+            return -self.minutes(-n);
+        }
         let known = i64::try_from(self.lengths.len()).unwrap_or(i64::MAX);
         match usize::try_from(n - 1) {
             Ok(at) if at < self.lengths.len() => self.lengths[at],
@@ -1283,6 +1287,12 @@ pub enum TimeOperand {
         nullable: bool,
         ty: Scalar,
     },
+    /// A date the function computes.
+    Local {
+        name: String,
+        nullable: bool,
+        ty: Scalar,
+    },
 }
 
 impl TimeOperand {
@@ -1290,7 +1300,9 @@ impl TimeOperand {
     pub fn is_date_time(&self) -> bool {
         match self {
             TimeOperand::Field { field, .. } => field.ty == FieldType::Scalar(Scalar::DateTime),
-            TimeOperand::Input { ty, .. } => *ty == Scalar::DateTime,
+            TimeOperand::Input { ty, .. } | TimeOperand::Local { ty, .. } => {
+                *ty == Scalar::DateTime
+            }
         }
     }
 }
@@ -1379,7 +1391,7 @@ impl Expr {
             | Expr::InputBoolEq { .. }
             | Expr::Takes { .. }
             | Expr::TimeCmp {
-                left: TimeOperand::Input { .. },
+                left: TimeOperand::Input { .. } | TimeOperand::Local { .. },
                 ..
             } => false,
         }
@@ -1444,7 +1456,11 @@ impl Expr {
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.reads_local(name)
             }
-            Expr::LocalIsNull { name: n } => n == name,
+            Expr::LocalIsNull { name: n }
+            | Expr::TimeCmp {
+                left: TimeOperand::Local { name: n, .. },
+                ..
+            } => n == name,
             Expr::Compare { left, right, .. } => left.reads_local(name) || right.reads_local(name),
             Expr::Takes { value, .. } | Expr::ValueCeiling { value, .. } => value.reads_local(name),
             Expr::Amount { base, amount, .. } => base.reads_local(name) || amount.reads_local(name),

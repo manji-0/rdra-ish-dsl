@@ -7,7 +7,7 @@ use crate::model::{
     ColumnType, DerivedExpr, Duration, EffectValue, EntityKey, ModelColumn, Number,
     QualifiedModelColumnRef, SemanticModel, SetValue, TimeBase, Variation, VariationKey,
 };
-use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef, TimeUnit};
+use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef};
 use slotmap::SlotMap;
 
 use super::comparison::type_category;
@@ -269,24 +269,12 @@ pub(crate) fn resolve_time(
                     "a date moves by a length of time: `days(14)`, `hours(4)`, `minutes(10)`";
                 return refuse(diags, reason.to_string());
             };
-            // The parser reports a unit it does not know.
-            let Some(unit) = lit.unit() else {
-                return Err(());
-            };
-            let count = lit.count.parse().unwrap_or(i64::MAX);
-            let Some(shift) = Duration::new(count, unit, offset.op == ArithOp::Sub) else {
-                let most = Duration::MOST_MINUTES / unit.minutes();
-                let (unit, count) = (unit.as_str(), &lit.count);
-                let reason = format!("`{unit}({count})` is not from 1 to {most} {unit}");
-                return refuse(diags, reason);
-            };
-            if target.col_type == ColumnType::Date && unit != TimeUnit::Days {
-                let reason = format!(
-                    "`{entity_id}.{column}` is a `Date`, which holds no time of day: write `days(n)`, or make the column a `DateTime`"
-                );
-                return refuse(diags, reason);
+            match Duration::read(lit, offset.op == ArithOp::Sub, &target.col_type) {
+                Ok(shift) => Some(shift),
+                Err(Some(reason)) => return refuse(diags, reason),
+                // The parser reports a unit it does not know.
+                Err(None) => return Err(()),
             }
-            Some(shift)
         }
     };
     let base = match &cmp.rhs {
@@ -311,7 +299,8 @@ pub(crate) fn resolve_time(
                     format!("`{text}` is {from} and `{entity_id}.{column}` is {to}: a date moves within one type");
                 return refuse(diags, reason);
             }
-            if read.is_nullable && !target.is_nullable {
+            let columns = &model.entities[source].columns;
+            if (read.is_nullable || null_operand(columns, &read).is_some()) && !target.is_nullable {
                 let reason = format!(
                     "`{text}` may be null and `{entity_id}.{column}` may not: mark it `@null` too"
                 );
@@ -624,17 +613,17 @@ fn copyable(
     Ok(())
 }
 
-/// The columns that the arithmetic of the `@derived` column `of` reads, through other derived
+/// The columns that the arithmetic or the date of the `@derived` column `of` reads, through other derived
 /// ones too; none for a column with no such expression.
 fn operands<'c>(columns: &'c [ModelColumn], of: &'c ModelColumn) -> Vec<&'c ModelColumn> {
     let mut seen: Vec<&ModelColumn> = Vec::new();
     let mut left = vec![of];
     while let Some(column) = left.pop() {
-        let Some(DerivedExpr::Arith(expr)) = &column.derived_expr else {
+        let Some(reads) = column.derived_expr.as_ref().and_then(|e| e.operands()) else {
             continue;
         };
-        for read in expr
-            .columns()
+        for read in reads
+            .into_iter()
             .filter_map(|name| columns.iter().find(|c| c.name == name))
         {
             if !seen.iter().any(|c| c.name == read.name) {

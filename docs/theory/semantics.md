@@ -312,7 +312,7 @@ column is `⊥` exactly where that column's expression is, so a chain of them re
 expressions inlined.
 
 An arithmetic `@derived` column is a term: `a + b`, `a - b` or `a * b` over the numbers its
-operands hold in the state, taken in the integers and not in `[m+1]`, and `⊥` where an operand is
+operands hold in the state, and a `@derived` date `d + l` or `d - l` is `d + marks(l)` or `d - marks(l)` (D12), taken in the integers and not in `[m+1]`, and `⊥` where an operand is
 `⊥`. The comparisons above read it as any number, so `null` tests on it ask whether an operand is
 `⊥`. The build keeps the terms whose value stays within `2^31 - 1` in size at the run's bounds
 (`types.rs::Term::span`), since TLC's integers end there, and reports the others.
@@ -654,7 +654,7 @@ rule 9, with the reasons in its answer 1. A modeler who needs one handler run pe
 is a point on that clock: `sets(UC, E.due == 3)` places it at 3.
 
 A length of time (`days(14)`, `hours(4)`, `minutes(30)`) is a number of marks. Let `g` be the greatest
-common divisor of the lengths, in minutes, that move a column read as a number (D2), and `L` the longest. Where `L ≤ 4g`, a length
+common divisor of the lengths, in minutes, that move a column read as a number (D2), in a `sets` line or a `@derived` date, and `L` the longest. Where `L ≤ 4g`, a length
 `l` is `marks(l) = l / g` marks. Otherwise `marks(l)` is the rank of `l` among the lengths, the shortest 1:
 the marks keep the order of the lengths, not their sums. `now` in a `sets` line, or in a `@default(now())`, brings
 the clock in too where its column is read as a number (D2).

@@ -17,7 +17,7 @@ use rdra_ish_core::lifecycle::{Bounds, InvKind, Invariant, ModelRef, Scope, Tran
 use rdra_ish_core::model::{
     ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp,
     DeclaredIndex, DefaultFn, DerivedExpr, EffectValue, Entity, EntityCondition, EntityKey,
-    ForeignKey, IdGeneration, ModelColumn, Number, RefAction, RuleRef, SemanticModel,
+    ForeignKey, IdGeneration, ModelColumn, MovedDate, Number, RefAction, RuleRef, SemanticModel,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -965,7 +965,7 @@ impl<'m> Script<'m> {
 
     /// A `@derived` expression, read with SQL's three-valued logic, which is the meaning a
     /// derived value has (docs/state-derivation.md); `None` when it reads `now`, which a
-    /// generated column cannot.
+    /// generated column cannot, and as [`Self::moved`].
     fn derived(&self, entity: &Entity, expr: &DerivedExpr) -> Option<String> {
         match expr {
             DerivedExpr::Arith(ArithExpr { lhs, op, rhs }) => {
@@ -980,8 +980,34 @@ impl<'m> Script<'m> {
                 };
                 Some(format!("{} {op} {}", operand(lhs), operand(rhs)))
             }
+            DerivedExpr::Moved(date) => self.moved(entity, date),
             DerivedExpr::Logical(expr) => self.sql_logic(entity, expr),
         }
+    }
+
+    /// A date moved by a length of time; `None` for a `DateTime` in SQLite, whose date functions
+    /// drop the digits past a millisecond and write another form of text. PostgreSQL refuses a
+    /// generated column that adds to a time with a zone, since a day of some zones is not 24 hours
+    /// long, so it is moved in UTC.
+    fn moved(&self, entity: &Entity, date: &MovedDate) -> Option<String> {
+        let base = self.operand(entity, &date.column);
+        let shift = &date.shift;
+        let sign = if shift.minus() { '-' } else { '+' };
+        let (count, unit) = (shift.count(), shift.unit().as_str());
+        let ty = (entity.columns.iter().find(|c| c.name == date.column)).map(|c| &c.col_type);
+        Some(match (ty == Some(&ColumnType::Date), self.dialect) {
+            (true, Dialect::Postgres) => format!("{base} {sign} {count}"),
+            (true, Dialect::Sqlite) => format!("date({base}, '{sign}{count} {unit}')"),
+            (false, Dialect::Sqlite) => return None,
+            (false, Dialect::Postgres) => {
+                let column = entity.columns.iter().find(|c| c.name == date.column)?;
+                let by = format!("{sign} INTERVAL '{count} {unit}'");
+                match self.column_type(entity, column).as_str() {
+                    "TIMESTAMP" => format!("{base} {by}"),
+                    _ => format!("({base} AT TIME ZONE 'UTC' {by}) AT TIME ZONE 'UTC'"),
+                }
+            }
+        })
     }
 
     /// The expression the database computes the `@derived` column by, or `None` as
@@ -1183,12 +1209,7 @@ fn inlined_reads(entity: &Entity, name: &str) -> usize {
 /// The columns `expr` reads, once per place.
 pub(crate) fn columns_read(expr: &DerivedExpr) -> Vec<&str> {
     match expr {
-        DerivedExpr::Arith(a) => ([&a.lhs, &a.rhs].into_iter())
-            .filter_map(|operand| match operand {
-                ArithOperand::Column(c) => Some(c.as_str()),
-                ArithOperand::Int(_) => None,
-            })
-            .collect(),
+        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => expr.operands().unwrap_or_default(),
         DerivedExpr::Logical(e) => (e.comparisons().into_iter())
             .flat_map(|p| {
                 let rhs = match &p.rhs {

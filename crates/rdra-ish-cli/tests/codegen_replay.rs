@@ -188,6 +188,8 @@ fn the_generators_own_traces_replay_to_the_service() {
         ("derived_copies", fixtures().join("derived_copies.rdra")),
         ("moved_times", fixtures().join("moved_times.rdra")),
         ("moved_days", fixtures().join("moved_days.rdra")),
+        ("derived_times", fixtures().join("derived_times.rdra")),
+        ("derived_days", fixtures().join("derived_days.rdra")),
         ("created_copies", fixtures().join("created_copies.rdra")),
         ("given_values", fixtures().join("given_values.rdra")),
         ("given_fields", fixtures().join("given_fields.rdra")),

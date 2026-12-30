@@ -4,16 +4,17 @@ use std::ops::RangeInclusive;
 
 use super::{prior_write, slots_eq, ActionDraft, Builder, CopyMiss, EffectRhs};
 use crate::analysis::AppliedBody;
-use crate::lifecycle::build::preds;
+use crate::lifecycle::build::preds::{self, atoms::added};
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    Arith, ArithOp, Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef,
-    Numbers, Param, ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind, ARITH_MOST,
+    Arith, Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers,
+    Param, ParamRole, Pred, Rhs, Site, Sum, Term, Value, VarId, VarKind, ARITH_MOST,
 };
 use crate::model::{
     ClockMarks, CmpOpModel, CmpRhs, ColumnEffect, ConditionKey, CrossConstraintScope, DefaultFn,
-    EffectValue, EntityKey, FkId, Join, QualifiedModelColumnRef, SetValue, TimeBase, UseCaseKey,
+    DerivedExpr, Duration, EffectValue, EntityKey, FkId, Join, ModelColumn,
+    QualifiedModelColumnRef, SetValue, TimeBase, UseCaseKey,
 };
 
 impl<'m> Builder<'m> {
@@ -650,35 +651,62 @@ impl<'m> Builder<'m> {
         let Some(shift) = shift else {
             return Some(is(from));
         };
-        let clock = (self.clock.clone()).expect("a date that is read has marks");
-        self.clock_reports(uc, ce, base, &clock, site);
+        let clock = (self.ts.clock.clone()).expect("a date that is read has marks");
+        let column = (ce.entity, ce.column.as_str());
+        let by = Some(model.use_cases[uc].id.clone());
+        self.clock_reports(by, column, shift, *base != TimeBase::Now, &clock, site);
         let marks = clock.of_duration(shift);
         Some(is(Term::Arith(Box::new(Arith {
             column: String::new(),
             lhs: from,
-            op: if marks < 0 {
-                ArithOp::Sub
-            } else {
-                ArithOp::Add
-            },
+            op: added(marks),
             rhs: Term::Int(marks.abs()),
         }))))
     }
 
+    /// The reports of a `@derived` date that something reads. Its marks keep the order of the
+    /// lengths for a base that is a time of the clock, and not for one that was moved before.
+    pub(super) fn derived_date(&mut self, ek: EntityKey, col: &ModelColumn) {
+        let Some(DerivedExpr::Moved(date)) = &col.derived_expr else {
+            return;
+        };
+        if !self.named.any.contains(&(ek, col.name.clone())) {
+            return;
+        }
+        let model = self.model;
+        let base = (model.entities[ek].columns.iter()).find(|c| c.name == date.column);
+        let moved = base.is_some_and(|c| c.derived_expr.is_some())
+            || model.column_effects.iter().any(|ce| {
+                (ce.entity, &ce.column) == (ek, &date.column)
+                    && !matches!(
+                        ce.value,
+                        SetValue::Value(_)
+                            | SetValue::Time {
+                                base: TimeBase::Now,
+                                shift: None
+                            }
+                    )
+            });
+        let clock = (self.ts.clock.clone()).expect("a date that is read has marks");
+        let site = Site::bare(ModelRef::Column {
+            entity: ek,
+            column: col.name.clone(),
+        });
+        self.clock_reports(None, (ek, &col.name), &date.shift, moved, &clock, &site);
+    }
+
     /// `ClockTooShort` at a line with the longest length of time, and `MovedDateOrderOnly` at one
-    /// that moves another date than the clock's by marks that keep only the order.
+    /// that moves another date than the clock's by marks that keep only the order. `by` is the use
+    /// case that moves it, and `None` for a `@derived` column.
     fn clock_reports(
         &mut self,
-        uc: UseCaseKey,
-        ce: &ColumnEffect,
-        base: &TimeBase,
+        by: Option<String>,
+        (entity, column): (EntityKey, &str),
+        shift: &Duration,
+        moved: bool,
         clock: &ClockMarks,
         site: &Site,
     ) {
-        let model = self.model;
-        let Some(shift) = ce.value.shift() else {
-            return;
-        };
         let marks = clock.of_duration(shift).abs();
         let max = self.bounds.int_max;
         if marks == clock.longest() && marks >= i64::from(max) {
@@ -688,16 +716,16 @@ impl<'m> Builder<'m> {
                 max,
                 site: site.clone(),
             };
-            self.diag(vec![ce.entity], diag);
+            self.diag(vec![entity], diag);
         }
-        if clock.exact().is_none() && *base != TimeBase::Now {
+        if clock.exact().is_none() && moved {
             let diag = StateDiag::MovedDateOrderOnly {
-                usecase: model.use_cases[uc].id.clone(),
-                column: format!("{}.{}", model.entities[ce.entity].id, ce.column),
+                usecase: by,
+                column: format!("{}.{column}", self.model.entities[entity].id),
                 marks: clock.text(),
                 site: site.clone(),
             };
-            self.diag(vec![ce.entity], diag);
+            self.diag(vec![entity], diag);
         }
     }
 

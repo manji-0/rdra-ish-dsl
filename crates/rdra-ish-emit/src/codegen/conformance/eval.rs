@@ -267,11 +267,9 @@ impl<'a> Rows<'a> {
             },
             Expr::TimeCmp { left, op, .. } => {
                 let time = match left {
-                    TimeOperand::Field { row, field } => {
-                        let (var, v) = self.get(*row, &field.wire)?;
-                        self.ts.var(var).domain.number(v)
-                    }
+                    TimeOperand::Field { row, field } => self.held(*row, &field.wire)?,
                     TimeOperand::Input { input, .. } => self.given_number(*input)?,
+                    TimeOperand::Local { name, .. } => self.local(name)?,
                 };
                 match time {
                     Some(n) => op.holds(n, now(self.ts, self.state)?),
@@ -429,8 +427,13 @@ impl<'a> Rows<'a> {
         let (entity, _) = self.at(row);
         let (_, entity) = self.model.entities.iter().find(|(_, e)| e.id == entity)?;
         let column = entity.columns.iter().find(|c| c.name == column)?;
-        let Some(DerivedExpr::Arith(expr)) = &column.derived_expr else {
-            return None;
+        let expr = match column.derived_expr.as_ref()? {
+            DerivedExpr::Arith(expr) => expr,
+            DerivedExpr::Moved(date) => {
+                let marks = self.ts.clock_marks()?.of_duration(&date.shift);
+                return Some(self.held(row, &date.column)?.map(|n| n + marks));
+            }
+            DerivedExpr::Logical(_) => return None,
         };
         let side = |o: &ArithOperand| match o {
             ArithOperand::Int(n) => Some(Some(*n)),

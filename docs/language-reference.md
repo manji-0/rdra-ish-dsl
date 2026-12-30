@@ -1067,7 +1067,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
 | `@personal`, `@secret` | The column holds personal data, or a credential such as a password hash. Outputs name the mark, and `check` follows the value ([Personal data and secrets](#personal-data-and-secrets)). |
 | `@end(v, ...)` | States of an `Enum` or variation column a row may stay at for good: no `Deadlock` there, even when an arm leaves it, and the state diagram draws an end state. An undeclared value is `UnknownEndValue`; `@end` on a column with no values is `EndOnNonEnumColumn`. `lint` `end-redundant` warns on a value no arm leaves ([Deadlocks](./state-derivation.md#deadlocks)). |
-| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). A derived column counts once in a comparison that the lifecycle reads through its expression at most once (`d == true`, `d != false`, `d == false`), and twice in one it reads twice (`d == null`, `d == present`, `d in (true, false)`), so a chain of `d == null` links doubles per link and the limit admits six. Rules, conditions and properties read either kind ([Derived numbers](#derived-numbers)). |
+| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`), or another date column `+` or `-` a length of time for a `Date` or `DateTime` (`@derived(delivered_at + days(30))`, [Derived dates](#derived-dates)). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). A derived column counts once in a comparison that the lifecycle reads through its expression at most once (`d == true`, `d != false`, `d == false`), and twice in one it reads twice (`d == null`, `d == present`, `d in (true, false)`), so a chain of `d == null` links doubles per link and the limit admits six. Rules, conditions and properties read either kind ([Derived numbers](#derived-numbers)). |
 
 - A composite `@pk(...)`, `@unique(...)`, or `@index(...)` is written on one column line but
   belongs to the entity.
@@ -1135,6 +1135,30 @@ sets(PlaceOrder, Account.balance == Account.balance - OrderLine.amount)
   one it had before the step, also where the same step writes a column the expression reads.
 - A copy is null while an operand of the expression is, so its target takes `@null` then. An addition
   takes no number that can be null.
+
+#### Derived dates
+
+A `Date` or `DateTime` can follow another column of its type by a length of time:
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  delivered_at: DateTime @null
+  return_by: DateTime @null @derived(delivered_at + days(30))
+}
+condition InTime "The order can still be returned"
+holds(InTime, Order.return_by >= now)
+```
+
+- It takes `+` or `-` and one `days(n)`, `hours(n)` or `minutes(n)`, as a `sets` does
+  ([Dates and lengths of time](#dates-and-lengths-of-time)); a `Date` takes `days`. The column on the left can be
+  another derived date. Anything else is `DerivedDateUnsupported`, and `now` is no column of the row.
+- Rules, conditions, properties and `sets` read it as any date. It is null while the column it moves is.
+- `check` and `verify` give the length its marks of the clock, with those of the `sets` lines. The value is
+  the true one, also before the first mark or past the last.
+- PostgreSQL computes it as a stored generated column, in UTC, so `days(1)` on a `DateTime` is 24 hours. So does
+  SQLite for a `Date`. SQLite's own functions drop the offset and the finer digits of a `DateTime`, so there the column is an ordinary one,
+  which the generated function writes. Code of your own that writes such a table has to write it too.
 
 #### Value conditions
 
@@ -2228,8 +2252,8 @@ number of at least 1. The generated function works the date out.
   `@default(now())`; without a default it is the error `OffsetOnCreatedRow`.
 - Each line can have a [`.when(Cond)`](#a-value-that-follows-a-condition-when), beside lines that set a number, `null`
   or `present`. The generated function takes the first line that holds.
-- A length of time is not for conditions: `holds(Late, Invoice.due_on + days(30) < now)` is an error. Keep the
-  later date in a column.
+- A length of time is not for conditions: `holds(Late, Invoice.due_on + days(30) < now)` is an error. Compare
+  a [derived date](#derived-dates), or keep the later date in a column.
 
 `check` and `verify` give each length a number of marks of the model's clock, and print them:
 

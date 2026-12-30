@@ -2613,7 +2613,8 @@ sample's script loads into SQLite and PostgreSQL 16.
 - **Columns.** No `@null` is `NOT NULL`, except on a `@derived` column whose expression is null where
   a column it reads is. `@default(v)` is `DEFAULT v`. `@derived` is `GENERATED ALWAYS AS (...)`
   (`STORED` in PostgreSQL, `VIRTUAL` in SQLite), and SQLite rounds a calculated amount
-  to the scale of its column, or to 8 digits. `@label`, `@soft_delete`,
+  to the scale of its column, or to 8 digits. A `@derived` `DateTime` in SQLite is an ordinary column
+  that the generated stores write. `@label`, `@soft_delete`,
   `@history`, `@tenant`, `@personal`, `@secret`, and `@derived` are comments.
 - **Indexes.** `@index` / `@index(a, b)` is `CREATE INDEX "<Entity>_<columns>_idx"`. Each
   foreign key gets one unless the primary key, a unique set, an `@index`, or an `index(...)` of

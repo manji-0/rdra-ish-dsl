@@ -26,7 +26,7 @@ use rdra_ish_core::lifecycle::{
     RangeLeftOut, State, StateDiag, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault,
     WalkStep,
 };
-use rdra_ish_core::model::{EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
+use rdra_ish_core::model::{DerivedExpr, EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
 use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -1927,6 +1927,9 @@ impl<'a> Cx<'a> {
     ///
     /// [`Calendar`]: super::ir::Calendar
     fn dates_fit(&self, act: ActId, params: &[u8], pre: &StateSlice, post: &StateSlice) -> bool {
+        if !self.derived_dates_fit(pre) || !self.derived_dates_fit(post) {
+            return false;
+        }
         let action = &self.ts.actions()[act.index()];
         if !(self.domain.fns.iter()).any(|f| f.action == action.name && !f.dates.is_empty()) {
             return true;
@@ -1974,6 +1977,50 @@ impl<'a> Cx<'a> {
                     }
                     (from, left) => from.is_none() == left.is_none(),
                 }
+            })
+        })
+    }
+
+    /// Whether each `@derived` date of `state` that something reads is that of its mark
+    /// ([`Self::dates_fit`]).
+    fn derived_dates_fit(&self, state: &StateSlice) -> bool {
+        let Some(clock) = self.ts.clock_marks() else {
+            return true;
+        };
+        let calendar = &self.domain.calendar;
+        self.model.entities.values().all(|entity| {
+            let Some(e) = self.entity(&entity.id) else {
+                return true;
+            };
+            // The mark and the minutes `column` holds in `slot`: `None` for null, and for a
+            // column the system does not track.
+            let held = |of: &str, slot: usize| {
+                let (mut marks, mut minutes, mut column) = (0, 0, of.to_string());
+                loop {
+                    if let Some(var) = column_var(self.ts, &entity.id, &column) {
+                        let base =
+                            (self.ts.var(var).domain).number(state.get(self.ts, var, slot))?;
+                        return Some((base + marks, calendar.minutes(base) + minutes));
+                    }
+                    let of = entity.columns.iter().find(|c| c.name == column)?;
+                    let Some(DerivedExpr::Moved(date)) = &of.derived_expr else {
+                        return None;
+                    };
+                    // The clock has no mark for a length that moves no date something reads.
+                    let length = date.shift.minutes();
+                    clock.table().find(|(known, _)| *known == length)?;
+                    marks += clock.of_duration(&date.shift);
+                    minutes += date.shift.signed_minutes();
+                    column.clone_from(&date.column);
+                }
+            };
+            let moved = (entity.columns.iter())
+                .filter(|c| matches!(c.derived_expr, Some(DerivedExpr::Moved(_))));
+            moved.into_iter().all(|c| {
+                (0..self.ts.slots(e))
+                    .filter(|slot| state.is_present(self.ts, e, *slot))
+                    .filter_map(|slot| held(&c.name, slot))
+                    .all(|(mark, minutes)| calendar.minutes(mark) == minutes)
             })
         })
     }

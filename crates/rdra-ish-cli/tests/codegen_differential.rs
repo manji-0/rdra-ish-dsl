@@ -355,7 +355,10 @@ impl Conc<'_> {
             }
             Domain::Int | Domain::NullableInt if is_time(&field.ty) => {
                 match ts.var(var).domain.number(value) {
-                    Some(mark) => (json!(date_of(&field.ty, mark, false)), Known::Exact),
+                    Some(mark) => (
+                        json!(date_of(self.domain, &field.ty, mark, false)),
+                        Known::Exact,
+                    ),
                     None => (Json::Null, Known::Exact),
                 }
             }
@@ -445,13 +448,13 @@ fn is_time(ty: &FieldType) -> bool {
 
 /// The date of mark `mark` of the model's clock; a DateTime `abroad` is the same instant in
 /// another time zone, so that comparing the texts gives another order.
-fn date_of(ty: &FieldType, mark: i64, abroad: bool) -> String {
-    match (ty, abroad) {
-        (FieldType::Scalar(Scalar::Date), _) => format!("2026-02-{:02}", mark + 1),
-        (_, false) => format!("2026-02-{:02}T00:00:00Z", mark + 1),
-        (_, true) if mark == 0 => "2026-01-31T14:00:00.0-10:00".to_string(),
-        (_, true) => format!("2026-02-{mark:02}T14:00:00.0-10:00"),
-    }
+fn date_of(domain: &DomainModel, ty: &FieldType, mark: i64, abroad: bool) -> String {
+    let start = match (ty, abroad) {
+        (FieldType::Scalar(Scalar::Date), _) => "2026-02-01",
+        (_, false) => "2026-02-01T00:00:00Z",
+        (_, true) => "2026-01-31T14:00:00.0-10:00",
+    };
+    later(start, domain.calendar.minutes(mark))
 }
 
 /// The arguments of `f` on the rows BFS binds in `pre`; inputs as `post` holds what they
@@ -501,7 +504,7 @@ fn arguments(
         let value = match &input.ty {
             InputType::Rows(ty) => c.rows(pre, &list_entity(c.domain, ty)),
             InputType::Value(ty) if f.clock() == Some(i) => {
-                json!(date_of(ty, now(ts, pre).expect("a clock"), true))
+                json!(date_of(c.domain, ty, now(ts, pre).expect("a clock"), true))
             }
             // Of a refusal a value of the test's own, or the one the row holds where a condition
             // compares it: BFS refuses the values of its range alone, and a function may well
@@ -949,6 +952,12 @@ fn derived(
     let e = match e {
         DerivedExpr::Logical(e) => {
             return Some(json!(truth(model, columns, e, row)?));
+        }
+        DerivedExpr::Moved(date) => {
+            return Some(match row.get(&date.column)? {
+                Json::Null => Json::Null,
+                at => json!(later(at.as_str()?, date.shift.signed_minutes())),
+            });
         }
         DerivedExpr::Arith(e) => e,
     };
@@ -1976,12 +1985,15 @@ fn printed_code_checks_conditions_on_derived_numbers() {
 }
 
 /// `sets` that move a date by a length of time, over the ends of months and in another time zone
-/// (tests/fixtures/codegen/moved_times.rdra, moved_days.rdra).
+/// (tests/fixtures/codegen/moved_times.rdra, moved_days.rdra), and `@derived` dates
+/// (derived_times.rdra, derived_days.rdra).
 #[test]
 fn printed_code_moves_dates() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/moved_times.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/moved_days.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_times.rdra".to_string(),
+        "crates/rdra-ish-cli/tests/fixtures/codegen/derived_days.rdra".to_string(),
     ]);
 }
 

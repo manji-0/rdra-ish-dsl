@@ -198,7 +198,7 @@ fn one_of_each() -> Vec<StateDiag> {
             site: site(),
         },
         StateDiag::MovedDateOrderOnly {
-            usecase: "Extend".into(),
+            usecase: Some("Extend".into()),
             column: "Loan.due_on".into(),
             marks: "10 minutes = 1 mark".into(),
             site: site(),

@@ -109,7 +109,8 @@ impl Builder<'_> {
             return None;
         }
         if col.derived_expr.is_some() {
-            // Its readers substitute the expression (or reject arithmetic); nothing writes it.
+            // Its readers substitute the expression; nothing writes it.
+            self.derived_date(ek, col);
             return None;
         }
         let key = (ek, col.name.clone());

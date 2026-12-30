@@ -52,7 +52,8 @@ is substituted alike: `amount > 24`, with `amount: Int @derived(qty * price)`, c
 product of the two columns' values, which can pass the top of the Int range or lie below 0. It is
 null while an operand is. The columns it reads get variables, as in any comparison of numbers. An
 expression the lifecycle cannot work out is the error `DerivedColumnRead`: one that reads a key,
-one whose value can pass 2147483647, or one of more than 64 operations. An undriven comparison
+one whose value can pass 2147483647, or one of more than 64 operations. A `@derived` date is substituted
+as the column it moves plus or less the marks of its length. An undriven comparison
 (`stock < selling` with no `drives`) is evaluated on the Int values of its columns. A foreign key column is the owner variable, not an axis of
 `states`.
 

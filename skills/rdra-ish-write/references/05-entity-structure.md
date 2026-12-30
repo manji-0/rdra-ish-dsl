@@ -30,7 +30,7 @@ relation, and whether a relation crosses systems.
    | `@range(a..b)` | The numbers of an `Int`, `Money` or `Decimal`, `*` for an open end: `@range(1..100)`. Held by the DTO readers, the domain functions and the SQL schema; `verify` runs no step that would leave a number column outside |
    | `@format(email)` | What the text of a `String` spells: `email`, `uuid`, `guid` (a UUID of any version and variant), `ulid` or `base64`. Held as a `@range` is, but not by SQLite; `verify` does not read it. The generated stores give a new row a key of its id format: `id: String @pk @format(ulid)` |
    | `@null`, `@default(v)` | Nullable; start value, one of the column's values |
-   | `@derived(expr)` | Worked out from the row's own columns: `amount: Int @derived(qty * price)`. Rules, `holds` and `sets` read it as any column; a `sets` that writes it is an error, and so is a read of one whose expression reads a key (`DerivedColumnRead`) |
+   | `@derived(expr)` | Worked out from the row's own columns: `amount: Int @derived(qty * price)`, or a date a length of time after another, `return_by: DateTime @derived(delivered_at + days(30))`. Rules, `holds` and `sets` read it as any column; a `sets` that writes it is an error, and so is a read of one whose expression reads a key (`DerivedColumnRead`) |
    | `@end(v)` | An end state: an instance may stay there |
    | `@label("..")`, `@soft_delete`, `@history`, `@tenant` | Display name, soft delete, history, tenant |
    | `@personal`, `@secret` | Personal data; a credential such as a password hash. Not on a key or a lifecycle column; `SensitiveValueUnmarked` names an unmarked column that takes the value |
