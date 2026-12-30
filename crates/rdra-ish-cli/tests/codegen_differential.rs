@@ -1991,14 +1991,28 @@ fn printed_code_moves_dates() {
     ]);
 }
 
-/// `sets` that read a calculated number: one taken away, a copy, a sum of a sum, and the total of
-/// the rows of one call (tests/fixtures/codegen/derived_sets.rdra, derived_copies.rdra,
-/// many_derived_total.rdra).
+/// `sets` that take away a calculated number (tests/fixtures/codegen/derived_sets.rdra).
 #[test]
 fn printed_code_writes_calculated_numbers() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_sets.rdra".to_string(),
+    ]);
+}
+
+/// `sets` that copy a calculated number, or a sum of a sum
+/// (tests/fixtures/codegen/derived_copies.rdra).
+#[test]
+fn printed_code_copies_calculated_numbers() {
+    agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/derived_copies.rdra".to_string(),
+    ]);
+}
+
+/// `sets` to the calculated total of the rows of one call
+/// (tests/fixtures/codegen/many_derived_total.rdra).
+#[test]
+fn printed_code_writes_the_calculated_total_of_a_call() {
+    agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_derived_total.rdra".to_string(),
     ]);
 }
@@ -2200,7 +2214,7 @@ fn agree_on(samples: Vec<String>) {
     let mut failures: Vec<String> = Vec::new();
     let mut rust = Tally::default();
     let mut golang = Tally::default();
-    let mut total = 0usize;
+    let (mut total, mut refusals) = (0usize, 0usize);
     for sample in samples {
         if only.as_ref().is_some_and(|o| !sample.contains(o.as_str())) {
             continue;
@@ -2216,6 +2230,9 @@ fn agree_on(samples: Vec<String>) {
             continue;
         }
         total += cases.len();
+        refusals += (cases.iter())
+            .filter(|c| matches!(c.expect, Expect::Refused))
+            .count();
         let d = &x.domain;
         let explored = start.elapsed();
 
@@ -2287,12 +2304,12 @@ fn agree_on(samples: Vec<String>) {
         return;
     }
     assert!(
-        rust.ran > 0 && rust.refused > 0,
+        rust.ran > 0 && (rust.refused > 0 || refusals == 0),
         "Rust ran or refused no case"
     );
     if go {
         assert!(
-            golang.ran > 0 && golang.refused > 0,
+            golang.ran > 0 && (golang.refused > 0 || refusals == 0),
             "Go ran or refused no case"
         );
     }
