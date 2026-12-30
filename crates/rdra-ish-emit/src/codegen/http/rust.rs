@@ -46,7 +46,8 @@ pub const SETS_CLOCK: bool = false;
 
 /// Gives a request of the model to the router of the service over `db`, in this process, and
 /// returns what it answers. Add what says who `request.caller` is, such as a session or a token:
-/// `request.left` has the ids that the service then finds by itself, and `request.rows` all rows.
+/// `request.left` has the ids that the service then finds by itself, for a list what `.by` names,
+/// and `request.rows` all rows.
 pub {fun} send(db: {own}Database, request: HttpRequest) -> HttpResponse {{
     let _ = (db, request);
     {unwritten}
@@ -223,7 +224,7 @@ const RUNNER: &str = r##"// ── Conformance: the HTTP check, the calls of the
 pub struct HttpRequest {
     /// The id of the `api` in the model.
     pub api: String,
-    /// `POST`
+    /// `POST`, or `GET` for a list.
     pub method: String,
     /// The path, percent-encoded: `/orders/101/pay`.
     pub path: String,
@@ -234,7 +235,8 @@ pub struct HttpRequest {
     /// has to refuse since nobody says who calls: `left` is empty then.
     pub caller: Option<String>,
     /// What the use case takes that the request has no place for, by name: the id of a row that
-    /// the service finds by itself, such as the account of a session.
+    /// the service finds by itself, such as the account of a session. For a list, each column that
+    /// `.by` names and the path does not, by its own name: `account_id`.
     pub left: ::std::collections::BTreeMap<String, String>,
     /// What the store holds.
     pub rows: StoreSnapshot,
@@ -264,6 +266,8 @@ struct ConfHttpCase {
     said: Vec<String>,
     maybe: Vec<String>,
     several: bool,
+    /// For a list, how the body has it: the items are those of `said`.
+    list: Option<String>,
 }
 
 /// Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
@@ -295,7 +299,7 @@ pub fn conform_http<Port: ConformancePort>(
     let mut ran: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     // Of which a call that the model runs is refused for a value of the service's own.
     let mut denied: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
-    let (mut runs, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize);
+    let (mut runs, mut lists, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize, 0_usize);
     let mut at_clock: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     for (n, line) in lines {
         let (kind, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -317,8 +321,9 @@ pub fn conform_http<Port: ConformancePort>(
             "N" => case.several = true,
             "M" => case.maybe.push(rest.to_string()),
             "A" => case.said.push(rest.to_string()),
-            "C" | "X" => {
-                let case = ::core::mem::take(&mut case);
+            "C" | "X" | "G" => {
+                let mut case = ::core::mem::take(&mut case);
+                case.list = Some(rest.to_string()).filter(|_| kind == "G");
                 if faults.contains_key(&case.api) {
                     continue;
                 }
@@ -334,7 +339,11 @@ pub fn conform_http<Port: ConformancePort>(
                         *unwritten.entry(case.api).or_insert(0) += 1;
                     }
                     Err(why) => {
-                        let body = case.body.as_ref().map_or(String::new(), |b| format!(" with {b}"));
+                        let mut body = case.body.as_ref().map_or(String::new(), |b| format!(" with {b}"));
+                        if case.list.is_some() && !case.left.is_empty() {
+                            let left: Vec<String> = case.left.iter().map(|(name, value)| format!("{name} {value}")).collect();
+                            body = format!(" for {} in `request.left`", left.join(", "));
+                        }
                         let said = conf_http_times(&format!("{}{body}", case.path), conf_http_now());
                         let fault = format!("{fault}{}: {} {said} {why} (case at line {})", case.api, case.method, n + 1);
                         // One line, whatever the service says.
@@ -354,6 +363,8 @@ pub fn conform_http<Port: ConformancePort>(
                             callerless += 1;
                         } else if answer.is_some() {
                             refused += 1;
+                        } else if case.list.is_some() {
+                            lists += 1;
                         } else {
                             ran.insert(of);
                             runs += 1;
@@ -376,7 +387,8 @@ pub fn conform_http<Port: ConformancePort>(
     if called.is_empty() {
         return Ok("{unwritten}no request reaches a written use case: finish `send`, and the functions of the use cases".to_string());
     }
-    let mut line = format!("{ok}{runs} calls that run, {refused} refused and {callerless} without a caller, through {} APIs", called.len());
+    let asked = if lists == 0 { String::new() } else { format!(", {lists} for a list") };
+    let mut line = format!("{ok}{runs} calls that run{asked}, {refused} refused and {callerless} without a caller, through {} APIs", called.len());
     if !at_clock.is_empty() {
         line.push_str(&format!("; not sent, since SETS_CLOCK is false: {}", each(&at_clock)));
     }
@@ -450,7 +462,16 @@ fn conf_http_case<Port: ConformancePort>(
             return unchanged().map(|()| false);
         }
         if !(200..300).contains(&is) {
-            return Err(format!("is answered {is}{said}, and the model runs the call"));
+            return Err(match &case.list {
+                Some(_) => format!("is answered {is}{said}, and the model lists {} rows: 200", case.said.len()),
+                None => format!("is answered {is}{said}, and the model runs the call"),
+            });
+        }
+        if let Some(how) = &case.list {
+            unchanged()?;
+            return conf_http_list(&before, &case.said, how, &response.body)
+                .map(|()| true)
+                .map_err(|why| format!("is answered {is}, but {why}"));
         }
         let want: Vec<String> = case.after.iter().map(|line| conf_http_times(line, now)).collect();
         return match conf_http_rows(&after, &want)? {
@@ -502,6 +523,106 @@ fn conf_http_body(before: &StoreSnapshot, after: &StoreSnapshot, said: &[String]
         }
     }
     Ok(())
+}
+
+/// Compares the list that `body` holds with the items that the model says, a line of `said` for
+/// each. `how` has whether they come in an order, whether the list has pages, and the member of
+/// the body that holds it: `ordered page items`, with `*` for its one array.
+fn conf_http_list(rows: &StoreSnapshot, said: &[String], how: &str, body: &str) -> Result<(), String> {
+    let mut words = how.splitn(3, ' ');
+    let mut word = || words.next().unwrap_or_default();
+    let (ordered, pages, member) = (word() == "ordered", word() == "page", word());
+    let mut items = conf_http_items(body, member)?;
+    let differs = |line: &str, item: &str| {
+        let words: Vec<&str> = line.split(' ').collect();
+        match conf_http_members(item) {
+            Some(members) => conf_http_of(rows, rows, &words, &members),
+            None => Ok(Some("it is no JSON object".to_string())),
+        }
+    };
+    let name = |line: &str| line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    let counts = format!("its list has {} items, and the model has {}", items.len(), said.len());
+    let short = if pages { ". The first page has to hold up to 10 rows: where it is smaller, let `send` ask for more" } else { "" };
+    if ordered {
+        for (i, line) in said.iter().enumerate() {
+            let Some(item) = items.get(i) else {
+                return Err(format!("{counts}: {} is missing{short}", name(line)));
+            };
+            if let Some(why) = differs(line, item)? {
+                let counts = if items.len() == said.len() { String::new() } else { format!("; {counts}") };
+                return Err(format!("item {} of its list is not {}: {why}{counts}", i + 1, name(line)));
+            }
+        }
+    } else {
+        for line in said {
+            let mut at = None;
+            for (i, item) in items.iter().enumerate() {
+                if at.is_none() && differs(line, item)?.is_none() {
+                    at = Some(i);
+                }
+            }
+            let Some(at) = at else {
+                return Err(format!("no item of its list is {}; {counts}{short}", name(line)));
+            };
+            items.remove(at);
+        }
+    }
+    let more = if ordered { items.get(said.len()) } else { items.first() };
+    match more {
+        Some(item) => Err(format!("{counts}: {} is too many", item.chars().take(300).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
+/// The items of the list that `body` is, or that is its member `member`: with `*`, its one array.
+fn conf_http_items<'b>(body: &'b str, member: &str) -> Result<Vec<&'b str>, String> {
+    let body = body.trim();
+    if body.starts_with('[') && member == "*" {
+        return conf_http_each(body).ok_or_else(|| "the body is no JSON".to_string());
+    }
+    let mut rest = body.strip_prefix('{').ok_or_else(|| "the body has no list: it is no JSON object".to_string())?.trim_start();
+    let mut lists = Vec::new();
+    // The members one by one, for the text of each array as it is.
+    while let Some((name, after)) = conf_http_text(rest) {
+        let value = after.trim_start().strip_prefix(':').map(|v| v.trim_start());
+        let Some(value) = value else { break };
+        let end = if value.starts_with('"') {
+            conf_http_text(value).map(|(_, after)| value.len() - after.len())
+        } else {
+            conf_http_end(value)
+        };
+        let Some(end) = end else { break };
+        if value.starts_with('[') && (member == "*" || member == name) {
+            lists.push(&value[..end]);
+        }
+        rest = value[end..].trim_start().trim_start_matches(',').trim_start();
+    }
+    match (lists.as_slice(), member) {
+        ([one], _) => conf_http_each(one).ok_or_else(|| "the body is no JSON".to_string()),
+        ([], "*") => Err("the body has no list".to_string()),
+        ([], _) => Err(format!("the body has no list `{member}`")),
+        _ => Err("the body has several lists: name the one with a List(..) of the item in the response DTO".to_string()),
+    }
+}
+
+/// The items of the array that `from` is.
+fn conf_http_each(from: &str) -> Option<Vec<&str>> {
+    let mut rest = from.strip_prefix('[')?.trim_start();
+    let mut items = Vec::new();
+    while !rest.starts_with(']') {
+        let end = match conf_http_text(rest) {
+            Some((_, after)) => rest.len() - after.len(),
+            None => conf_http_end(rest)?,
+        };
+        items.push(rest[..end].trim());
+        rest = rest[end..].trim_start();
+        rest = match rest.strip_prefix(',') {
+            Some(after) => after.trim_start(),
+            None if rest.starts_with(']') => rest,
+            None => return None,
+        };
+    }
+    Some(items)
 }
 
 /// Compares the members that one line ties to the columns of a row: `Order 101 total=2s note=3s?`

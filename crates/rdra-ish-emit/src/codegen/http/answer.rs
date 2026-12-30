@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use rdra_ish_core::SemanticModel;
 
-use super::super::api_ir::{ApiBoundaryModel, ApiDecl};
+use super::super::api_ir::{ApiBoundaryModel, ApiDecl, DtoField};
 use super::super::ir::{
     DomainModel, Field, FieldType, FnDecl, OutKind, PortDecl, PortEntity, Scalar,
 };
@@ -65,12 +65,7 @@ pub(super) fn said(
             left.push(format!("{}.{}", dto.id, of_dto.wire));
             continue;
         };
-        let kind = match field.wire {
-            Scalar::Int | Scalar::Bool => "n",
-            _ => "s",
-        };
-        let null = if of_dto.nullable { "?" } else { "" };
-        let text = format!("{}={at}{kind}{null}", of_dto.wire);
+        let text = spelled(field, at);
         match out.iter_mut().find(|s| s.entity == e.entity) {
             Some(said) => said.fields.push(text),
             None => out.push(Said {
@@ -84,9 +79,19 @@ pub(super) fn said(
     (out, left)
 }
 
+/// The field as [`Said::fields`] has it, for the column at `at`.
+pub(super) fn spelled(field: &DtoField, at: usize) -> String {
+    let kind = match field.wire {
+        Scalar::Int | Scalar::Bool => "n",
+        _ => "s",
+    };
+    let null = if field.field.nullable { "?" } else { "" };
+    format!("{}={at}{kind}{null}", field.field.wire)
+}
+
 /// Whether a field holds the value of `column` as it is: the model compares no types where it ties
 /// the two, and a service then translates.
-fn alike(domain: &DomainModel, field: &Field, column: &Field) -> bool {
+pub(super) fn alike(domain: &DomainModel, field: &Field, column: &Field) -> bool {
     let values = |name: &str| {
         let of = domain.enums.iter().find(|e| e.name == *name);
         of.into_iter()

@@ -4,12 +4,18 @@
 //! The rows of a read are made for it. One row meets everything the read asks for. Others differ
 //! from it in one column each: another tenant, the edges of a range, a null, a deleted row. The rest
 //! differ in the columns of the sort, with nulls and ties, so that a page begins at each of them.
+//!
+//! The HTTP check (`codegen::http`) asks a handler for the same list, on rows made the same way
+//! ([`listed`]).
 
 pub(in super::super) mod print;
 
 use std::cmp::Ordering;
 
-use rdra_ish_core::model::{Aggregate, CmpRhs, EffectValue, EntityCondition, Number, Page};
+use rdra_ish_core::model::{
+    Aggregate, CheckExpr, CmpRhs, ComparisonProp, EffectValue, EntityCondition, Number, OrderKey,
+    Page,
+};
 
 use super::super::ir::{DomainModel, Field, FieldType, Limit, Scalar};
 use super::super::limit::LARGEST_INT;
@@ -24,6 +30,15 @@ const MOST_SORTED: usize = 27;
 
 /// The most rows tried for one that meets the conditions.
 const MOST_TRIED: usize = 20_000;
+
+/// The most rows tried for one that the rules of the model allow, in place of one they forbid.
+const MOST_MENDED: usize = 4_096;
+
+/// The most rows that meet the conditions of a read and are held to the rules.
+const MOST_BASES: usize = 64;
+
+/// The most rows of a list that a handler is asked for: they have to be on its first page.
+pub(in super::super) const MOST_LISTED: usize = 10;
 
 /// The number of rows of a page that holds them all.
 const ALL: usize = 100;
@@ -102,7 +117,7 @@ pub(super) enum Want {
 }
 
 /// A row of the entity: a text per column, as the traces spell it.
-type Row = Vec<String>;
+pub(in super::super) type Row = Vec<String>;
 
 /// The case of `read`, or `None` where no row can be made for it.
 pub(super) fn case(
@@ -120,6 +135,8 @@ pub(super) fn case(
         fields,
         columns,
         asks: &read.asks,
+        rules: None,
+        nulls: Vec::new(),
     };
     let base = plan.base()?;
     let near = plan.near(&base);
@@ -143,6 +160,206 @@ fn stored_columns(domain: &DomainModel, fields: &[Field]) -> Option<Vec<Field>> 
         .collect()
 }
 
+/// What the model says of each row of an entity by itself.
+pub(in super::super) enum RowRule<'m> {
+    /// Every condition holds.
+    Required(&'m [EntityCondition]),
+    /// Not all of them hold.
+    Forbidden(&'m [EntityCondition]),
+    /// At most one of them holds.
+    Exclusive(&'m [EntityCondition]),
+    /// Where the first all hold, the second do.
+    Implied(&'m [EntityCondition], &'m [EntityCondition]),
+    Check(&'m CheckExpr),
+}
+
+impl RowRule<'_> {
+    fn conditions(&self) -> impl Iterator<Item = &EntityCondition> {
+        let (a, b): (&[EntityCondition], &[EntityCondition]) = match self {
+            RowRule::Required(all) | RowRule::Forbidden(all) | RowRule::Exclusive(all) => {
+                (all, &[])
+            }
+            RowRule::Implied(when, then) => (when, then),
+            RowRule::Check(_) => (&[], &[]),
+        };
+        a.iter().chain(b)
+    }
+
+    fn comparisons(&self) -> Vec<&ComparisonProp> {
+        let of_check = match self {
+            RowRule::Check(expr) => expr.comparisons(),
+            _ => Vec::new(),
+        };
+        let of_rows = self.conditions().filter_map(|c| match c {
+            EntityCondition::Comparison(p) => Some(p),
+            EntityCondition::Equals { .. } => None,
+        });
+        of_rows.chain(of_check).collect()
+    }
+
+    /// Whether the row alone decides it.
+    pub fn reads_no_clock(&self) -> bool {
+        self.comparisons().iter().all(|c| c.rhs != CmpRhs::Now)
+    }
+
+    fn columns(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.conditions().map(|c| c.column().to_string()).collect();
+        for c in self.comparisons() {
+            out.push(c.lhs_column.clone());
+            if let CmpRhs::Column(other) = &c.rhs {
+                out.push(other.clone());
+            }
+        }
+        out
+    }
+
+    fn allows(&self, domain: &DomainModel, fields: &[Field], row: &Row) -> bool {
+        let holds = |c: &EntityCondition| computed::meets(domain, fields, row, c);
+        match self {
+            RowRule::Required(all) => all.iter().all(holds),
+            RowRule::Forbidden(all) => !all.iter().all(holds),
+            RowRule::Exclusive(all) => all.iter().filter(|c| holds(c)).count() <= 1,
+            RowRule::Implied(when, then) => !when.iter().all(holds) || then.iter().all(holds),
+            RowRule::Check(expr) => computed::passes(domain, fields, row, expr),
+        }
+    }
+}
+
+/// A list that a handler is asked for, and the rows it reads.
+pub(in super::super) struct Listed {
+    /// In the reverse of the order they are read in, which a scan of the store keeps.
+    pub rows: Vec<Row>,
+    pub requests: Vec<Listing>,
+    /// What a handler may leave out and still answer each request.
+    pub untold: Vec<String>,
+}
+
+/// One request for a list.
+pub(in super::super) struct Listing {
+    /// The value of each column of `Asks::equal`.
+    pub equal: Vec<String>,
+    /// The places in [`Listed::rows`] of what it lists, in the order of the read.
+    pub found: Vec<usize>,
+}
+
+/// The rows of `entity` for a list that `asks` describes, each one that `rules` allow, or `None`
+/// where none meets both. The database of the service is not known here, so nothing hangs on where
+/// it sorts a null or the values of an enum. `marker` is the column of a deleted row, which the
+/// stores hold none of, and `links` are those that name another row of `entity`: null where that
+/// may be.
+pub(in super::super) fn listed(
+    domain: &DomainModel,
+    entity: &str,
+    asks: &Asks,
+    rules: &[RowRule<'_>],
+    marker: Option<&str>,
+    links: &[String],
+) -> Option<Listed> {
+    let fields = &domain.flat_row(entity).1[..];
+    let mut plan = Plan {
+        domain,
+        dialect: Dialect::Postgres,
+        table: None,
+        fields,
+        columns: stored_columns(domain, fields)?,
+        asks,
+        rules: Some(rules),
+        nulls: Vec::new(),
+    };
+    let read = plan.filters();
+    let nulls = (0..fields.len()).filter(|at| {
+        links.contains(&fields[*at].wire) && fields[*at].nullable && !read.contains(at)
+    });
+    plan.nulls = nulls.collect();
+    let base = plan.base()?;
+    let near = plan.near(&base);
+    let asked = plan.asked(&base, &near)?;
+    if !plan.reads(&base, &asked) {
+        return None;
+    }
+    // The last ones sort like others: they have a place among the few that a page holds.
+    let mut sorted = plan.sorted(&base, &asked);
+    let last = sorted.split_off(sorted.len().min(MOST_LISTED - 4));
+    let sorted = sorted.into_iter().chain(last.into_iter().rev());
+    let meets = |row: &Row, c| computed::meets(domain, fields, row, c);
+    let live = |row: &Row| {
+        let mut marks = (asks.fixed.iter()).filter(|c| Some(c.column()) == marker);
+        marks.all(|c| meets(row, c))
+    };
+    let mut rows = Vec::new();
+    for likes in near.into_iter().chain(sorted) {
+        let read = rows.iter().filter(|r| plan.reads(r, &asked)).count();
+        likes.into_iter().find(|row| {
+            let listed = asks.fixed.iter().all(|c| meets(row, c));
+            live(row)
+                && !(listed && plan.hangs_on_database(row, &base))
+                && !(read == MOST_LISTED && plan.reads(row, &asked))
+                && plan.add(&mut rows, row, &asked)
+        });
+    }
+    rows.sort_by(|a, b| plan.sort(b, a));
+    let place = |row: &Row| rows.iter().position(|r| r == row).expect("one of them");
+    let others = plan.others(&rows, &asked);
+    let requests: Vec<Listing> = std::iter::once(asked.clone())
+        .chain(others)
+        .map(|asked| Listing {
+            found: plan.found(&rows, &asked).into_iter().map(place).collect(),
+            equal: asked.equal,
+        })
+        .filter(|listing| listing.found.len() <= MOST_LISTED)
+        .collect();
+    Some(Listed {
+        untold: plan.untold(&rows, &requests, &asked),
+        rows,
+        requests,
+    })
+}
+
+/// The row of `entity` that has `key`, the `n`-th of those that rows of a list belong to: null
+/// where it may be, and `first` gives the value a column starts with.
+pub(in super::super) fn parent(
+    domain: &DomainModel,
+    entity: &str,
+    key: &[(String, String)],
+    rules: &[RowRule<'_>],
+    first: &dyn Fn(&str) -> Option<String>,
+    n: usize,
+) -> Option<Row> {
+    let fields = &domain.flat_row(entity).1[..];
+    let names: Vec<String> = key.iter().map(|(name, _)| name.clone()).collect();
+    let asks = Asks {
+        equal: names.clone(),
+        fixed: Vec::new(),
+        range: None,
+        order: Vec::new(),
+        page: None,
+        aggregate: None,
+        key: names,
+        uniques: Vec::new(),
+    };
+    let plan = Plan {
+        domain,
+        dialect: Dialect::Postgres,
+        table: None,
+        fields,
+        columns: stored_columns(domain, fields)?,
+        asks: &asks,
+        rules: Some(rules),
+        nulls: Vec::new(),
+    };
+    let row = (plan.columns.iter().enumerate()).map(|(at, column)| {
+        let given = key.iter().find(|(name, _)| *name == column.wire);
+        match given {
+            Some((_, text)) => text.clone(),
+            None if column.nullable => NULL.to_string(),
+            None => (plan.few(at))
+                .and_then(|few| first(&column.wire).filter(|v| few.contains(v)))
+                .unwrap_or_else(|| plan.value(at, n)),
+        }
+    });
+    plan.computed(row.collect())
+}
+
 /// The values a call reads by: one per column of `Asks::equal`, and the range.
 #[derive(Clone)]
 struct Asked {
@@ -159,6 +376,11 @@ struct Plan<'a> {
     /// The same with the type that is stored: an id's own.
     columns: Vec<Field>,
     asks: &'a Asks,
+    /// What holds of every row where a handler reads them, which may refuse one that breaks it. The
+    /// times are of whole seconds then.
+    rules: Option<&'a [RowRule<'a>]>,
+    /// Columns that hold null in every row.
+    nulls: Vec<usize>,
 }
 
 impl Plan<'_> {
@@ -279,6 +501,10 @@ impl Plan<'_> {
                 )
             }
             FieldType::Scalar(Scalar::DateTime) => match k {
+                0 if self.rules.is_some() => "2026-01-09T23:59:59Z".to_string(),
+                _ if self.rules.is_some() => {
+                    format!("2026-01-10T00:{:02}:{:02}Z", (k - 1) / 60, (k - 1) % 60)
+                }
                 0 => "2026-01-09T23:59:59.5Z".to_string(),
                 1 => "2026-01-10T00:00:00Z".to_string(),
                 2 => "2026-01-10T00:00:00.5Z".to_string(),
@@ -343,12 +569,64 @@ impl Plan<'_> {
     }
 
     /// With the values the database computes, or `None` where it refuses one.
-    fn computed(&self, row: Row) -> Option<Row> {
+    fn taken(&self, mut row: Row) -> Option<Row> {
+        for at in &self.nulls {
+            row[*at] = NULL.to_string();
+        }
         let row = computed::compute(self.domain, self.fields, row)?;
         let taken = |(c, v): (&Field, &String)| {
             v == NULL || c.limit.as_ref().is_none_or(|limit| limit.takes(v))
         };
         self.columns.iter().zip(&row).all(taken).then_some(row)
+    }
+
+    /// [`Self::taken`], with other values in the columns that no call reads by where a rule
+    /// forbids the row.
+    fn computed(&self, row: Row) -> Option<Row> {
+        self.taken(row).and_then(|row| self.ruled(row))
+    }
+
+    /// `row`, or one like it that every rule allows: another value in the columns of the rules,
+    /// one of the sort last. `None` where none of those tried is allowed.
+    fn ruled(&self, row: Row) -> Option<Row> {
+        let rules = self.rules.unwrap_or_default();
+        let allowed = |row: &Row| {
+            let mut rules = rules.iter();
+            rules.all(|rule| rule.allows(self.domain, self.fields, row))
+        };
+        if allowed(&row) {
+            return Some(row);
+        }
+        let filters = self.filters();
+        let named: Vec<String> = rules.iter().flat_map(RowRule::columns).collect();
+        let mut free = self.sources(named.iter());
+        free.retain(|at| !self.is_key(*at) && !filters.contains(at));
+        let sorts = |at: &usize| {
+            let name = &self.columns[*at].wire;
+            self.asks.order.iter().any(|k| k.column == *name)
+        };
+        // A null, or a value in its place, before a state.
+        free.sort_by_key(|at| (sorts(at), !self.columns[*at].nullable));
+        let values = free.iter().map(|at| {
+            let null = self.columns[*at].nullable.then(|| NULL.to_string());
+            let others = (self.few(*at)).unwrap_or_else(|| {
+                let own = |k| self.value(*at, k);
+                (0..4).map(own).collect()
+            });
+            let mut values = vec![row[*at].clone()];
+            values.extend(null.into_iter().chain(others));
+            values
+        });
+        let values: Vec<Vec<String>> = values.collect();
+        let total = (values.iter()).fold(1usize, |n, v| n.saturating_mul(v.len()));
+        (1..total.min(MOST_MENDED)).find_map(|mut n| {
+            let mut row = row.clone();
+            for (at, values) in free.iter().zip(&values) {
+                row[*at].clone_from(&values[n % values.len()]);
+                n /= values.len();
+            }
+            self.taken(row).filter(allowed)
+        })
     }
 
     /// The values to try in a column that says which rows the read is of.
@@ -391,14 +669,14 @@ impl Plan<'_> {
             .map(|c| self.at(c))
             .collect();
         let held = |row: &Row| {
-            let row = self.computed(row.clone())?;
+            let row = self.taken(row.clone())?;
             given.iter().all(|at| row[*at] != NULL).then_some(row)
         };
         let good = |row: &Row| {
             let meets = |row: &Row, c| computed::meets(self.domain, self.fields, row, c);
             held(row).filter(|row| asks.fixed.iter().all(|c| meets(row, c)))
         };
-        let any = held(&row);
+        let any = held(&row).and_then(|row| self.ruled(row));
         let at = self.filters();
         // From the middle one, so that a range has rows on both sides.
         let values = at.iter().map(|at| {
@@ -409,16 +687,17 @@ impl Plan<'_> {
         });
         let values: Vec<Vec<String>> = values.collect();
         // The row as it is, then every other, the first column first.
-        let first = good(&row);
+        let first = good(&row).and_then(|row| self.ruled(row));
         let total = (values.iter()).fold(1usize, |n, v| n.saturating_mul(v.len()));
         let found = first.or_else(|| {
-            (0..total.min(MOST_TRIED)).find_map(|mut n| {
+            let met = (0..total.min(MOST_TRIED)).filter_map(|mut n| {
                 for (at, values) in at.iter().zip(&values) {
                     row[*at] = values[n % values.len()].clone();
                     n /= values.len();
                 }
                 good(&row)
-            })
+            });
+            met.take(MOST_BASES).find_map(|row| self.ruled(row))
         });
         found.or(any)
     }
@@ -522,6 +801,12 @@ impl Plan<'_> {
                         .chain(few.unwrap_or(others.to_vec()))
                         .collect()
                 };
+                let is_enum = matches!(self.columns[at].ty, FieldType::Enum(_));
+                let mut values = values;
+                if self.rules.is_some() {
+                    // As `hangs_on_database` leaves the others out.
+                    values.retain(|v| *v == base[at] || *v != NULL && !is_enum);
+                }
                 (at, values.into_iter().take(3).collect::<Vec<_>>())
             })
             .filter(|(_, values)| !values.is_empty())
@@ -679,6 +964,63 @@ impl Plan<'_> {
             }
         });
         each.fold(Ordering::Equal, Ordering::then)
+    }
+
+    /// Whether the place of `row` in the list may differ between databases: by a null or an enum in
+    /// the sort, but for the one value that `base` has too.
+    fn hangs_on_database(&self, row: &Row, base: &Row) -> bool {
+        self.asks.order.iter().any(|k| {
+            let at = self.at(&k.column);
+            let open = row[at] == NULL || matches!(self.columns[at].ty, FieldType::Enum(_));
+            open && row[at] != base[at]
+        })
+    }
+
+    /// What no answer of `requests` hangs on: a key of the sort, or a condition.
+    fn untold(&self, rows: &[Row], requests: &[Listing], asked: &Asked) -> Vec<String> {
+        let asks = self.asks;
+        let mut out = Vec::new();
+        for (i, key) in asks.order.iter().enumerate() {
+            let same = |a: &Row, b: &Row, k: &OrderKey| {
+                let at = self.at(&k.column);
+                a[at] == b[at]
+                    || a[at] != NULL && b[at] != NULL && {
+                        self.compare(at, &a[at], &b[at]).is_eq()
+                    }
+            };
+            let told = requests.iter().any(|listing| {
+                let pairs = listing.found.windows(2).map(|p| (&rows[p[0]], &rows[p[1]]));
+                let mut pairs = pairs.filter(|(a, b)| !same(a, b, key));
+                pairs.any(|(a, b)| asks.order[..i].iter().all(|k| same(a, b, k)))
+            });
+            if !told {
+                out.push(format!("the sort by {}", key.column));
+            }
+        }
+        let equal = |row: &Row, i: usize| {
+            let at = self.at(&asks.equal[i]);
+            row[at] != NULL && self.compare(at, &row[at], &asked.equal[i]).is_eq()
+        };
+        let fixed =
+            |row: &Row, i: usize| computed::meets(self.domain, self.fields, row, &asks.fixed[i]);
+        // Whether a row breaks one of them alone.
+        let told = |at: usize, of_equal: bool| {
+            rows.iter().any(|row| {
+                (0..asks.equal.len()).all(|i| equal(row, i) != (of_equal && i == at))
+                    && (0..asks.fixed.len()).all(|i| fixed(row, i) == (of_equal || i != at))
+            })
+        };
+        for (i, column) in asks.equal.iter().enumerate() {
+            if !told(i, true) {
+                out.push(format!("the filter by {column}"));
+            }
+        }
+        for (i, condition) in asks.fixed.iter().enumerate() {
+            if !told(i, false) {
+                out.push(format!("the condition on {}", condition.column()));
+            }
+        }
+        out
     }
 
     /// Whether the read is of `row` when it is called with `asked`.

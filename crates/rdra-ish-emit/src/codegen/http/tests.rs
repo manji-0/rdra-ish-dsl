@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use rdra_ish_core::build_model;
+use rdra_ish_core::model::{Api, Dto, DtoMapping, NodeRef, Query, RelKind};
 use rdra_ish_syntax::parse;
 
 use super::super::{generate_all, Ceilings, CheckRun, CheckStatus, Generated, Lang, Options};
@@ -54,10 +55,8 @@ fn case_with<'t>(text: &'t str, with: &str, answer: &str) -> &'t str {
     found.unwrap_or_else(|| panic!("no case has {with} and {answer}: {text}"))
 }
 
-/// Every call of the traces is one that [`Machine`] explains, over every `samples.txt` root and
-/// codegen fixture: what the check expects of a service is what the model says.
-#[test]
-fn the_functions_explain_every_call_of_the_traces() {
+/// Every `samples.txt` root and codegen fixture.
+fn every_model() -> Vec<PathBuf> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let samples = std::fs::read_to_string(repo.join("samples.txt")).unwrap();
     let mut roots: Vec<PathBuf> = (samples.lines().map(str::trim))
@@ -75,6 +74,14 @@ fn the_functions_explain_every_call_of_the_traces() {
             }
         }
     }
+    roots
+}
+
+/// Every call of the traces is one that [`Machine`] explains, over every `samples.txt` root and
+/// codegen fixture: what the check expects of a service is what the model says.
+#[test]
+fn the_functions_explain_every_call_of_the_traces() {
+    let roots = every_model();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let explain = || {
         let mut explained = 0;
@@ -662,4 +669,280 @@ fn a_store_has_room_for_unlike_numbers() {
         .collect();
     let unlike = |q: &Vec<i64>| q.len() > 1 && q[0] > 1 && q[1..].iter().all(|n| *n != q[0]);
     assert!(orders.iter().any(unlike), "{orders:?}");
+}
+
+const LISTS: &str = r#"
+actor Member "Member"
+entity Account "Account" {
+  id: String @pk
+  email: String(254) @unique @format(email)
+}
+entity Shop "Shop" {
+  id: Int @pk
+  owner_id: String
+  state: Enum(open, shut) @default(open)
+}
+entity Order "Order" {
+  id: Int @pk
+  account_id: String
+  shop_id: Int
+  status: Enum(pending, paid, dropped) @default(pending)
+  total: Int @range(0..1000)
+  placed: DateTime
+  paid_at: DateTime @null
+}
+relate(Shop, Account, N:1).key(owner_id)
+relate(Order, Account, N:1).key(account_id)
+relate(Order, Shop, N:1).key(shop_id)
+invariant(Order).when(status == paid).then(paid_at == present)
+invariant(Order).when(status in (pending, dropped)).then(paid_at == null)
+usecase Register "Register"
+usecase Open "Open"
+usecase Place "Place"
+usecase View "View"
+performs(Member, Register)
+performs(Member, Open)
+performs(Member, Place)
+performs(Member, View)
+creates(Register, Account)
+creates(Open, Shop)
+creates(Place, Order)
+dto OrderView "Order" { id: Int  status: Enum(pending, paid, dropped)  total: Int  paid_at: DateTime @null  shop: String }
+maps_field(OrderView.id, Order.id)
+maps_field(OrderView.status, Order.status)
+maps_field(OrderView.total, Order.total)
+maps_field(OrderView.paid_at, Order.paid_at)
+api PlaceApi "Place" method POST path "/orders"
+invokes(Place, PlaceApi)
+api ViewApi "View" method GET path "/shops/{shop_id}/orders" auth bearer
+maps_field(ViewApi.shop_id, Shop.id)
+response(ViewApi, OrderView)
+invokes(View, ViewApi)
+"#;
+
+/// The rows of a case, its items, and how it ends.
+fn listed(text: &str) -> Vec<(Vec<&str>, Vec<&str>, &str)> {
+    let cases = text
+        .split("\nH ")
+        .skip(1)
+        .filter(|c| c.starts_with("ViewApi "));
+    cases
+        .map(|case| {
+            let with = |mark: &str| case.lines().filter_map(|l| l.strip_prefix(mark)).collect();
+            (
+                with("R "),
+                with("A "),
+                case.trim_end().lines().last().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_declared_read_is_asked_of_the_handler() {
+    let read = "reads(View, Order).by(account_id, shop_id).where(status != dropped).order(placed.desc).page(cursor)\n";
+    let cases = cases_from(&format!("{LISTS}{read}"));
+    assert_eq!(cases.lost, Vec::<String>::new());
+    let text = &cases.text;
+    let lists = listed(text);
+    // On no rows, by the values that find most, without a caller, and by another of each value.
+    let ends: Vec<&str> = lists.iter().map(|(_, _, end)| *end).collect();
+    let list = "G ordered page *";
+    assert_eq!(ends, [list, list, "X caller", list, list], "{text}");
+    assert_eq!((cases.lists, cases.callerless), (4, 1));
+    assert!(lists[0].1.is_empty(), "{text}");
+    let (rows, items, _) = &lists[1];
+    assert!((5..=10).contains(&items.len()), "{text}");
+    for item in items {
+        assert!(
+            item.ends_with(" id=0n status=3s total=4n paid_at=6s?"),
+            "{item}"
+        );
+    }
+    let orders: Vec<Vec<&str>> = (rows.iter())
+        .filter_map(|r| r.strip_prefix("Order ").map(|r| r.split(' ').collect()))
+        .collect();
+    let ids = |entity: &str| -> Vec<&str> {
+        (rows.iter().filter_map(|r| r.strip_prefix(entity)))
+            .map(|r| r.split(' ').next().unwrap())
+            .collect()
+    };
+    let [accounts, shops] = ["Account ", "Shop "].map(ids);
+    for order in &orders {
+        // No handler refuses a row for a rule, or for a parent that is not there.
+        assert_eq!(order[3] == "paid", order[6] != "~", "{order:?}");
+        assert!(
+            accounts.contains(&order[1]) && shops.contains(&order[2]),
+            "{order:?}"
+        );
+    }
+    assert!(orders.iter().any(|o| o[3] == "dropped"), "{orders:?}");
+    // A rule changes the time paid, and leaves the states apart.
+    for status in ["pending", "paid"] {
+        assert!(orders.iter().any(|o| o[3] == status), "{orders:?}");
+    }
+    // By the time from the last on, and those of one time by the key from the last on.
+    let sorts: Vec<(&str, i64)> = (items.iter())
+        .map(|item| {
+            let id = item.split(' ').nth(1).unwrap();
+            let row = orders.iter().find(|o| o[0] == id).unwrap();
+            (row[5], id.parse().unwrap())
+        })
+        .collect();
+    assert!(sorts.windows(2).all(|w| w[0] > w[1]), "{sorts:?}");
+    assert!(sorts.windows(2).any(|w| w[0].0 == w[1].0), "{sorts:?}");
+    // The shop is in the path, and the account goes to the service beside it.
+    let case = text.split("\nH ViewApi").nth(2).unwrap();
+    let head: Vec<&str> = case.lines().take(2).collect();
+    assert!(
+        head[0].starts_with(" GET /shops/") && head[0].ends_with("/orders Member"),
+        "{head:?}"
+    );
+    assert!(head[1].starts_with("L account_id "), "{head:?}");
+    assert!(!case.contains("L shop_id"), "{case}");
+    let covers = cases.coverage.join("\n");
+    assert!(covers.contains("OrderView.shop"), "{covers}");
+    assert!(!covers.contains("not told by the rows"), "{covers}");
+}
+
+#[test]
+fn what_no_row_of_a_list_tells_is_named() {
+    // The enum sorts in another order in other databases, and no two items hang on the last key.
+    let cases = cases_from(&format!(
+        "{LISTS}reads(View, Order).by(shop_id).order(status, total)\n"
+    ));
+    let covers = cases.coverage.join("\n");
+    assert!(covers.contains("ViewApi (the sort by status"), "{covers}");
+    assert_eq!(listed(&cases.text)[1].2, "G ordered all *");
+    let cases = cases_from(&format!(
+        "{LISTS}reads(View, Order).by(shop_id).where(total > 5)\n"
+    ));
+    assert_eq!(listed(&cases.text)[1].2, "G any all *");
+}
+
+#[test]
+fn a_list_that_cannot_be_asked_for_says_why() {
+    let why = |from: &str, to: &str, read: &str| {
+        assert!(from.is_empty() || LISTS.contains(from), "{from}");
+        let cases = cases_from(&format!(
+            "{}{read}\n",
+            if from.is_empty() {
+                LISTS.to_string()
+            } else {
+                LISTS.replace(from, to)
+            }
+        ));
+        let of = cases.uncalled.iter().find(|(api, _)| api == "ViewApi");
+        of.unwrap_or_else(|| panic!("{read} is asked: {}", cases.text))
+            .1
+            .clone()
+    };
+    let by = "reads(View, Order).by(shop_id)";
+    let unmapped = why("maps_field(ViewApi.shop_id, Shop.id)\n", "", by);
+    assert_eq!(unmapped, "add maps_field(ViewApi.shop_id, Order.shop_id)");
+    assert!(why("", "", "reads(View, Order)").contains("no reads line says which rows"));
+    assert!(why("", "", "reads(View, Order).by(id)").contains("one Order by its key"));
+    assert!(why("", "", &format!("{by}.count()")).contains(".count()"));
+    assert!(why("", "", &format!("{by}.range(placed)")).contains(".range"));
+    assert!(why("", "", "reads(View, Order).by(account_id)").contains("no .by of the column"));
+    assert_eq!(
+        why("response(ViewApi, OrderView)\n", "", by),
+        "the model has no response for it"
+    );
+    let none = why(
+        "",
+        "",
+        &format!("{by}.where(status == pending, paid_at == present)"),
+    );
+    assert!(none.contains("no row of Order was found"), "{none}");
+}
+
+#[test]
+fn a_list_of_the_response_names_its_member() {
+    let list = LISTS.replace(
+        "response(ViewApi, OrderView)",
+        "dto OrderPage \"Page\" { orders: List(OrderView)  notes: List(Note) }\ndto Note \"Note\" { text: String }\nresponse(ViewApi, OrderPage)",
+    );
+    let cases = cases_from(&format!("{list}reads(ViewApi, Order).by(shop_id)\n"));
+    assert_eq!(
+        listed(&cases.text)[1].2,
+        "G any all orders",
+        "{:?}",
+        cases.uncalled
+    );
+}
+
+/// Gives an API to each declared read of rows, whose response has every column of the entity.
+fn list_every_read(model: &mut SemanticModel) -> usize {
+    let reads: Vec<Query> = (model.queries.iter())
+        .filter(|q| q.range.is_none() && q.aggregate.is_none())
+        .filter(|q| !(q.filter.is_empty() && q.fixed.is_empty() && q.order.is_empty()))
+        .cloned()
+        .collect();
+    for (n, read) in reads.iter().enumerate() {
+        let api = model.apis.insert(Api {
+            id: format!("ZzList{n}"),
+            label: String::new(),
+            description: None,
+            method: Some("GET".to_string()),
+            path: Some(format!("/zz/{n}")),
+            idempotency: None,
+            mode: None,
+            auth_scheme: None,
+        });
+        let fields = model.entities[read.entity].columns.clone();
+        let names: Vec<String> = fields.iter().map(|c| c.name.clone()).collect();
+        let dto = model.dtos.insert(Dto {
+            id: format!("ZzItem{n}"),
+            label: String::new(),
+            description: None,
+            fields,
+            lists: Vec::new(),
+        });
+        model
+            .dto_mappings
+            .extend(names.into_iter().map(|name| DtoMapping {
+                dto,
+                field: name.clone(),
+                entity: read.entity,
+                column: name,
+                site: None,
+            }));
+        let mut relation = model.relations[0].clone();
+        relation.kind = RelKind::Response;
+        relation.from = NodeRef::Api(api);
+        relation.to = NodeRef::Dto(dto);
+        model.relations.push(relation);
+        model.queries.push(Query {
+            source: NodeRef::Api(api),
+            ..read.clone()
+        });
+    }
+    reads.len()
+}
+
+/// The rows of a list can be made for the reads that models declare, or it says why not.
+#[test]
+fn every_declared_read_is_asked_or_says_why() {
+    let (mut all, mut left) = (0, Vec::new());
+    for root in every_model() {
+        let Ok(project) = rdra_ish_core::load_project(std::slice::from_ref(&root), None) else {
+            continue;
+        };
+        let mut model = project.model;
+        let reads = list_every_read(&mut model);
+        if reads == 0 {
+            continue;
+        }
+        let Some(cases) = cases_of(&model, 8) else {
+            continue;
+        };
+        all += reads;
+        let of = cases
+            .uncalled
+            .iter()
+            .filter(|(api, _)| api.starts_with("ZzList"));
+        left.extend(of.map(|(api, why)| format!("{} {api}: {why}", root.display())));
+    }
+    assert!(all > 40 && left.len() * 6 < all, "{all}: {left:#?}");
 }
