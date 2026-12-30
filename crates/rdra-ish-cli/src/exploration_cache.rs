@@ -77,6 +77,7 @@ impl Entry {
         if stored.key != self.key {
             return None;
         }
+        cache_dir::used(&self.file);
         let errors = (stored.errors.into_iter())
             .map(|e| Finding::stored_error(e.name, e.message, e.is_deadlock))
             .collect();

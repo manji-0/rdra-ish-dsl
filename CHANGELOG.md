@@ -329,6 +329,9 @@
 
 ### Changed
 
+- `verify` prints a kept result also after an edit was undone, and for a model named by another path or from another
+  directory (not under `--format json`, whose report names the inputs). Each model had one kept result. The 200 results used
+  last are kept, not the 200 newest.
 - The test that `value_tests` writes for a values function starts from rows you can edit, in place of the calls that
   lead to them, and has the call of your function as a comment. Such a test stopped compiling once the function took a
   parameter of its own, and in Rust and Go it took every other test with it. `codegen` does not change the tests you
@@ -419,6 +422,8 @@
 
 ### Fixed
 
+- `verify` checks a model with a `refines(...)` block again when only the model the block names has changed. It printed the
+  kept result, with what the refinement decided before the change.
 - `fmt --write` leaves a file as it was when it cannot write all of the new text, on a full disk for example. It left
   the file cut short. `codegen --init` does the same for an `rdra.toml` it adds to.
 - `verify` prints the violations it found also when z3 fails, then the error of z3. It printed the error alone;

@@ -2881,8 +2881,10 @@ and the exit code are the earlier run's. `--no-cache` checks again.
 `verify` keeps results under the user's cache directory, `$XDG_CACHE_HOME/rdra-ish/verify`,
 never in the project. An entry holds in full, and a run compares in full:
 
-- the path and text of every source file, so an edit of any of them, a comment too, checks again;
-- every option, with the values `rdra.toml` sets, the inputs as given, and the working directory;
+- the path and text of every source file, and of those of the model a `refines(...)` block names, so
+  an edit of any of them, a comment too, checks again, and an edit undone does not;
+- every option, with the values `rdra.toml` sets, and under `--format json`, which prints them, the
+  inputs as given and the working directory;
 - the `rdra-ish` executable, and the z3 of the proof: its file and its version.
 
 These runs always check, and keep nothing:
@@ -2894,7 +2896,7 @@ A result is kept when every check was decided, a violation included. One that a 
 budget, or the time budget left undecided, or that ends in `tool_error`, is not. A rule reported
 `unproved`, or `not decided` on an `escalated:` line, does not count as undecided here, as it
 does not in the result line: fixed limits stop those attempts, and the next run would stop at
-them too. The directory keeps the 200 newest entries.
+them too. The directory keeps the 200 entries used last.
 
 ### JSON output
 

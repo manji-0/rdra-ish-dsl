@@ -205,7 +205,7 @@ pub(super) fn run(
     // A run that writes specs, or that asks for a second engine or the reference, runs.
     let entry = match no_cache || out.is_some() || with_tlc.is_some() || budget.certify {
         true => None,
-        false => kept::Entry::of(program, inputs, (format, &bounds, scope, &budget)),
+        false => kept::Entry::of((program, model), inputs, (format, &bounds, scope, &budget)),
     };
     if let Some(entry) = &entry {
         if let Some(run) = entry.read() {

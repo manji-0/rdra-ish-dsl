@@ -56,7 +56,7 @@ jobs:
     # module is kept under the module, the cfg, the arguments and the TLC
     # (crates/rdra-ish-cli/tests/tlc_memo/mod.rs, scripts/tlc-memo/tlc); the native checker
     # it is compared with always runs. Kani's proofs are kept under the files they read
-    # (`scripts/kani-relevant.sh --digest`). Both rest on that list of inputs being whole, and
+    # and the `kani` job's own text (`scripts/kani-relevant.sh --digest`). Both rest on that list of inputs being whole, and
     # TLC draws its fingerprint function anew on each run, so once a day (`fresh`) a run on
     # main starts from no kept answer, whether or not main moved. Only main's runs keep TLC's.
     runs-on: ubuntu-latest

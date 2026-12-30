@@ -35,7 +35,14 @@ pub(crate) fn write(file: &Path, text: &str) {
 /// checked once from a temporary path is never asked for again.
 const ENTRIES: usize = 200;
 
-/// [`write`]s an entry, then removes the oldest ones of its directory past [`ENTRIES`].
+/// Marks an entry that answered a run as used now, so [`write_entry`] removes it last.
+pub(crate) fn used(file: &Path) {
+    let file = std::fs::File::options().write(true).open(file);
+    let _ = file.and_then(|f| f.set_modified(std::time::SystemTime::now()));
+}
+
+/// [`write`]s an entry, then removes those of its directory past [`ENTRIES`], the ones not
+/// used for the longest time first.
 pub(crate) fn write_entry(file: &Path, text: &str) {
     write(file, text);
     let Some(Ok(dir)) = file.parent().map(std::fs::read_dir) else {

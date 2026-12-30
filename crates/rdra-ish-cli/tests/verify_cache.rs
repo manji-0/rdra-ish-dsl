@@ -131,7 +131,91 @@ fn a_changed_input_checks_again() {
     std::fs::write(&model, format!("{text}\n// a comment\n")).unwrap();
     assert!(!run(&[], &[]), "the source changed");
     std::fs::write(&model, text).unwrap();
-    assert!(!run(&[], &[]), "the edit replaced the entry");
+    assert!(run(&[], &[]), "the edit is undone");
+}
+
+/// Text output names no input, so another spelling of the path from another directory reads
+/// the entry and prints what a run there prints. The JSON report names them, so it does not.
+#[test]
+fn a_model_named_another_way_is_the_same_model() {
+    let dir = scratch("verify_cache_spelling");
+    let (cache, sub) = (dir.join("cache"), dir.join("sub"));
+    let model = project(&dir);
+    let samples = repo().join("samples/formal-verification");
+    std::fs::copy(samples.join("check_unmet.rdra"), &model).unwrap();
+    std::fs::create_dir(&sub).unwrap();
+    let absolute = model.to_str().unwrap();
+    let (first, _) = verify(&["order.rdra", "--no-prove"], &dir, &cache, &[]);
+    for (input, cwd) in [
+        ("./order.rdra", &dir),
+        ("../order.rdra", &sub),
+        (absolute, &sub),
+    ] {
+        let kept = verify(&[input, "--no-prove"], cwd, &cache, &[]);
+        assert_eq!(kept, (first.clone(), true), "{input}");
+        let checked = verify(&[input, "--no-prove", "--no-cache"], cwd, &cache, &[]);
+        assert_eq!(checked, (first.clone(), false), "{input}");
+        let json = [input, "--no-prove", "--format", "json"];
+        assert!(!verify(&json, cwd, &cache, &[]).1, "{input}");
+    }
+}
+
+/// An edit of the model a `refines(...)` block names alone checks again: it may decide checks
+/// of this one.
+#[test]
+fn an_edit_of_the_refined_model_checks_again() {
+    let dir = scratch("verify_cache_refined");
+    let cache = dir.join("cache");
+    let samples = repo().join("samples/formal-verification");
+    for file in ["refines_order.rdra", "refines_order_protocol.rdra"] {
+        std::fs::copy(samples.join(file), dir.join(file)).unwrap();
+    }
+    let args = ["refines_order_protocol.rdra", "--no-prove"];
+    let (first, _) = verify(&args, &dir, &cache, &[]);
+    assert!(first.out.contains("transferred: "), "{first:?}");
+    assert_eq!(verify(&args, &dir, &cache, &[]), (first, true));
+    std::fs::write(dir.join("refines_order.rdra"), "not a model\n").unwrap();
+    let (broken, cached) = verify(&args, &dir, &cache, &[]);
+    assert!(
+        !cached && !broken.out.contains("transferred: "),
+        "{broken:?}"
+    );
+}
+
+/// An entry that answers runs outlives newer ones nobody asks for.
+#[test]
+fn the_entry_used_last_is_kept() {
+    let dir = scratch("verify_cache_eviction");
+    let cache = dir.join("cache");
+    project(&dir);
+    let args = ["order.rdra", "--no-prove"];
+    verify(&args, &dir, &cache, &[]);
+    let [file] = &entries(&cache)[..] else {
+        panic!("one entry");
+    };
+    let set = |file: &Path, secs: u64| {
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        let open = std::fs::File::options().write(true).open(file).unwrap();
+        open.set_modified(time).unwrap();
+    };
+    set(file, 1000);
+    for i in 0..199 {
+        let other = file.with_file_name(format!("other{i}.json"));
+        std::fs::write(&other, "{}").unwrap();
+        set(&other, 500);
+    }
+    assert!(verify(&args, &dir, &cache, &[]).1);
+    verify(
+        &[&args[..], &["--instance-count", "1"]].concat(),
+        &dir,
+        &cache,
+        &[],
+    );
+    assert_eq!(entries(&cache).len(), 200);
+    assert!(
+        verify(&args, &dir, &cache, &[]).1,
+        "the entry in use was removed"
+    );
 }
 
 /// An edit that breaks a rule is found, though the model passed the run before.

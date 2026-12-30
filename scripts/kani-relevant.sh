@@ -3,7 +3,8 @@
 # the Kani harnesses prove, else `false`.
 #
 #   git diff --name-only HEAD^1 HEAD | scripts/kani-relevant.sh
-#   scripts/kani-relevant.sh --digest   a hash of the listed files as HEAD has them: two
+#   scripts/kani-relevant.sh --digest   a hash of the listed files as HEAD has them, of the
+#                                       workflow only what the `kani` job runs: two
 #                                       commits of one digest prove the same (CI's `changes`
 #                                       job skips the proofs of a digest already proved)
 #
@@ -58,11 +59,28 @@ listed() {
   return 1
 }
 
+workflow=.github/workflows/ci.yml
+
+# What the `kani` job runs: the workflow's `env` and `defaults`, and the job's own block.
+kani_job() {
+  git show "HEAD:$workflow" | awk '
+    /^[^ #]/ { top = ($0 ~ /^(env|defaults):/); jobs = ($0 ~ /^jobs:/); job = 0 }
+    jobs && /^  [^ #]/ { job = ($0 ~ /^  kani:/); found += job }
+    top || job
+    END { if (found != 1) { print "kani-relevant.sh: no one `kani` job in the workflow" > "/dev/stderr"; exit 1 } }
+  '
+}
+
 if [[ "${1:-}" == --digest ]]; then
   cd "$(git rev-parse --show-toplevel)"
-  git ls-tree -r HEAD | while IFS= read -r row; do
-    if listed "${row#*$'\t'}"; then printf '%s\n' "$row"; fi
-  done | git hash-object --stdin
+  job=$(kani_job)
+  {
+    git ls-tree -r HEAD | while IFS= read -r row; do
+      path=${row#*$'\t'}
+      if [[ "$path" != "$workflow" ]] && listed "$path"; then printf '%s\n' "$row"; fi
+    done
+    printf '%s\n' "$job"
+  } | git hash-object --stdin
   exit 0
 fi
 
