@@ -211,7 +211,7 @@ impl TypeScript<'_> {
             }
         };
         let mut out = format!(
-            "{TS_TABLE}{}{}{}{}\n/** Everything the database holds. */\nexport type Tx = {{\n{fields}}};\n\nconst empty = (): Tx => ({{\n{empty}}});\n\nconst copy = (tx: Tx): Tx => ({{\n{copy}}});\n",
+            "{TS_TABLE}{}{}{}{}{}\n/** Everything the database holds. */\nexport type Tx = {{\n{fields}}};\n\nconst empty = (): Tx => ({{\n{empty}}});\n\nconst copy = (tx: Tx): Tx => ({{\n{copy}}});\n",
             used(|e| e.numbers, TS_HIGHEST),
             if (service.entities.iter()).any(|e| e.numbers || !cuts(self.domain, e).is_empty()) {
                 TS_MUST
@@ -220,6 +220,7 @@ impl TypeScript<'_> {
             },
             used(|e| e.update, TS_UPDATE),
             used(|e| e.delete, TS_DELETE),
+            used(|e| e.again(), TS_AGAIN),
         );
         for e in &service.entities {
             out.push('\n');
@@ -393,9 +394,10 @@ impl TypeScript<'_> {
                 super::super::ts::finder(&f.wire),
             ));
         }
+        let insert = if e.again() { "insertAgain" } else { "insert" };
         out.push_str(&format!(
             "  all: async () => ok([...t.rows.values()]),\n  insert: {},\n",
-            write("row", format!("insert(t, {key}, row)"))
+            write("row", format!("{insert}(t, {key}, row)"))
         ));
         if e.numbers {
             let id = d_val(&e.port.key.ty);
@@ -576,6 +578,14 @@ const remove = <Row>(t: MemoryTable<Row>, id: unknown, still: (at: Row) => boole
   }
   t.gone.add(text(id));
   return t.rows.delete(text(id));
+};
+"#;
+
+const TS_AGAIN: &str = r#"
+/** Stores a row whose id may be that of a deleted one. */
+const insertAgain = <Row>(t: MemoryTable<Row>, id: unknown, row: Row): boolean => {
+  t.gone.delete(text(id));
+  return insert(t, id, row);
 };
 "#;
 
@@ -891,7 +901,13 @@ impl Rust<'_> {
             ));
         }
         out.push(format!("{rows}        Ok(rows.filter(|_| true))\n"));
-        out.push(format!("{row}{held}        Ok(rows.insert({key}, row))\n"));
+        let again = match e.again() {
+            true => format!("        // The key of a deleted row may name another one.\n        rows.gone.retain(|gone| gone != {key});\n"),
+            false => String::new(),
+        };
+        out.push(format!(
+            "{row}{held}{again}        Ok(rows.insert({key}, row))\n"
+        ));
         if e.numbers {
             let Numbering {
                 first,
@@ -1477,7 +1493,13 @@ impl Go<'_> {
             ));
         }
         out.push(format!("\treturn s.rows.where({any}), nil\n"));
-        out.push(format!("{held}\treturn s.rows.insert({key}, row), nil\n"));
+        let again = match e.again() {
+            true => format!("\t// The key of a deleted row may name another one.\n\tdelete(s.rows.gone, {key})\n"),
+            false => String::new(),
+        };
+        out.push(format!(
+            "{held}{again}\treturn s.rows.insert({key}, row), nil\n"
+        ));
         if e.numbers {
             let id = d(&e.port.key.ty);
             let (number, next) = if counts(self.domain, e) {

@@ -1617,10 +1617,11 @@ impl Cx<'_> {
         let store = super::check_type(self.domain, e);
         let state_param = if e.sum.is_some() { "row" } else { "_" };
         out.push_str(&format!(
-            "struct {store};\n\nimpl @@StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const NUMBERS: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n{same}    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
+            "struct {store};\n\nimpl @@StoreCheck for {store} {{\n    type Row = {row};\n    const ENTITY: &'static str = {};\n    const UPDATE: bool = {};\n    const DELETE: bool = {};\n    const AGAIN: bool = {};\n    const NUMBERS: bool = {};\n    const FINDERS: &'static [&'static str] = &[{}];\n\n    fn rekey(mut row: {row}, key: &{row}) -> {row} {{\n{rekey}        row\n    }}\n\n{same}    fn states() -> {VEC}<&'static str> {{\n        {states}\n    }}\n\n    fn state({state_param}: &{row}) -> &'static str {{\n        {state}\n    }}\n\n",
             string_literal(&e.port.entity),
             e.update,
             e.delete,
+            e.again(),
             e.numbers,
             (e.finders.iter())
                 .map(|f| string_literal(&finder(e, f)))
@@ -1808,6 +1809,8 @@ trait @@StoreCheck {
     const ENTITY: &'static str;
     const UPDATE: bool;
     const DELETE: bool;
+    /// Whether the id of a deleted row may name another one.
+    const AGAIN: bool;
     const NUMBERS: bool;
     const FINDERS: &'static [&'static str];
 
@@ -1920,7 +1923,7 @@ ASYNC fn conf_check_store<D: @TestDb, C: @@StoreCheck>(db: @REF, wrong: &mut @VE
             writes!("delete", true, |tx| C::delete(&mut tx, row, at)AWAIT);
             holds!("after delete", @OPTION::None, row);
             writes!("delete of an absent row", false, |tx| C::delete(&mut tx, row, at)AWAIT);
-            writes!("insert of a deleted row's id", false, |tx| C::insert(&mut tx, row)AWAIT);
+            writes!("insert of a deleted row's id", C::AGAIN, |tx| C::insert(&mut tx, row)AWAIT);
             if C::NUMBERS {
                 writes!("insert of the next id after a delete", true, |tx| match C::number(&mut tx, row)AWAIT {
                     @RESULT::Ok(r) => C::insert(&mut tx, &r)AWAIT,

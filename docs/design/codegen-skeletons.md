@@ -60,6 +60,10 @@ the interleaved traces find.
 - **An inserted id is looked up among the deleted ones twice.** The insert waits for a call that is
   deleting the row of its id, and at `READ COMMITTED` still sees the deleted ids as they were before the
   wait. The second look, a statement of its own, sees the new one.
+- **A key over several columns may name a new row after a delete.** The model creates no row twice, but
+  the traces and `--pbt` take such a key for a fact that may hold again. A store finds run marks and
+  events by the key, so the new row takes the deleted one's. Refusing the key while one is left would
+  refuse it for good, since events are never removed, and the check leaves such a call open.
 - **Skeletons are files you own, one per action or entity.** `codegen --code` writes a file
   where there is none and never touches one that is there. The alternative, marked regions
   inside a generated file, makes every regeneration a merge.

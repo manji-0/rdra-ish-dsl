@@ -474,17 +474,22 @@ impl Sqlc<'_> {
             out.push(wrote(&sql.update));
         }
         if e.delete {
-            let (before, delete) = self.call(
-                "s.q",
-                &sql.delete,
-                &given(&sql.delete, None),
-                "false, ",
-                "\t",
-            );
-            let (_, bury) = self.call("s.q", &sql.bury, &given(&sql.bury, None), "", "\t");
-            out.push(format!(
-                "{before}\tdeleted, err := wrote({delete})\n\tif err != nil || !deleted {{\n\t\treturn false, err\n\t}}\n\terr = {bury}\n\treturn err == nil, err\n"
-            ));
+            out.push(match &sql.bury {
+                None => wrote(&sql.delete),
+                Some(bury) => {
+                    let (before, delete) = self.call(
+                        "s.q",
+                        &sql.delete,
+                        &given(&sql.delete, None),
+                        "false, ",
+                        "\t",
+                    );
+                    let (_, bury) = self.call("s.q", bury, &given(bury, None), "", "\t");
+                    format!(
+                        "{before}\tdeleted, err := wrote({delete})\n\tif err != nil || !deleted {{\n\t\treturn false, err\n\t}}\n\terr = {bury}\n\treturn err == nil, err\n"
+                    )
+                }
+            });
         }
         out.extend(sql.read.iter().map(one));
         if let Some(hold) = &sql.hold {

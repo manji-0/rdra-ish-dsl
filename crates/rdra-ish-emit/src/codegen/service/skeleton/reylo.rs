@@ -667,14 +667,16 @@ impl ReyloStore<'_> {
         }
         if e.delete {
             let delete = self.call(&sql.delete, None, false);
-            let bury = self.call(&sql.bury, None, false);
-            member(
-                "delete",
-                &format!("id{from}"),
-                &format!(
-                    "{{\n    const deleted = wrote({delete});\n    if (deleted) {{\n      {bury};\n    }}\n    return deleted;\n  }}"
-                ),
-            );
+            let deleted = match &sql.bury {
+                None => format!("wrote({delete})"),
+                Some(bury) => {
+                    let bury = self.call(bury, None, false);
+                    format!(
+                        "{{\n    const deleted = wrote({delete});\n    if (deleted) {{\n      {bury};\n    }}\n    return deleted;\n  }}"
+                    )
+                }
+            };
+            member("delete", &format!("id{from}"), &deleted);
         }
         let many = &sql.several;
         for (name, q) in [("loadMany", &many.load), ("readMany", &many.read)] {

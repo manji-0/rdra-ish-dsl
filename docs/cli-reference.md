@@ -1588,6 +1588,12 @@ write a line. What stays unwritten is the open values of each use case.
 
 `codegen --init` sets `"memory"`.
 
+**A deleted row's id.** No new row takes it, but for a key over several columns, which names a fact
+that may hold again: a student enrolls, withdraws, and enrolls again. Under
+`@soft_delete` the row is there still, so its key stays taken. A store finds run marks and events by the
+key: what a split use case began on the deleted row, or an event raised on it, counts for the new one.
+`--code=run` holds each store to the same, also one you wrote.
+
 **In memory.** The rows are gone when the process ends, which fits a prototype and the
 tests of the code that calls the service. A transaction works on a copy of the rows, so one that
 fails leaves nothing. In TypeScript and Go, transactions run one at a time: do not begin one inside

@@ -882,12 +882,20 @@ impl CallRules for Rules<'_, '_> {
     }
 
     fn makes(&self, act: ActId, params: &[u8], pre: &StateSlice, post: &StateSlice) -> bool {
+        if self.cx.takes_a_mark(act, pre) {
+            return false;
+        }
         let makes = self.cx.dates_fit(act, params, pre, post);
         if !makes {
             let mut out = self.unfit.borrow_mut();
             out.insert(self.cx.ts.actions()[act.index()].name.clone());
         }
         makes
+    }
+
+    fn makes_by(&self, act: ActId) -> Vec<VarId> {
+        let created = self.cx.creates_again(act);
+        created.flat_map(|e| self.cx.run_marks(e)).collect()
     }
 
     fn also_reads(&self, act: ActId) -> Vec<(VarId, u8)> {
@@ -1015,6 +1023,31 @@ impl Writer<'_, '_> {
         Ok(())
     }
 
+    /// Whether a call of `act` at `params` names a row by a key that a deleted row had, while a run
+    /// mark or a raise is on that one still. For the model they are the deleted row's, and a store
+    /// that knows a row by its key takes them for the new one's: no service can refuse the call.
+    fn names_two(&self, act: ActId, params: &[u8], state: &State) -> bool {
+        let ts = self.cx.ts;
+        let marked = |e: EntId, slot: usize| {
+            ts.var_ids().any(|v| {
+                let of = matches!(&ts.var(v).kind, VarKind::Run { entity, .. } | VarKind::Raised { entity, .. } if *entity == e);
+                of && state.get(ts, v, slot).0 > 0
+            })
+        };
+        let deleted = self.cx.deleted.borrow();
+        let mut bound = ts.actions()[act.index()].params.iter().zip(params);
+        bound.any(|(p, slot)| {
+            let (e, slot) = (p.entity, usize::from(*slot));
+            state.is_present(ts, e, slot)
+                && deleted.iter().any(|((of, was), key)| {
+                    *of == e
+                        && !state.is_present(ts, e, *was)
+                        && marked(e, *was)
+                        && self.cx.key(e, slot, state) == *key
+                })
+        })
+    }
+
     fn refuse(&mut self, refused: Refused, state: &State) {
         self.out.refusals += 1;
         *self.out.kinds.entry(refused.kind).or_default() += 1;
@@ -1129,8 +1162,10 @@ impl Writer<'_, '_> {
                 }
                 WalkStep::Refused { act, params } => {
                     let state = here.as_ref().expect("a trace starts before its calls");
-                    let refused = self.cx.refused_call(self.port, *act, params, state);
-                    self.refuse(refused, &state.clone());
+                    if !self.names_two(*act, params, state) {
+                        let refused = self.cx.refused_call(self.port, *act, params, state);
+                        self.refuse(refused, &state.clone());
+                    }
                 }
             }
         }
@@ -1447,8 +1482,10 @@ fn traces_at(
             }
             WalkStep::Refused { act, params } => {
                 let state = here.clone().expect("a trace starts before its calls");
-                let refused = cx.refused_call(port, *act, params, &state);
-                writer.refuse(refused, &state);
+                if !writer.names_two(*act, params, &state) {
+                    let refused = cx.refused_call(port, *act, params, &state);
+                    writer.refuse(refused, &state);
+                }
             }
         }
         let looking = !(unmissed.is_empty() && untaken.is_empty() && unheld.is_empty());
@@ -2622,6 +2659,39 @@ impl<'a> Cx<'a> {
         let choice = |name: &str| self.refused_choice(m, fns[0], name);
         self.refusal_kind(m, &fns, action, params, state, &choice)
             .is_none()
+    }
+
+    /// The entities `act` creates a row of under a key over several columns, which may be that of a
+    /// deleted row.
+    fn creates_again(&self, act: ActId) -> impl Iterator<Item = EntId> + '_ {
+        let params = self.ts.actions()[act.index()].params.iter();
+        params
+            .filter(|p| p.role == ParamRole::New)
+            .map(|p| p.entity)
+            .filter(|e| {
+                let port = self.port_entity(&self.ts.entity(*e).id);
+                port.is_some_and(|p| p.key.column().is_none())
+            })
+    }
+
+    /// The run marks on the rows of entity `e`.
+    fn run_marks(&self, e: EntId) -> impl Iterator<Item = VarId> + '_ {
+        self.ts.var_ids().filter(
+            move |v| matches!(&self.ts.var(*v).kind, VarKind::Run { entity, .. } if *entity == e),
+        )
+    }
+
+    /// Whether `act` creates a row under a key over several columns while a run mark is on a deleted
+    /// row of its entity. The key may be the same, and a service that finds the mark by it takes the
+    /// use case for begun on the new row, where the model begins it anew.
+    fn takes_a_mark(&self, act: ActId, state: &StateSlice) -> bool {
+        let ts = self.ts;
+        self.creates_again(act).any(|e| {
+            (0..ts.slots(e)).any(|slot| {
+                !state.is_present(ts, e, slot)
+                    && self.run_marks(e).any(|v| state.get(ts, v, slot).0 > 0)
+            })
+        })
     }
 
     /// The bindings of `act` the model refuses in `state`: each binding of its params to rows
