@@ -1,0 +1,50 @@
+// Use cases whose APIs write one entity in turn: the later step goes on with the row of the
+// first, and a line of the use case applies to it once.
+entity Item "Item" {
+  id: Int @pk
+  status: Enum(draft, certified, retired) @default(draft)
+  tries: Int @default(0)
+}
+entity Slip "Slip" {
+  id: Int @pk
+  note: Int @default(0)
+}
+usecase Open "Open"
+usecase Certify "Certify"
+usecase Retire "Retire"
+usecase Print "Print"
+api CheckApi "Check"
+api StampApi "Stamp"
+api CloseApi "Close"
+api DropApi "Drop"
+api DraftApi "Draft"
+api FileApi "File"
+creates(Open, Item)
+invokes(Certify, CheckApi)
+updates(CheckApi, Item)
+invokes(Certify, StampApi)
+updates(StampApi, Item)
+transitions(Certify, Item.status, draft -> certified)
+sets(Certify, Item.tries == Item.tries + 1)
+invokes(Retire, CloseApi)
+updates(CloseApi, Item)
+invokes(Retire, DropApi)
+deletes(DropApi, Item)
+transitions(Retire, Item.status, certified -> retired)
+invokes(Print, DraftApi)
+creates(DraftApi, Slip)
+invokes(Print, FileApi)
+updates(FileApi, Slip)
+sets(Print, Slip.note == 1)
+// Its run holds two rows of Slip from the second step on, and the third takes both.
+usecase Reprint "Reprint"
+api VoidApi "Void"
+api CopyApi "Copy"
+api SignApi "Sign"
+invokes(Reprint, VoidApi)
+updates(VoidApi, Slip)
+invokes(Reprint, CopyApi)
+creates(CopyApi, Slip)
+invokes(Reprint, SignApi)
+updates(SignApi, Slip)
+sets(Reprint, Slip.note == 2)

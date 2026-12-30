@@ -1,0 +1,37 @@
+// trap: two APIs of one use case write one entity. The later step goes on with the row the
+// earlier one wrote, and the use case's lines apply to that row once (semantics.md D10).
+// Certify counts a try and moves the item through CheckApi, then stamps it through StampApi.
+// An engine that added at both steps would break Forbidden_Item_0, and one that asked for the
+// transition again at step 2 would never end a run: EndsCertify would fail, as it would if step
+// 2 took another row. Retire moves the item, then deletes that very row.
+// expect Forbidden_Item_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_1: native=counterexample tlc=counterexample z3=refuted
+// expect EndsCertify: native=ok tlc=ok
+entity Item "品目" {
+  id: Int @pk
+  status: Enum(draft, certified, retired) @default(draft)
+  tries: Int @default(0)
+}
+usecase Open "登録"
+usecase Certify "認定"
+usecase Retire "廃止"
+api CheckApi "確認 API"
+api StampApi "押印 API"
+api CloseApi "終了 API"
+api DropApi "削除 API"
+creates(Open, Item)
+invokes(Certify, CheckApi)
+updates(CheckApi, Item)
+invokes(Certify, StampApi)
+updates(StampApi, Item)
+transitions(Certify, Item.status, draft -> certified)
+sets(Certify, Item.tries == Item.tries + 1)
+invokes(Retire, CloseApi)
+updates(CloseApi, Item)
+invokes(Retire, DropApi)
+deletes(DropApi, Item)
+transitions(Retire, Item.status, certified -> retired)
+forbidden(Item, tries > 1)
+forbidden(Item, status == retired)
+property EndsCertify
+  leads_to(Item.status == draft, Item.status != draft).fair(Certify)

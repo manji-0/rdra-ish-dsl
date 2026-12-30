@@ -80,6 +80,7 @@ safety_peer_order
 safety_precedes_latch
 safety_primary_keys
 safety_self_key
+safety_split_same_row
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check

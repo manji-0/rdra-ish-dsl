@@ -222,8 +222,9 @@ pub(in crate::codegen::actions) fn untracked_dates(
         else {
             continue;
         };
-        let param = (action.params.iter())
-            .position(|p| ts.entity(p.entity).key == ce.entity && p.role.is_written());
+        let param = (action.params.iter().enumerate()).position(|(i, p)| {
+            ts.entity(p.entity).key == ce.entity && p.role.is_written() && !action.continues(i)
+        });
         let id = &model.entities[ce.entity].id;
         if let (Some(p), None) = (param, column_var(ts, id, &ce.column)) {
             let line = DateWrite {

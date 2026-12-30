@@ -468,6 +468,9 @@ struct ActionDraft {
     params: Vec<Param>,
     guards: Vec<Guard>,
     effects: Vec<Effect>,
+    /// The `Existing` params on a row an earlier step of the run wrote: that step applied the
+    /// use case's lines to the row, so none applies here ([`Self::param_of`]).
+    continued: Vec<u8>,
 }
 
 impl ActionDraft {
@@ -480,12 +483,13 @@ impl ActionDraft {
         id8(self.params.len() - 1)
     }
 
-    /// The param of a row of `entity` the action writes.
+    /// The param of the row of `entity` the use case's effect lines write in this action: a row
+    /// the action writes, but not one its run already wrote, which took the lines then.
     fn param_of(&self, entity: EntId) -> Option<u8> {
-        self.params
-            .iter()
-            .position(|p| p.entity == entity && p.role.is_written())
-            .map(|i| id8(i))
+        (0..self.params.len()).map(id8).find(|&i| {
+            let p = &self.params[usize::from(i)];
+            p.entity == entity && p.role.is_written() && !self.continued.contains(&i)
+        })
     }
 
     /// The param of the action's row of `entity`: one it writes, or one an earlier step of

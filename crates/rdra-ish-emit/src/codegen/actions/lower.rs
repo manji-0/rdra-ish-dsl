@@ -646,10 +646,12 @@ impl ActionCx<'_> {
         let mut marks_in: Vec<MarkIn> = Vec::new();
         let mut mark_of: BTreeMap<usize, usize> = BTreeMap::new();
         for (p, param) in self.action.params.iter().enumerate() {
-            if let ParamRole::Earlier { step: wrote } = param.role {
+            let of_run =
+                matches!(param.role, ParamRole::Earlier { .. }) || self.action.continues(p);
+            if let (true, Some((this, _))) = (of_run, self.steps) {
                 // Every step takes the marks of the run with it: a row an earlier step wrote is
                 // at the step before this one, whichever step wrote it.
-                let step = self.steps.map_or(wrote, |(this, _)| this - 1);
+                let step = this - 1;
                 let entity = self.entity_id(p);
                 let key = self.id_of(&entity).ok_or_else(|| {
                     unsupported("a run mark on an entity with no key to name its row by")
@@ -1040,8 +1042,10 @@ impl ActionCx<'_> {
     ) {
         let chosen = |c: &&ColumnChoice| self.model.use_cases[c.origin].id == self.usecase;
         for choice in self.model.column_choices.iter().filter(chosen) {
-            let written = self.action.params.iter().position(|param| {
-                self.ts.entity(param.entity).key == choice.entity && param.role.is_written()
+            let written = (self.action.params.iter().enumerate()).position(|(p, param)| {
+                self.ts.entity(param.entity).key == choice.entity
+                    && param.role.is_written()
+                    && !self.action.continues(p)
             });
             let column = (self.model.entities[choice.entity].columns.iter())
                 .find(|c| c.name == choice.column);
@@ -2750,6 +2754,7 @@ impl Frame<'_> {
     ) -> Result<Vec<MarkOut>, Skip> {
         let cx = self.cx;
         let mut marks_out: Vec<MarkOut> = Vec::new();
+        let mut taken: Vec<String> = Vec::new();
         for &(p, step) in runs {
             if step == 0 {
                 continue; // the run ends on this row: its mark is consumed
@@ -2767,12 +2772,12 @@ impl Frame<'_> {
             )?;
             let ty = cx.declare_mark(marks, &entity, step, key.ty);
             marks_out.push(MarkOut {
-                name: format!("{}_mark", snake(&entity)),
+                // A run may hold two rows of one entity.
+                name: fresh(format!("{}_mark", snake(&entity)), &mut taken),
                 ty,
                 param: p,
                 step,
-                from: matches!(cx.action.params[p].role, ParamRole::Earlier { .. })
-                    .then(|| step - 1),
+                from: self.mark_of.contains_key(&p).then(|| step - 1),
                 source,
             });
         }

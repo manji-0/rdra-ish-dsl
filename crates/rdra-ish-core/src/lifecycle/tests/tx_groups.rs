@@ -759,3 +759,77 @@ forbidden(Coupon, status == active, expires_at < now)
     let clock = ts.actions().iter().find(|a| a.name == "Tick_2").unwrap();
     assert_eq!(clock.origin, ActionOrigin::Clock);
 }
+
+/// A use case that writes Item through one API per line of `writes`, with `{extra}`.
+fn same_row(writes: &[&str], extra: &str) -> TransitionSystem {
+    let apis: String = (writes.iter().enumerate())
+        .map(|(i, kind)| format!("api P{i} \"p\"\ninvokes(Run, P{i})\n{kind}(P{i}, Item)\n"))
+        .collect();
+    built(&format!(
+        r#"
+entity Item "品目" {{ id: Int @pk  status: Enum(draft, done) @default(draft)  n: Int @default(0) }}
+usecase Open "登録"
+usecase Run "実行"
+creates(Open, Item)
+{apis}{extra}
+"#
+    ))
+}
+
+/// Each step's rows: the role and, for a row of the run, that the step writes it again.
+fn rows_of(ts: &TransitionSystem, step: &str) -> Vec<(ParamRole, bool)> {
+    let a = ts.actions().iter().find(|a| a.name == step).unwrap();
+    (a.params.iter().enumerate())
+        .map(|(p, param)| (param.role, a.continues(p)))
+        .collect()
+}
+
+/// Two APIs that update one entity work on one row, and the use case's lines change it once:
+/// the run ends at one instance, with one added.
+#[test]
+fn a_later_step_goes_on_with_the_row_an_earlier_one_wrote() {
+    let ts = same_row(
+        &["updates", "updates"],
+        "transitions(Run, Item.status, draft -> done)\nsets(Run, Item.n == Item.n + 1)",
+    );
+    assert_eq!(rows_of(&ts, "Run_1"), [(ParamRole::Existing, false)]);
+    assert_eq!(rows_of(&ts, "Run_2"), [(ParamRole::Existing, true)]);
+    let marks = (ts.vars().iter()).filter(|v| matches!(v.kind, VarKind::Run { .. }));
+    assert_eq!(marks.count(), 1);
+    let step_2 = ts.actions().iter().find(|a| a.name == "Run_2").unwrap();
+    assert_eq!(
+        step_2.effects.len(),
+        1,
+        "the mark alone: {:?}",
+        step_2.effects
+    );
+}
+
+/// A row one API moves the next may delete: the move is no write of a deleted row.
+#[test]
+fn a_later_step_deletes_the_row_an_earlier_one_moved() {
+    let ts = same_row(
+        &["updates", "deletes"],
+        "transitions(Run, Item.status, draft -> done)",
+    );
+    assert_eq!(rows_of(&ts, "Run_2"), [(ParamRole::Existing, true)]);
+    let step_2 = ts.actions().iter().find(|a| a.name == "Run_2").unwrap();
+    assert!(step_2.effects.contains(&Effect::Delete { param: 0 }));
+}
+
+/// A later step that creates the entity makes a second row of the run, and a step after it
+/// binds both, as two rows.
+#[test]
+fn a_later_creation_is_another_row_of_the_run() {
+    let ts = same_row(&["updates", "creates", "updates"], "");
+    let earlier = (ParamRole::Earlier { step: 1 }, false);
+    assert_eq!(rows_of(&ts, "Run_2"), [(ParamRole::New, false), earlier]);
+    assert_eq!(
+        rows_of(&ts, "Run_3"),
+        [(ParamRole::Existing, true), earlier]
+    );
+    let step_3 = ts.actions().iter().find(|a| a.name == "Run_3").unwrap();
+    let run = GuardWhy::Run { step: 2 };
+    let guards = step_3.guards.iter().filter(|g| g.why == run);
+    assert_eq!(guards.count(), 3, "a mark on each, and that they differ");
+}

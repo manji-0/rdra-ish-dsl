@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 121 cases with 315 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 122 cases with 318 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -294,6 +294,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_precedes_latch` | `precedes` reads a latch, not the current state |  | `ShippedAfterPaid` ok; `ShippedAfterAudit` cex |
 | `safety_primary_keys` | A `@pk` as a unique column set: composite, one foreign key, on soft-deleted rows, and none on pre-existing rows |  | `Unique_Enrollment_student_id_course_id`, `Unique_Memo_room_id`, `Unique_Seat_line_side` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_self_key` | A key from an entity to itself: a written row is the child, not its own parent |  | `Forbidden_Task_0` ok, z3 proved, BFS ok/ok/ok; `MinCard_Folder_shelf`, `Unique_Page_prev` cex, z3 refuted |
+| `safety_split_same_row` | Two APIs of one use case that write one entity work on one row, and the lines apply to it once |  | `Forbidden_Item_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted; `EndsCertify` ok |
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |
 | `safety_stable_frees_slots` | `stable` and `unchanged` on a cone that frees slots |  | `StaysBeforeD`, `CKept` ok |
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |

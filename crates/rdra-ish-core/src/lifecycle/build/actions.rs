@@ -118,6 +118,7 @@ impl<'m> Builder<'m> {
             let id = &model.use_cases[uc].id;
             let written_apis: HashSet<ApiKey> = utx.writes().filter_map(|w| w.via_api).collect();
             self.run_mark_vars(uc, &entities);
+            let rows = run_rows(&groups);
             self.later_step_reads(uc, &groups, &written_apis);
             let first_action = self.ts.actions.len();
             for (g, writes) in groups.iter().enumerate() {
@@ -128,7 +129,7 @@ impl<'m> Builder<'m> {
                 };
                 let bodies = self.step_bodies(uc, writes, g, &written_apis);
                 self.acting = entities[g].clone();
-                let action = self.usecase_action(uc, name, writes, &entities, g, &bodies);
+                let action = self.usecase_action(uc, name, writes, &entities, &rows[g], &bodies);
                 self.acting.clear();
                 self.uc_actions
                     .entry(uc)
@@ -228,6 +229,9 @@ impl<'m> Builder<'m> {
         );
         for &ek in earlier.iter().flatten() {
             let e = self.ent_of[&ek];
+            if self.run_marks.contains_key(&(uc, e)) {
+                continue;
+            }
             let var = self.push_var(
                 VarKind::Run {
                     entity: e,
@@ -266,17 +270,18 @@ impl<'m> Builder<'m> {
 
     /// One atomic action for one transaction group of the use case: every effect on every
     /// entity of the group in one step. `groups` lists every group's entities, in transaction
-    /// order, `step` is this group's index in it, and `bodies` the `holds` bodies this step
-    /// carries.
+    /// order, `rows` says which rows of its run the step meets, and `bodies` the `holds` bodies
+    /// this step carries.
     fn usecase_action(
         &mut self,
         uc: UseCaseKey,
         name: String,
         writes: &[UcWrite],
         groups: &[Vec<EntityKey>],
-        step: usize,
+        rows: &StepRows,
         bodies: &[AppliedBody<'m>],
     ) -> Action {
+        let step = rows.step;
         let model = self.model;
         let mut a = ActionDraft::default();
         let mut sorted: Vec<(EntId, WriteKind, Option<ApiKey>)> = writes
@@ -290,6 +295,9 @@ impl<'m> Builder<'m> {
                 WriteKind::Updates | WriteKind::Deletes => ParamRole::Existing,
             };
             let p = a.param(e, role);
+            if rows.continued.contains(&self.ts.entities[e.index()].key) {
+                a.continued.push(p);
+            }
             if let (ParamRole::New, Some(api)) = (role, via_api) {
                 a.params[usize::from(p)].via_api = Some(api);
                 self.ts
@@ -304,10 +312,8 @@ impl<'m> Builder<'m> {
             }
         }
         let ent_of = &self.ent_of;
-        let mut earlier: Vec<(EntId, u8)> = groups[..step]
-            .iter()
-            .enumerate()
-            .flat_map(|(j, ents)| ents.iter().map(move |ek| (ent_of[ek], id8(j) + 1)))
+        let mut earlier: Vec<(EntId, u8)> = (rows.earlier.iter())
+            .map(|(ek, wrote)| (ent_of[ek], *wrote))
             .collect();
         earlier.sort();
         for (e, wrote) in earlier {
@@ -429,10 +435,11 @@ impl<'m> Builder<'m> {
         }
     }
 
-    /// The run guards and mark effects of step `step` (0-based) of `k`: a written row of a
-    /// step before the last is in no run (`none`) and takes this step's number; an `Earlier`
-    /// row carries the previous step's number and takes this step's, or `none` at the last
-    /// step. A created row's mark is at base already.
+    /// The run guards and mark effects of step `step` (0-based) of `k`: a row the run first
+    /// writes here is in no run (`none`) and takes this step's number; an `Earlier` row, or one
+    /// the step goes on writing, carries the previous step's number and takes this step's, or
+    /// `none` at the last step. A created row's mark is at base already. Two rows of one entity
+    /// the run wrote carry the same mark, so the step binds two different ones.
     fn run_marks(&mut self, uc: UseCaseKey, a: &mut ActionDraft, step: usize, k: usize) {
         let this = id8(step) + 1;
         let next = if usize::from(this) < k {
@@ -440,6 +447,7 @@ impl<'m> Builder<'m> {
         } else {
             Value(0)
         };
+        let mut of_run: Vec<(EntId, u8)> = Vec::new();
         for p in 0..a.params.len() {
             let Param { entity, role, .. } = a.params[p];
             let Some(&var) = self.run_marks.get(&(uc, entity)) else {
@@ -447,6 +455,7 @@ impl<'m> Builder<'m> {
             };
             let expected = match role {
                 ParamRole::New => None,
+                ParamRole::Existing if a.continued.contains(&id8(p)) => Some(this - 1),
                 ParamRole::Existing => Some(0),
                 ParamRole::Earlier { .. } => Some(this - 1),
                 ParamRole::Parent { .. } | ParamRole::Triggered => continue,
@@ -465,6 +474,20 @@ impl<'m> Builder<'m> {
                     why: GuardWhy::Run { step: mark },
                     site: site.clone(),
                 });
+                if mark > 0 {
+                    for &(_, q) in of_run.iter().filter(|(e, _)| *e == entity) {
+                        a.guards.push(Guard {
+                            pred: Pred::Cmp(
+                                Term::Index(At::Param(q)),
+                                CmpOp::Ne,
+                                Term::Index(At::Param(id8(p))),
+                            ),
+                            why: GuardWhy::Run { step: mark },
+                            site: site.clone(),
+                        });
+                    }
+                    of_run.push((entity, id8(p)));
+                }
             }
             a.effects.push(Effect::Assign {
                 var,
@@ -474,4 +497,43 @@ impl<'m> Builder<'m> {
             });
         }
     }
+}
+
+/// The rows of a run that one step of a split use case meets.
+struct StepRows {
+    /// The step's index, from 0.
+    step: usize,
+    /// The entities it updates or deletes the run's own row of: an earlier step wrote it.
+    continued: Vec<EntityKey>,
+    /// The other rows earlier steps wrote, each by its entity and the step that first wrote it,
+    /// from 1.
+    earlier: Vec<(EntityKey, u8)>,
+}
+
+/// The rows each step meets. A run holds one row of an entity from the first step that writes
+/// it, which every later update or delete of the entity goes on with, and one more for each
+/// later step that creates a row of it (docs/state-derivation.md, "Runs of a split use case").
+fn run_rows(groups: &[Vec<UcWrite>]) -> Vec<StepRows> {
+    let mut held: Vec<(EntityKey, u8)> = Vec::new();
+    let mut steps = Vec::new();
+    for (step, writes) in groups.iter().enumerate() {
+        let mut earlier = held.clone();
+        let mut continued = Vec::new();
+        for w in writes {
+            let last = earlier.iter().rposition(|(ek, _)| *ek == w.entity);
+            match last {
+                Some(row) if w.kind != WriteKind::Creates => {
+                    earlier.remove(row);
+                    continued.push(w.entity);
+                }
+                _ => held.push((w.entity, id8(step) + 1)),
+            }
+        }
+        steps.push(StepRows {
+            step,
+            continued,
+            earlier,
+        });
+    }
+    steps
 }

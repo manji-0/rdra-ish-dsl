@@ -30,6 +30,7 @@ use super::Bounds;
 use crate::model::ColumnType;
 
 /// A xorshift generator: the same seed gives the same model on every platform.
+#[derive(Clone)]
 struct Rng(u64);
 
 impl Rng {
@@ -383,6 +384,37 @@ pub(super) fn split_model(seed: u64) -> (String, Bounds) {
 /// writes all three, split into three steps (D10).
 pub(super) fn split3_model(seed: u64) -> (String, Bounds) {
     model_with(Rng::new(seed ^ 0x5350_4C33), true, 3)
+}
+
+/// A random model as `split_model` draws it, of one or two unjoined entities, whose use case
+/// `Both` writes them through two or three APIs, so that steps of one run write one entity (D10).
+pub(super) fn same_row_model(seed: u64) -> (String, Bounds) {
+    let mut rng = Rng::new(seed ^ 0x5341_4D45);
+    let ents = 1 + rng.below(2);
+    let apis = 2 + rng.below(2);
+    let (drawn, b) = drawn_model(rng.clone(), false, false, ents);
+    // `Both` keeps its lines and writes through the APIs below instead.
+    let own = |l: &&str| {
+        ["creates(Both", "updates(Both", "deletes(Both"]
+            .iter()
+            .any(|w| l.starts_with(w))
+    };
+    let mut src: String = drawn
+        .lines()
+        .filter(|l| !own(l))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    for api in 0..apis {
+        let kind = *rng.pick(&["creates", "updates", "updates", "updates", "deletes"]);
+        let e = ["A", "B"][rng.below(ents)];
+        let _ = writeln!(
+            src,
+            "api P{api} \"p\"\ninvokes(Both, P{api})\n{kind}(P{api}, {e})"
+        );
+    }
+    // At most two slots each, so that three rows of a run stay small.
+    let slots = NonZeroU8::new(1 + rng.below(2) as u8).expect("n > 0");
+    (src, Bounds::uniform(slots, b.int_max))
 }
 
 /// `split` is the number of entities a split use case writes, or 0 for none.

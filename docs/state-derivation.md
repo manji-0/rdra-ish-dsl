@@ -107,7 +107,13 @@ run mark per slot, `<E>._run_<UC>`: the last step of a pending run that wrote th
 every entity steps 1 to i-1 wrote, as an `Earlier` parameter matched by the mark `i-1`, and
 marks it `i`, or `none` at the last step. An `Earlier` parameter is the step's row of that
 entity for keys, conditions, copies, and `after` assertions. It is matched by its mark, not its
-existence, so a row step 1 deleted still finishes its run. One run per row is in flight at a
+existence, so a row step 1 deleted still finishes its run. A later step that updates or deletes
+an entity the run already wrote goes on with that row, which must still exist: a row another use
+case deleted in between leaves the step waiting. The use case's lines (`sets`, `transitions`,
+`chooses`, `drives`, `links`) apply to a row once, in the first step that writes it, so two APIs that both
+update `Order` add 1 once and move its state once, and a use case may move a row in one API and
+delete it in the next. A later step that creates the entity makes another row, which the lines
+apply to as well. One run per row is in flight at a
 time: step 1 waits for a row in a run. A step whose guard fails waits too, since the earlier
 transactions are committed, so a row no step can move shows as a `Deadlock` or a use case that
 never runs. The mark is not an axis of `states`, and a delete does not reset it. It multiplies

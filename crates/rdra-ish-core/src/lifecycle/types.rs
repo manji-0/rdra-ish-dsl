@@ -893,7 +893,8 @@ pub enum GuardWhy {
     /// it reads no bound.
     Range,
     /// The run mark of the bound row is `step`: `0` on a row step 1 takes (in no run), `i`
-    /// on an `Earlier` row step `i + 1` continues.
+    /// on a row of the run that step `i + 1` binds, `Earlier` or, where it writes the row
+    /// again, `Existing` ([`Action::continues`]).
     Run { step: u8 },
     /// `<E>._raised_<Ev>` of the bound row is `true`: the event was raised on it, so the use
     /// case `triggers(Ev, UC)` starts may run on it.
@@ -954,6 +955,18 @@ impl Action {
     /// Whether the action adds a row to a call of its use case (`.many()`).
     pub fn adds_a_row(&self) -> bool {
         matches!(self.origin, ActionOrigin::UseCase { more: Some(_), .. })
+    }
+
+    /// Whether param `p` is a row an earlier step of the run wrote that this step updates or
+    /// deletes: `Existing`, at the mark that step left. The use case's effect lines took the row
+    /// then, so none applies to it here.
+    pub fn continues(&self, p: usize) -> bool {
+        matches!(self.origin, ActionOrigin::UseCase { step: Some(n), .. } if n > 1)
+            && self.params[p].role == ParamRole::Existing && self.guards.iter().any(|g| {
+            let at =
+                |t: &Term| matches!(t, Term::Slot { at: At::Param(q), .. } if usize::from(*q) == p);
+            matches!(g.why, GuardWhy::Run { step } if step > 0) && g.pred.terms().any(at)
+        })
     }
 
     /// The combinations of the values its effects choose from, before a guard drops any; `None`
