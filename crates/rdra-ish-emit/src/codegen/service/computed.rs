@@ -133,6 +133,22 @@ pub(super) fn meets(
     row.comparison(&comparison).unwrap_or(none)
 }
 
+/// Whether a `CHECK` of the database takes the row: it refuses a false one, and no unknown one.
+pub(super) fn passes(
+    domain: &DomainModel,
+    columns: &[Field],
+    texts: &[String],
+    check: &CheckExpr,
+) -> bool {
+    let row = Row {
+        domain,
+        columns,
+        texts,
+        derived: RefCell::default(),
+    };
+    row.logical(check).unwrap_or(true)
+}
+
 /// The order of two decimal numbers.
 pub(super) fn compare_numbers(a: &str, b: &str) -> Ordering {
     let [a, b] = [a, b].map(|text| Number::parse(text).expect("a number"));

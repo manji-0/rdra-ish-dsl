@@ -3,13 +3,14 @@
 <!-- derived-from ./http-check.md -->
 <!-- constrained-by ../language-reference.md#query-shapes -->
 
-Status: proposed. Nothing of it is implemented. The [decisions](#decisions) are the owner's.
+Status: accepted, with every recommendation of the [decisions](#decisions). [Step 1](#steps), the first page in Rust, is implemented:
+[the HTTP check](../cli-reference.md#the-http-check) says how to use it, and [what step 1 settled](#what-step-1-settled) what the design left open.
 
 ## Summary
 
-The [HTTP check](./http-check.md) sends the calls of the use cases that change rows. It sends no `GET`. In the ticket service
-it was tried on, 3 of the 11 APIs are lists, and a handler that forgets a filter, turns the order round or shows
-the orders of another member passes.
+The [HTTP check](./http-check.md) sent the calls of the use cases that change rows alone, and no `GET`. In the ticket service
+it was tried on, 3 of the 11 APIs are lists, and a handler that forgot a filter, turned the order round or showed
+the orders of another member passed.
 
 The model already says what a list holds:
 
@@ -125,6 +126,20 @@ past the rows.
 
 A list whose first page holds fewer than 10 rows by default needs the function to say `true`.
 
+### What step 1 settled
+
+- **The order of nulls and of enums.** Databases differ in it, and the check does not know which one the service has. A row that is listed
+  has no null in the sort, and one value of an enum. The run names the sort that the rows do not tell.
+- **Rows marked as deleted.** The stores hold none, so the check makes none, and names the condition.
+- **A row that a rule forbids** gets another value in the columns of the rule that the read does not name, a null or a value in place of one first.
+  The rules are `required`, `forbidden`, `exclusive`, `invariant` and `@check` on one row that read no clock.
+- **The parents** have null where a column takes it, the `@default` of an enum, and values unlike each other in the rest. On no rows, the row that the
+  request names is there still. A read whose rows have to belong to rows of their own entity gets no request.
+- **Times** are of whole seconds, in January 2026. A page that begins between two parts of a second is left to the check of the generated reads.
+- **At most 10 rows** are listed, so not every combination of a long sort is among them.
+
+On the ticket service of the prototype the generated check finds the same 10 of the 13 mistakes, and reports none of the 3 correct services.
+
 ## What it does not show
 
 - A query parameter with a value that the service has to refuse, such as a broken cursor or a size of -1.
@@ -135,7 +150,7 @@ A list whose first page holds fewer than 10 rows by default needs the function t
 
 Each step is a pull request that is useful by itself, and plants its mistakes in a service in a test.
 
-1. Rust: the first page, the filter, the order, the fields and the caller. It finds 10 of the 13 mistakes.
+1. Done. Rust: the first page, the filter, the order, the fields and the caller. It finds 10 of the 13 mistakes.
 2. Rust: the pages, for the other three.
 3. TypeScript and Go.
 

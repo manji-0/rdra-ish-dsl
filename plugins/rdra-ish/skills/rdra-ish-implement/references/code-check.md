@@ -167,6 +167,9 @@ tries each API that has an `auth` without a caller: `request.caller` is none (`n
 - A field of a response is compared where a `maps_field` ties it to a column of the row the call is about.
 - A use case with `creates(..).many()` gets requests of several items where the request DTO has a `List(..)` whose
   fields `maps_field` ties to the columns of the row.
+- In Rust, a `GET` API whose `reads` line has `.by`, `.where`, `.order` or `.page` is asked for its first page, which has to hold up to
+  10 rows. `request.left` has each `.by` column that the path does not, by its own name, such as `account_id`. A line `not told by the rows of a list`
+  names a sort or a condition to test by hand.
 - It compares no body of a refusal.
 
 ## Run the service

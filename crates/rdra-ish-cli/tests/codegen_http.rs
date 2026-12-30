@@ -518,6 +518,75 @@ fn a_mistake_in_a_handler_fails_the_run() {
     );
 }
 
+/// Each mistake in a list, as [`FAULTS`] has those of the calls.
+const LIST_FAULTS: [(&str, &str, &str); 17] = [
+    ("any_status", "ListShowsApi", "items, and the model has"),
+    ("by_id", "ListShowsApi", "of its list is not Show"),
+    ("reversed", "ListShowsApi", "item 1 of its list is not Show"),
+    ("last_left_out", "ListShowsApi", " is missing"),
+    ("page_of_5", "ListShowsApi", "let `send` ask for more"),
+    ("empty_404", "ListShowsApi", "the model lists 0 rows"),
+    ("two_lists", "ListShowsApi", "the body has several lists"),
+    ("no_list", "ListShowsApi", "the body has no list"),
+    ("any_account", "ListOrdersApi", "for account_id "),
+    (
+        "oldest_first",
+        "ListOrdersApi",
+        "item 1 of its list is not Order",
+    ),
+    ("note_dropped", "ListOrdersApi", "Order.note is"),
+    ("total_left_out", "ListOrdersApi", "the body has no `total`"),
+    ("anyone", "ListOrdersApi", "the request has no caller"),
+    ("one_show", "ListSalesApi", "no item of its list is Order"),
+    ("twice", "ListSalesApi", " is too many"),
+    (
+        "note_dropped",
+        "ListSalesApi",
+        "no item of its list is Order",
+    ),
+    ("anyone", "ListSalesApi", "the request has no caller"),
+];
+
+#[test]
+fn a_mistake_in_a_list_fails_the_run() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let dir = project_of("lists", "lists", "");
+    let all = generate(&dir);
+    assert!(all.contains("through 3 of 3 APIs"), "{all}");
+    let send = r#"    let account = request.left.get("account_id").map(String::as_str);
+    let (status, body) = ticket::app::answer(db, &request.path, request.caller.as_deref(), account);
+    HttpResponse { status, body }
+"#;
+    finish(&dir, "lists.rs", send);
+    for correct in ["", "strict"] {
+        let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], correct);
+        assert!(ok, "{correct}: {all}");
+        assert!(
+            all.contains(" for a list, 0 refused and 2 without a caller, through 3 APIs"),
+            "{all}"
+        );
+        assert!(!all.contains("so a handler that"), "{all}");
+    }
+    finds_each(&dir, &LIST_FAULTS);
+
+    // A `send` that reads no column of the list says where to look.
+    replace(
+        &dir.join("tests/support/http.rs"),
+        "\"account_id\"",
+        "\"parent_account\"",
+    );
+    finds_each(
+        &dir,
+        &[(
+            "",
+            "ListOrdersApi",
+            "Has `send` put the value of `request.left`",
+        )],
+    );
+}
+
 /// Before `send` is written the check says so, and the rest of the run stands. The contracts are
 /// async here, and so is `send`.
 #[test]
