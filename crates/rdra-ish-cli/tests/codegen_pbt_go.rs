@@ -784,6 +784,8 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         ("derived-copies", fixtures().join("derived_copies.rdra")),
         ("moved-times", fixtures().join("moved_times.rdra")),
         ("moved-days", fixtures().join("moved_days.rdra")),
+        ("derived-times", fixtures().join("derived_times.rdra")),
+        ("derived-days", fixtures().join("derived_days.rdra")),
         ("created-copies", fixtures().join("created_copies.rdra")),
         ("given-values", fixtures().join("given_values.rdra")),
         ("given-fields", fixtures().join("given_fields.rdra")),

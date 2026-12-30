@@ -647,29 +647,54 @@ fn time_atom(
     let unsupported = || "a comparison of `now` the generator does not print".to_string();
     let q = quant.as_deref().ok_or_else(unsupported)?;
     let clock = q.clock.ok_or_else(unsupported)?;
-    let Term::Slot { var, at } = time else {
-        return Err(unsupported());
+    let (at, column, var) = match time {
+        Term::Slot { var, at } => match &ts.var(*var).kind {
+            VarKind::Column { column, .. } => (*at, column, Some(*var)),
+            _ => return Err(unsupported()),
+        },
+        // The row holds the derived column.
+        Term::Arith(a) => (time.row().ok_or_else(unsupported)?, &a.column, None),
+        _ => return Err(unsupported()),
     };
-    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
-        return Err(unsupported());
+    // No time is later than no time, nor earlier.
+    let null = || match op {
+        CmpOp::Ne => Expr::True,
+        _ => Expr::False,
     };
-    let left = if let At::Next(_) = at {
-        let (input, decl) = (q.next_input)(*var).ok_or_else(unsupported)?;
-        TimeOperand::Input {
-            input,
-            nullable: decl.nullable,
-            ty: clock,
+    let left = if let At::Next(p) = at {
+        match var.and_then(|var| (q.next_input)(var)) {
+            Some((input, decl)) => TimeOperand::Input {
+                input,
+                nullable: decl.nullable,
+                ty: clock,
+            },
+            None => match (q.next_value)(p, column).ok_or_else(unsupported)? {
+                Given::Null => return Ok(null()),
+                Given::Value(of) if of.scalar() == Some(clock) => match of {
+                    Operand::Field { row, field } => TimeOperand::Field { row, field },
+                    Operand::Input {
+                        input,
+                        nullable,
+                        ty,
+                    } => TimeOperand::Input {
+                        input,
+                        nullable,
+                        ty,
+                    },
+                    Operand::Local { name, nullable, ty } => {
+                        TimeOperand::Local { name, nullable, ty }
+                    }
+                    _ => return Err(unsupported()),
+                },
+                _ => return Err(unsupported()),
+            },
         }
     } else {
         let quant_ref: &Option<&mut Quant<'_>> = quant;
-        let (row, _, decl) = resolve(*at, rows, bind, quant_ref).ok_or_else(unsupported)?;
-        // A column the source state keeps null: later than no time, and no time itself.
+        let (row, _, decl) = resolve(at, rows, bind, quant_ref).ok_or_else(unsupported)?;
+        // A column the source state keeps null.
         if decl.always_null.contains(column) {
-            return Ok(if op == CmpOp::Ne {
-                Expr::True
-            } else {
-                Expr::False
-            });
+            return Ok(null());
         }
         let field = (decl.fields.iter().find(|f| f.wire == *column))
             .ok_or_else(unsupported)?

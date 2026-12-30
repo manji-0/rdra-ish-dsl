@@ -69,7 +69,7 @@ fn functions_agree_with_the_transition_system() {
     let mut checked_events = 0usize;
     let mut failures: Vec<String> = Vec::new();
     // The dates of `sets` lines, which no sample moves by every kind of line.
-    let dates = ["moved_times", "moved_days"]
+    let dates = ["moved_times", "moved_days", "derived_times", "derived_days"]
         .map(|name| format!("crates/rdra-ish-cli/tests/fixtures/codegen/{name}.rdra"));
     for sample in samples().into_iter().chain(dates) {
         if !check_passes(&sample) {

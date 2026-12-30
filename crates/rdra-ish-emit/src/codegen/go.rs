@@ -2323,6 +2323,7 @@ fn expr(
                     let (name, wrapped) = input(*i);
                     (name, *nullable, wrapped)
                 }
+                TimeOperand::Local { name, nullable, .. } => (local(name), *nullable, false),
             };
             let value = if nullable {
                 deref(&time, wrapped)

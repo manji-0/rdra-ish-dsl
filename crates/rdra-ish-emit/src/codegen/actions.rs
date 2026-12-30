@@ -522,8 +522,14 @@ fn clock_type(
 ) -> Result<Option<super::ir::Scalar>, String> {
     fn read(p: &Pred, out: &mut Vec<VarId>) {
         match p {
-            Pred::Cmp(Term::Slot { var, .. }, _, Term::Now)
-            | Pred::Cmp(Term::Now, _, Term::Slot { var, .. }) => out.push(*var),
+            // A `@derived` date has the type of the one it moves.
+            Pred::Cmp(time, _, Term::Now) | Pred::Cmp(Term::Now, _, time) => {
+                time.each_leaf(&mut |leaf| {
+                    if let Term::Slot { var, .. } = leaf {
+                        out.push(*var);
+                    }
+                });
+            }
             Pred::Not(p) => read(p, out),
             Pred::And(ps) | Pred::Or(ps) => ps.iter().for_each(|p| read(p, out)),
             Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {

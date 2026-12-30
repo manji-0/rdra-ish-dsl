@@ -2,7 +2,7 @@
 
 /// The date, or the date and time, `minutes` later than `text`, in the same offset: a day is 24
 /// hours. `None` where it leaves the years 1 to 9999.
-pub(super) fn moved(text: &str, minutes: i64) -> Option<String> {
+pub(in crate::codegen) fn moved(text: &str, minutes: i64) -> Option<String> {
     let num = |from: usize, to: usize| -> i64 {
         text.get(from..to).and_then(|t| t.parse().ok()).unwrap_or(0)
     };

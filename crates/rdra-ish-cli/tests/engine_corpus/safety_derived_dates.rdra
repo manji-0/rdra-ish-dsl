@@ -1,0 +1,42 @@
+// trap: a `@derived` date is the date it moves plus or less its marks, days(4) one and days(8)
+// two, with no variable of its own: past the top of the clock (rule 0 holds there), before mark 0
+// (rule 1), and null while its column is (rule 4). A guard on it keeps `now` from it (rule 2), and
+// the copy of one keeps the date it had (rule 3).
+// flags: --int-range-max 3
+// expect Forbidden_Loan_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Loan_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Loan_2: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Loan_3: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Loan_4: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Loan "Loan" {
+  id: Int @pk
+  lent_on: Date @default(now())
+  due_on: Date @derived(lent_on + days(8))
+  start_on: Date @derived(lent_on - days(4))
+  told_on: Date @null
+  back_on: Date @null
+  purge_on: Date @null @derived(back_on + days(4))
+}
+
+usecase Lend "Lend"
+usecase Renew "Renew"
+usecase Tell "Tell the date"
+usecase Return "Return"
+
+condition InTime "in time"
+holds(InTime, Loan.due_on > now)
+
+creates(Lend, Loan)
+updates(Renew, Loan)
+sets(Renew, Loan.lent_on == now)
+updates(Tell, Loan)
+sets(Tell, Loan.told_on == Loan.due_on)
+updates(Return, Loan)
+applies_to(InTime, Return)
+sets(Return, Loan.back_on == now)
+
+forbidden(Loan, due_on <= lent_on)
+forbidden(Loan, start_on < lent_on, lent_on == 0)
+forbidden(Loan, back_on >= due_on)
+forbidden(Loan, told_on < due_on)
+forbidden(Loan, purge_on == present, back_on == null)

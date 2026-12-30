@@ -559,7 +559,8 @@ impl MarkCall {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnExpr {
     Logical(Expr),
-    /// One binary operation over a column or an integer: `total - discount`.
+    /// One binary operation over a column or an integer, `total - discount`, or over a column and
+    /// a length of time, `delivered_at + days(30)`.
     Arith(Arith),
 }
 
@@ -568,6 +569,7 @@ pub struct Arith {
     /// `Operand::Column` or `Operand::IntLit`; the parser admits nothing else.
     pub lhs: Operand,
     pub op: ArithOp,
+    /// As `lhs`, or `Operand::Duration`.
     pub rhs: Operand,
     pub span: Span,
 }

@@ -13,6 +13,7 @@ use rdra_ish_core::model::{
 };
 use rdra_ish_syntax::ast::ArithOp;
 
+use super::super::dates;
 use super::super::ir::{DomainModel, Field, Scalar};
 use super::EntityStore;
 use crate::sql::{columns_read, MOST_DERIVED_DIGITS};
@@ -167,7 +168,7 @@ pub(super) fn sum<'a>(numbers: impl Iterator<Item = &'a str>) -> String {
 /// Whether a database can compute `expr`: `now` is no value of the row.
 fn reads_no_clock(expr: &DerivedExpr) -> bool {
     match expr {
-        DerivedExpr::Arith(_) => true,
+        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => true,
         DerivedExpr::Logical(e) => e.comparisons().iter().all(|c| c.rhs != CmpRhs::Now),
     }
 }
@@ -348,6 +349,12 @@ impl Row<'_> {
                 };
                 Some(Value::Number(number(lhs)?.calculate(*op, number(rhs)?)))
             }
+            DerivedExpr::Moved(date) => match self.column(&date.column)? {
+                Value::Text(text) => {
+                    dates::moved(&text, date.shift.signed_minutes()).map(Value::Text)
+                }
+                _ => None,
+            },
         }
     }
 

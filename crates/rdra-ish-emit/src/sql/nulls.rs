@@ -87,7 +87,7 @@ fn nullable<'e>(
 /// The expression the database computes the column by. One that reads the time is stored.
 fn computed(column: &ModelColumn) -> Option<&DerivedExpr> {
     column.derived_expr.as_ref().filter(|e| match e {
-        DerivedExpr::Arith(_) => true,
+        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => true,
         DerivedExpr::Logical(e) => e.comparisons().iter().all(|p| p.rhs != CmpRhs::Now),
     })
 }
@@ -126,6 +126,7 @@ impl Outcome<'_> {
                 };
                 compared(of(&a.lhs), of(&a.rhs))
             }
+            DerivedExpr::Moved(date) => self.column(&date.column),
             DerivedExpr::Logical(e) => self.logical(e),
         }
     }

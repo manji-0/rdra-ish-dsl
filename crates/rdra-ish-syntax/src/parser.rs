@@ -376,7 +376,8 @@ fn expr_annotation(
         })
 }
 
-/// `operand (+|-|*) operand` over a column or an integer, or a logical expression.
+/// `operand (+|-|*) operand` over a column or an integer, a column with a length of time after it
+/// (`delivered_at + days(30)`), or a logical expression.
 fn column_expr() -> impl Parser<Token, ColumnExpr, Error = SyntaxError> + Clone {
     let arith_operand =
         select! { Token::IntLit(s) => Operand::IntLit(s) }.or(column_name().map(Operand::Column));
@@ -388,7 +389,7 @@ fn column_expr() -> impl Parser<Token, ColumnExpr, Error = SyntaxError> + Clone 
     let arith = arith_operand
         .clone()
         .then(arith_op)
-        .then(arith_operand)
+        .then(duration().or(arith_operand))
         .map_with_span(|((lhs, op), rhs), span| ColumnExpr::Arith(Arith { lhs, op, rhs, span }));
     arith.or(logical_expr().map(ColumnExpr::Logical))
 }
@@ -761,6 +762,19 @@ fn duration() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
 /// The span and the text of each duration in a unit that is none, `months(1)`.
 fn unknown_units(items: &[Item]) -> Vec<(Span, DurationLit)> {
     let mut out = Vec::new();
+    for ann in items.iter().flat_map(|item| match item {
+        Item::Instance(inst) => Vec::from_iter(inst.columns.iter().flat_map(|c| &c.annotations)),
+        _ => Vec::new(),
+    }) {
+        if let Annotation::Check(ColumnExpr::Arith(a)) | Annotation::Derived(ColumnExpr::Arith(a)) =
+            ann
+        {
+            match &a.rhs {
+                Operand::Duration(d) if d.unit().is_none() => out.push((a.span.clone(), d.clone())),
+                _ => {}
+            }
+        }
+    }
     each_comparison(items, &mut |cmp, _| {
         if let Some(Offset {
             amount: Operand::Duration(d),

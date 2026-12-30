@@ -108,7 +108,7 @@ pub use view::{
 };
 pub use work::{BfsStop, EngineStop, OverWork, WorkBudget, WorkStop};
 
-use crate::model::SemanticModel;
+use crate::model::{ClockMarks, SemanticModel};
 
 /// A built system and what the build found. `build` never fails: callers gate on
 /// `has_errors(&built.diags)`. A scope's `--buc` decides which use cases the system has;
@@ -149,6 +149,9 @@ pub struct TransitionSystem {
     /// The semantic reference the build read of the model, when the model is in its subset
     /// (`refcheck.rs`); a cone keeps it. No run reads it but the checks against it.
     reference: Option<refcheck::Reference>,
+    /// The marks of the lengths of time in the guards, for what reads the system beside the
+    /// model. No run reads them.
+    clock: Option<ClockMarks>,
     /// The work budget the symbolic engine stopped at on S, when the cone runs unreduced for it.
     s_over_work: work::SOverWork,
 }
@@ -163,6 +166,12 @@ impl TransitionSystem {
     /// the row runs inside the call.
     pub fn build_for_code(model: &SemanticModel, bounds: Bounds) -> Built {
         build::build(model, bounds, &Scope::ALL, false)
+    }
+
+    /// The marks of the lengths of time that move a date which something reads
+    /// ([`SemanticModel::clock_marks`]).
+    pub fn clock_marks(&self) -> Option<&ClockMarks> {
+        self.clock.as_ref()
     }
 
     fn empty(bounds: Bounds) -> Self {
@@ -183,6 +192,7 @@ impl TransitionSystem {
             plans: explore::Plans::default(),
             bit_tables: Default::default(),
             reference: None,
+            clock: None,
             s_over_work: work::SOverWork::default(),
         }
     }

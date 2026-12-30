@@ -6,9 +6,11 @@ use super::{cmp_op, columns_cmp, one_slot_set, present};
 use crate::lifecycle::build::naming::is_driven;
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
-use crate::lifecycle::types::{Arith, At, CmpOp, Domain, Pred, Site, Term, Value, ARITH_MOST};
+use crate::lifecycle::types::{
+    Arith, ArithOp, At, CmpOp, Domain, Pred, Site, Term, Value, ARITH_MOST,
+};
 use crate::model::{
-    ArithExpr, ArithOperand, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue,
+    ArithOperand, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, Duration, EffectValue,
     EntityKey, FkId, ParentRef,
 };
 
@@ -28,7 +30,21 @@ enum Unheld {
 /// put in as its expression: one that reads another twice doubles them.
 const MOST_OPERATIONS: usize = 64;
 
+/// The operation that adds `marks`, or takes them away where they are below 0.
+pub(in crate::lifecycle::build) fn added(marks: i64) -> ArithOp {
+    match marks < 0 {
+        true => ArithOp::Sub,
+        false => ArithOp::Add,
+    }
+}
+
 impl<'m> Builder<'m> {
+    /// The marks of the clock that `shift` adds, below 0 for one it takes away.
+    pub(in crate::lifecycle::build) fn marks(&self, shift: &Duration) -> i64 {
+        let clock = (self.ts.clock.as_ref()).expect("a date that is read has marks");
+        clock.of_duration(shift)
+    }
+
     /// The term that reads a column of the row `at`, and its domain: the slot of its var, or
     /// the arithmetic of a `@derived` column over the columns it reads.
     pub(in crate::lifecycle::build) fn slot(
@@ -38,19 +54,21 @@ impl<'m> Builder<'m> {
         at: At,
     ) -> Option<(Term, Domain)> {
         match self.derived(ek, column) {
-            Some(DerivedExpr::Arith(expr)) => self.calculated(ek, column, expr, at, &mut 0).ok(),
+            Some(expr @ (DerivedExpr::Arith(_) | DerivedExpr::Moved(_))) => {
+                self.calculated(ek, column, expr, at, &mut 0).ok()
+            }
             _ => self.var_slot(ek, column, at),
         }
     }
 
-    /// The value of an arithmetic `@derived` column: `expr` over the columns it reads, a derived
-    /// one of them read the same way, and `operations` the ones built so far. Analysis has
-    /// rejected a cycle.
+    /// The value of a `@derived` column that is a number, or a date in marks of the clock: `expr`
+    /// over the columns it reads, a derived one of them read the same way, and `operations` the
+    /// ones built so far. Analysis has rejected a cycle.
     fn calculated(
         &self,
         ek: EntityKey,
         column: &str,
-        expr: &ArithExpr,
+        expr: &DerivedExpr,
         at: At,
         operations: &mut usize,
     ) -> Result<(Term, Domain), Unheld> {
@@ -58,12 +76,10 @@ impl<'m> Builder<'m> {
         if *operations > MOST_OPERATIONS {
             return Err(Unheld::TooLong);
         }
-        let mut operand = |o: &ArithOperand| {
-            let column = match o {
-                ArithOperand::Int(n) => return Ok((Term::Int(*n), Domain::Int)),
-                ArithOperand::Column(c) => c,
-            };
-            if let Some(DerivedExpr::Arith(inner)) = self.derived(ek, column) {
+        let mut read = |column: &String| {
+            if let Some(inner @ (DerivedExpr::Arith(_) | DerivedExpr::Moved(_))) =
+                self.derived(ek, column)
+            {
                 return self.calculated(ek, column, inner, at, operations);
             }
             if self.model.column_fk(ek, column).is_some() {
@@ -72,11 +88,23 @@ impl<'m> Builder<'m> {
             self.var_slot(ek, column, at)
                 .ok_or_else(|| Unheld::NoVar(column.clone()))
         };
-        let ((lhs, ld), (rhs, rd)) = (operand(&expr.lhs)?, operand(&expr.rhs)?);
+        let mut operand = |o: &ArithOperand| match o {
+            ArithOperand::Int(n) => Ok((Term::Int(*n), Domain::Int)),
+            ArithOperand::Column(c) => read(c),
+        };
+        let ((lhs, ld), op, (rhs, rd)) = match expr {
+            DerivedExpr::Arith(e) => (operand(&e.lhs)?, e.op, operand(&e.rhs)?),
+            DerivedExpr::Moved(date) => {
+                let marks = self.marks(&date.shift);
+                let by = (Term::Int(marks.abs()), Domain::Int);
+                (read(&date.column)?, added(marks), by)
+            }
+            DerivedExpr::Logical(_) => unreachable!("a condition is no number"),
+        };
         let term = Term::Arith(Box::new(Arith {
             column: column.to_string(),
             lhs,
-            op: expr.op,
+            op,
             rhs,
         }));
         if term.span(self.bounds.int_max).is_none() {
@@ -129,7 +157,8 @@ impl<'m> Builder<'m> {
         at: At,
         site: &Site,
     ) -> Option<(Term, Domain)> {
-        if let Some(DerivedExpr::Arith(expr)) = self.derived(ek, column) {
+        let derived = self.derived(ek, column);
+        if let Some(expr @ (DerivedExpr::Arith(_) | DerivedExpr::Moved(_))) = derived {
             let reason = match self.calculated(ek, column, expr, at, &mut 0) {
                 Ok(found) => return Some(found),
                 Err(Unheld::Key(key)) => {
@@ -206,7 +235,7 @@ impl<'m> Builder<'m> {
         if let Some(DerivedExpr::Logical(expr)) = self.derived(ek, column) {
             return self.derived_eq(ek, at, expr, value, site);
         }
-        let calculated = matches!(self.derived(ek, column), Some(DerivedExpr::Arith(_)));
+        let calculated = self.derived(ek, column).is_some();
         if let (false, EffectValue::Int(n)) = (calculated, value) {
             if !(0..=i64::from(self.bounds.int_max)).contains(n) {
                 self.out_of_bounds(*n, site, ek);
@@ -368,7 +397,7 @@ impl<'m> Builder<'m> {
         site: &Site,
         what: &str,
     ) -> Option<Term> {
-        if let Some(DerivedExpr::Arith(_)) = self.derived(ek, column) {
+        if let Some(DerivedExpr::Arith(_) | DerivedExpr::Moved(_)) = self.derived(ek, column) {
             return self.read_slot(ek, column, at, site).map(|(term, _)| term);
         }
         match self.slot(ek, column, at) {

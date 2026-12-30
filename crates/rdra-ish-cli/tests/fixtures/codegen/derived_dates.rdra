@@ -1,0 +1,64 @@
+// `@derived` dates of both types in the tables of the databases: a `Date` and a `DateTime`, one
+// that moves another `@derived` date, and one that may be null (codegen_stores.rs).
+entity Loan "Loan" {
+  id: Int @pk
+  status: Enum(lent, late, returned) @default(lent)
+  lent_on: Date @default(now())
+  due_on: Date @derived(lent_on + days(28))
+  warn_on: Date @derived(due_on - days(14))
+  returned_on: Date @null
+  purge_on: Date @null @derived(returned_on + days(14))
+}
+
+entity Notice "Notice" {
+  id: Int @pk
+  due_on: Date
+}
+relate(Notice, Loan, N:1)
+
+entity Session "Session" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  opened_at: DateTime @default(now())
+  expires_at: DateTime @derived(opened_at + days(14))
+  closed_at: DateTime @null
+  purge_at: DateTime @null @derived(closed_at + days(14))
+}
+
+usecase Lend "Lend"
+creates(Lend, Loan)
+
+usecase Warn "Warn"
+reads(Warn, Loan)
+creates(Warn, Notice)
+applies_to(WarnTime, Warn)
+sets(Warn, Notice.due_on == Loan.due_on)
+
+usecase MarkLate "Mark late"
+updates(MarkLate, Loan)
+transitions(MarkLate, Loan.status, lent -> late).when(Overdue)
+
+usecase Return "Return"
+updates(Return, Loan)
+transitions(Return, Loan.status, lent -> returned)
+transitions(Return, Loan.status, late -> returned)
+sets(Return, Loan.returned_on == now)
+
+usecase Start "Start"
+creates(Start, Session)
+
+usecase Close "Close"
+updates(Close, Session)
+transitions(Close, Session.status, open -> closed).when(Expired)
+sets(Close, Session.closed_at == now)
+
+condition WarnTime "It is time to warn"
+holds(WarnTime, Loan.warn_on <= now)
+condition Overdue "The loan is overdue"
+holds(Overdue, Loan.due_on < now)
+condition Expired "The session has expired"
+holds(Expired, Session.expires_at <= now)
+
+forbidden(Loan, status == late, due_on >= now)
+forbidden(Loan, purge_on <= returned_on)
+forbidden(Session, status == closed, closed_at < expires_at)

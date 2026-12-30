@@ -859,6 +859,7 @@ mod proofs {
             reduction: None,
             plans: crate::lifecycle::explore::Plans::default(),
             reference: None,
+            clock: None,
             s_over_work: Default::default(),
             bit_tables: Default::default(),
         }

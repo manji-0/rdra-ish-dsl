@@ -102,6 +102,47 @@ fn a_derived_column_is_generated_and_the_foreign_key_is_indexed() {
     ));
 }
 
+/// PostgreSQL takes no time with a zone plus an interval in a generated column, since it depends
+/// on the zone of the session; SQLite's functions drop the offset of a `DateTime`, so the
+/// generated stores write that one.
+#[test]
+fn a_derived_date_is_generated_where_the_dialect_can_compute_it() {
+    let model = r#"
+entity Loan "Loan" {
+  id: Int @pk
+  lent_on: Date
+  due_on: Date @derived(lent_on + days(14))
+  warn_on: Date @derived(due_on - days(3))
+  at: DateTime @null
+  until: DateTime @null @derived(at + hours(36))
+}
+"#;
+    let has = |dialect, line: &str| {
+        let out = sql(model, dialect);
+        assert!(out.contains(line), "{line}\n{out}");
+    };
+    has(
+        Dialect::Postgres,
+        "\"due_on\" DATE NOT NULL GENERATED ALWAYS AS (\"lent_on\" + 14) STORED",
+    );
+    has(
+        Dialect::Postgres,
+        "\"warn_on\" DATE NOT NULL GENERATED ALWAYS AS ((\"lent_on\" + 14) - 3) STORED",
+    );
+    has(
+        Dialect::Postgres,
+        "\"until\" TIMESTAMPTZ GENERATED ALWAYS AS ((\"at\" AT TIME ZONE 'UTC' + INTERVAL '36 hours') AT TIME ZONE 'UTC') STORED",
+    );
+    has(
+        Dialect::Sqlite,
+        "\"due_on\" TEXT NOT NULL GENERATED ALWAYS AS (date(\"lent_on\", '+14 days')) VIRTUAL",
+    );
+    has(
+        Dialect::Sqlite,
+        "\"until\" TEXT /* derived: at + hours(36) */",
+    );
+}
+
 /// A logical `@derived` `in` is SQL's `IN`, null on a null operand, unless it lists `null` or
 /// `present`: then it is the `or` of its equalities, which test `IS NULL` / `IS NOT NULL`
 /// rather than `= NULL` (#374).

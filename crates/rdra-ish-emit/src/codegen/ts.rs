@@ -2276,6 +2276,7 @@ fn expr(
                 TimeOperand::Input {
                     input: i, nullable, ..
                 } => (input(*i).0, given(*i, *nullable), *nullable),
+                TimeOperand::Local { name, nullable, .. } => (local(name), local(name), *nullable),
             };
             let holds = if left.is_date_time() {
                 format!("$compareDateTimes({time}, {now}) {} 0", cmp(op))

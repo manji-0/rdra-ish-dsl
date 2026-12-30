@@ -493,7 +493,8 @@ pub enum StateDiag {
     /// `sets(UC, E.column == E.column + days(7))` where the marks keep only the order of the
     /// model's lengths of time, so a date moved twice may pass one it does not pass in reality.
     MovedDateOrderOnly {
-        usecase: String,
+        /// `None` for a `@derived` column, which moves the date it reads.
+        usecase: Option<String>,
         column: String,
         /// The marks of each length (`ClockMarks::text`).
         marks: String,
@@ -819,7 +820,10 @@ impl StateDiag {
             StateDiag::ClockTooShort { .. } => with("ClockTooShort", &[]),
             StateDiag::MovedDateOrderOnly {
                 usecase, column, ..
-            } => with("MovedDateOrderOnly", &[usecase, column]),
+            } => match usecase {
+                Some(usecase) => with("MovedDateOrderOnly", &[usecase, column]),
+                None => with("MovedDateOrderOnly", &[column]),
+            },
             StateDiag::AmbiguousOwnerLink { a, b, .. } => with("AmbiguousOwnerLink", &[a, b]),
             StateDiag::ContradictoryDrivenComparison {
                 usecase,
@@ -1590,7 +1594,8 @@ impl fmt::Display for StateDiag {
                 ..
             } => write!(
                 f,
-                "{usecase} moves the date {column}, and the clock keeps only the order of the lengths of time: {marks}. A date moved more than once, or moved from another date, may come before or after one it does not in reality"
+                "{} moves the date {column}, and the clock keeps only the order of the lengths of time: {marks}. A date moved more than once, or moved from another date, may come before or after one it does not in reality",
+                usecase.as_deref().unwrap_or("@derived")
             ),
             StateDiag::UnboundCopySource {
                 usecase,

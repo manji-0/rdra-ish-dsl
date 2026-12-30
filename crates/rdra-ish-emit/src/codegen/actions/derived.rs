@@ -6,11 +6,11 @@
 
 use rdra_ish_core::model::{
     ArithExpr, ArithOperand, CheckExpr, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr,
-    EffectValue, Entity, EntityKey, ModelColumn,
+    EffectValue, Entity, EntityKey, ModelColumn, MovedDate,
 };
 use rdra_ish_syntax::ast::ArithOp;
 
-use super::super::ir::{DateLocal, Local, LocalOf};
+use super::super::ir::{DateLine, DateLocal, Local, LocalOf};
 use super::*;
 
 /// What the function writes to one column the expression reads.
@@ -114,7 +114,10 @@ fn once_each(each: Vec<Expr>, parts: impl Fn(Expr) -> Vec<Expr>) -> Vec<Expr> {
 /// The columns `expr` reads.
 pub(super) fn reads(expr: &DerivedExpr) -> Vec<String> {
     match expr {
-        DerivedExpr::Arith(expr) => expr.columns().map(str::to_string).collect(),
+        DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => {
+            let operands = expr.operands().unwrap_or_default();
+            operands.into_iter().map(str::to_string).collect()
+        }
         DerivedExpr::Logical(expr) => (expr.comparisons().into_iter())
             .flat_map(|prop| {
                 let right = match &prop.rhs {
@@ -140,8 +143,8 @@ pub(super) struct RowValues<'a> {
     pub(super) tag: Option<&'a (String, EnumValue)>,
     pub(super) null: &'a [String],
     pub(super) inputs: &'a [FnInput],
-    /// The dates the function computes.
-    pub(super) dates: &'a [DateLocal],
+    /// The dates the function computes, those of this row with their columns.
+    pub(super) dates: Vec<(Option<String>, DateLocal)>,
     /// The numbers the function calculates so far.
     pub(super) locals: Vec<Local>,
 }
@@ -156,7 +159,7 @@ impl RowValues<'_> {
             .find(|(f, _)| f.wire == column.name)
             .map(|(f, _)| f)
             .ok_or("the column has no field")?;
-        let kept = self.locals.len();
+        let kept = (self.locals.len(), self.dates.len());
         let value = self.derived(column).and_then(|value| {
             let maybe_null = match &value {
                 Written::Null => true,
@@ -196,7 +199,8 @@ impl RowValues<'_> {
             })
         });
         if value.is_err() {
-            self.locals.truncate(kept);
+            self.locals.truncate(kept.0);
+            self.dates.truncate(kept.1);
         }
         value
     }
@@ -262,6 +266,7 @@ impl RowValues<'_> {
                 self.truth(expr).map(|t| Written::Truth(Box::new(t)))
             }
             Some(DerivedExpr::Arith(expr)) => self.calculated(column, expr),
+            Some(DerivedExpr::Moved(date)) => self.moved(column, date),
             None => Err("the column is not derived".to_string()),
         }
     }
@@ -313,6 +318,44 @@ impl RowValues<'_> {
         Ok(self.hold(local))
     }
 
+    /// The date `date` gives `column`, in a local.
+    fn moved(&mut self, column: &ModelColumn, date: &MovedDate) -> Result<Written, String> {
+        let known = |(of, _): &&(Option<String>, DateLocal)| of.as_ref() == Some(&column.name);
+        if let Some((_, known)) = self.dates.iter().find(known) {
+            return Ok(Written::Value(known.operand()));
+        }
+        let ty = match column.col_type {
+            ColumnType::Date => Scalar::Date,
+            ColumnType::DateTime => Scalar::DateTime,
+            _ => return Err("the column is not a date".to_string()),
+        };
+        let base = match self.written(&date.column)? {
+            Written::Null => return Ok(Written::Null),
+            Written::Value(of) if of.scalar() == Some(ty) => of,
+            _ => return Err(format!("it moves {}, which is no plain date", date.column)),
+        };
+        let clock = self.model.clock_marks();
+        let held = DateLocal {
+            name: self.local_name(&self.local_of(&column.name, None)),
+            ty,
+            nullable: base.nullable(),
+            lines: vec![DateLine {
+                when: None,
+                base: Some(base),
+                minutes: date.shift.signed_minutes(),
+                marks: clock.map_or(0, |c| c.of_duration(&date.shift)),
+            }],
+            message: format!(
+                "rdra-ish: {}.{} leaves the years 1 to 9999",
+                self.entity().id,
+                column.name
+            ),
+        };
+        let of = held.operand();
+        self.dates.push((Some(column.name.clone()), held));
+        Ok(Written::Value(of))
+    }
+
     fn local_of(&self, column: &str, cast: Option<Scalar>) -> LocalOf {
         LocalOf {
             row: self.row.to_string(),
@@ -328,7 +371,7 @@ impl RowValues<'_> {
             base.push_str(&format!("_as_{}", snake(ty.name())));
         }
         let free = |name: &String| {
-            let dates = self.dates.iter().map(|d| &d.name);
+            let dates = self.dates.iter().map(|(_, d)| &d.name);
             (self.locals.iter().map(|l| &l.name).chain(dates))
                 .all(|taken| type_ident(taken) != type_ident(name))
         };
@@ -484,9 +527,9 @@ impl RowValues<'_> {
             } => Written::Switch { row, field, arms },
             Assigned::EventId { .. } | Assigned::MarkId { .. } => Written::Present,
             // A copy of a calculated number, or a sum that needs both ends of its range tested.
-            Assigned::Local { name, .. } if self.dates.iter().any(|d| d.name == name) => {
-                let date = self.dates.iter().find(|d| d.name == name);
-                Written::Value(date.expect("it is one of them").operand())
+            Assigned::Local { name, .. } if self.dates.iter().any(|(_, d)| d.name == name) => {
+                let date = self.dates.iter().find(|(_, d)| d.name == name);
+                Written::Value(date.expect("it is one of them").1.operand())
             }
             Assigned::Local { name, .. } => {
                 let held = self.held(&name);
