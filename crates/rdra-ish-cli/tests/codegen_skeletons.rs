@@ -1097,6 +1097,37 @@ fn async_rust_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&RUST, "async = true\n", &[]);
 }
 
+/// A model begins with its entities, and one use case may have no function: there is no service to
+/// probe then, so no file names one, and the check says that there is nothing to run. The next use
+/// case brings the service.
+#[test]
+fn a_model_with_nothing_to_call_has_no_probe() {
+    let order = "entity Order \"Order\" {\n  id: Int @pk\n  \
+                 status: Enum(open, shipped) @default(open) @end(open, shipped)\n}\n";
+    let counted = "usecase Place \"Place\"\nusecase Ship \"Ship\"\nevent EvPlaced \"placed\"\n\
+                   creates(Place, Order)\nraises(Place, EvPlaced)\n\
+                   triggers(EvPlaced, Ship).counted(2)\n\
+                   transitions(Ship, Order.status, open -> shipped)\n";
+    for lang in [&TS, &RUST, &GO] {
+        for (name, more) in [("entities", ""), ("counted", counted)] {
+            let dir = project(&format!("no-calls-{name}"), lang, "stores = \"memory\"\n");
+            let model = dir.join("model/shop.rdra");
+            std::fs::write(&model, format!("{order}{more}")).unwrap();
+            let all = generate(&dir);
+            assert!(!all.contains("rdra_contract"), "{all}");
+            let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+            assert!(ok, "{} {name}: {all}", lang.table);
+            let says = "the model has no use case with a function to call yet";
+            assert!(all.contains(says), "{all}");
+
+            let add = "usecase Add \"Add\"\ncreates(Add, Order)\n";
+            std::fs::write(&model, format!("{order}{add}")).unwrap();
+            let all = generate(&dir);
+            assert!(all.contains("rdra_contract"), "{all}");
+        }
+    }
+}
+
 /// `Debug` hides a marked column, so the check of the stores says that its value is another one.
 #[test]
 fn a_store_that_changes_a_hidden_column_fails_its_check() {
