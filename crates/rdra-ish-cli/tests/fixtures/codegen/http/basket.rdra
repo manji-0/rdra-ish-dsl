@@ -14,6 +14,7 @@ entity Product "Product" {
 entity Order "Order" {
   id: Int @pk @generated(identity)
   note: String(1..50) @null
+  total: Int @range(0..*)
   status: Enum(placed, paid) @default(placed) @end(paid)
 }
 entity OrderLine "Order line" {
@@ -39,6 +40,7 @@ creates(ReceiveProduct, Product)
 chooses(ReceiveProduct, Product.stock)
 creates(PlaceOrder, Order)
 chooses(PlaceOrder, Order.note)
+chooses(PlaceOrder, Order.total)
 creates(PlaceOrder, OrderLine).many()
 chooses(PlaceOrder, OrderLine.qty)
 updates(PlaceOrder, Product)

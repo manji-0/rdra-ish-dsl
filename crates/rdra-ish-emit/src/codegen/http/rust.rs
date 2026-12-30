@@ -5,7 +5,9 @@ use super::super::rust::ident;
 use super::super::rust_port::{called, parse};
 use super::super::skeleton::{unwritten_mark, Skeleton, HEADER};
 use super::super::{snake, string_literal, CodegenError, Lang};
-use super::{refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN, SENDER};
+use super::{
+    refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_NEVER_RAN, HTTP_OK, HTTP_UNWRITTEN, SENDER,
+};
 
 /// The types the section declares.
 const TYPES: [&str; 5] = [
@@ -84,6 +86,7 @@ fn print(domain: &DomainModel, port: &PortDecl) -> String {
         .replace("{format}", &string_literal(CASES_FORMAT))
         .replace("{fault}", HTTP_FAULT)
         .replace("{ok}", HTTP_OK)
+        .replace("{never}", HTTP_NEVER_RAN)
         .replace("{unwritten}", HTTP_UNWRITTEN)
         .replace("{seed}", &called(port.asynchronous, "port", "seed(rows)"))
         .replace(
@@ -290,6 +293,8 @@ pub fn conform_http<Port: ConformancePort>(
     let mut unwritten: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     let mut called: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     let mut ran: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
+    // Of which a call that the model runs is refused for a value of the service's own.
+    let mut denied: ::std::collections::BTreeSet<String> = ::std::collections::BTreeSet::new();
     let (mut runs, mut refused, mut callerless) = (0_usize, 0_usize, 0_usize);
     let mut at_clock: ::std::collections::BTreeMap<String, usize> = ::std::collections::BTreeMap::new();
     for (n, line) in lines {
@@ -338,6 +343,9 @@ pub fn conform_http<Port: ConformancePort>(
                     }
                     Ok(false) => {
                         called.insert(case.api);
+                        if answer.is_none() {
+                            denied.insert(of.clone());
+                        }
                         *own.entry(of).or_insert(0) += 1;
                     }
                     Ok(true) => {
@@ -374,9 +382,9 @@ pub fn conform_http<Port: ConformancePort>(
     }
     if !own.is_empty() {
         line.push_str(&format!("; refused for a value of the service's own, which the model cannot tell: {}", each(&own)));
-        let never: Vec<&str> = own.keys().filter(|api| !ran.contains(*api)).map(String::as_str).collect();
+        let never: Vec<&str> = denied.difference(&ran).map(String::as_str).collect();
         if !never.is_empty() {
-            line.push_str(&format!(", and no call ran of {}", never.join(", ")));
+            line.push_str(&format!("{never}{}", never.join(", ")));
         }
     }
     if !unwritten.is_empty() {

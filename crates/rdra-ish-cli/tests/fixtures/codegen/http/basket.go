@@ -34,6 +34,10 @@ func Router(db domain.Db) http.Handler {
 			http.Error(w, "request", http.StatusBadRequest)
 			return
 		}
+		if fault("several_refused") && len(request.Lines) > 1 {
+			http.Error(w, "Range_Order_total", http.StatusUnprocessableEntity)
+			return
+		}
 		out, err := place(r.Context(), db, request.Note, request.Lines)
 		if err != nil {
 			refusal := dto.ApiRefusalOf(err)
@@ -78,7 +82,8 @@ func place(ctx context.Context, db domain.Db, note *string, asked []dto.LineRequ
 	// As the generated comment asks: two calls lock the products in one order.
 	slices.SortStableFunc(lines, func(a, b dto.LineRequest) int { return cmp.Compare(a.Product, b.Product) })
 	out, err := domain.ExecutePlaceOrder(ctx, db, domain.IssueCustomerCapability(), lines[0].Product, func(context.Context, domain.PlaceOrderContext, domain.Stores) (domain.PlaceOrderValues, error) {
-		values := domain.NewPlaceOrderValues(note, lines[0].Qty, lines[0].Text, lines[0].Mark)
+		// A total is the service's own: the model says nothing of it.
+		values := domain.NewPlaceOrderValues(note, 1, lines[0].Qty, lines[0].Text, lines[0].Mark)
 		for _, line := range lines[1:] {
 			values.MoreOrderLineRows = append(values.MoreOrderLineRows, domain.PlaceOrderMoreOrderLineRow{
 				Product: line.Product,

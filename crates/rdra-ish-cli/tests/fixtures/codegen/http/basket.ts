@@ -17,6 +17,9 @@ export async function answer(db: Database, body: string, caller: string | null):
   if (!request.ok) {
     return { status: 400, body: "request" };
   }
+  if (fault("several_refused") && request.value.lines.length > 1) {
+    return { status: 422, body: "Range_Order_total" };
+  }
   const out = await place(db, request.value.note, request.value.lines);
   if (out.ok) {
     const { id, note } = out.value.order;
@@ -62,6 +65,8 @@ async function place(db: Database, note: string | null, asked: Lines): Promise<d
     ok: true,
     value: {
       orderNote: note,
+      // A total is the service's own: the model says nothing of it.
+      orderTotal: 1,
       ...values(first),
       moreOrderLineRows: more.map((line) => ({ product: line.product, ...values(line) })),
     },

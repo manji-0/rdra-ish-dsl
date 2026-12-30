@@ -6,7 +6,9 @@ use super::super::ir::{DomainModel, Field, FieldType, PortDecl, PortEntity, Scal
 use super::super::service::name;
 use super::super::skeleton::{Skeleton, HEADER};
 use super::super::{string_literal, type_ident, CodegenError};
-use super::{refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_OK, HTTP_UNWRITTEN, SENDER};
+use super::{
+    refuse_taken, CASES_FORMAT, HTTP_FAULT, HTTP_NEVER_RAN, HTTP_OK, HTTP_UNWRITTEN, SENDER,
+};
 
 /// The names the section exports.
 const NAMES: [&str; 3] = ["HttpRequest", "HttpResponse", "ConformHttp"];
@@ -90,6 +92,7 @@ pub(in crate::codegen) fn add(
         .replace("{format}", &string_literal(CASES_FORMAT))
         .replace("{fault}", HTTP_FAULT)
         .replace("{ok}", HTTP_OK)
+        .replace("{never}", HTTP_NEVER_RAN)
         .replace("{unwritten}", HTTP_UNWRITTEN)
         .replace("{port}", &name(domain, "ServicePort"))
         .replace("{db}", &name(domain, "TestDb"))
@@ -288,6 +291,8 @@ func ConformHttp(
 	faults := map[string]string{}
 	own, unwritten, atClock := map[string]int{}, map[string]int{}, map[string]int{}
 	called, ran := map[string]bool{}, map[string]bool{}
+	// Of which a call that the model runs is refused for a value of the service's own.
+	denied := map[string]bool{}
 	runs, refused, callerless := 0, 0, 0
 	late := false
 	for n, line := range lines {
@@ -355,6 +360,9 @@ func ConformHttp(
 			case confHttpOwn:
 				called[it.api] = true
 				own[of]++
+				if kind == "C" {
+					denied[of] = true
+				}
 			case confHttpRight:
 				called[it.api] = true
 				switch {
@@ -398,14 +406,14 @@ func ConformHttp(
 	if len(own) > 0 {
 		line += "; refused for a value of the service's own, which the model cannot tell: " + each(own)
 		never := []string{}
-		for api := range own {
+		for api := range denied {
 			if !ran[api] {
 				never = append(never, api)
 			}
 		}
 		if len(never) > 0 {
 			sort.Strings(never)
-			line += ", and no call ran of " + strings.Join(never, ", ")
+			line += "{never}" + strings.Join(never, ", ")
 		}
 	}
 	if len(unwritten) > 0 {
