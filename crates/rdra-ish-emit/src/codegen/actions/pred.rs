@@ -17,8 +17,8 @@ pub(in crate::codegen) struct Quant<'a> {
     /// The input a written row's column was chosen into, by the column's var: a read of the
     /// successor `fold_next` leaves reads it.
     pub next_input: &'a dyn Fn(VarId) -> Option<(usize, FnInput)>,
-    /// The sum the function writes to a column, by the column's var.
-    pub next_sum: &'a dyn Fn(VarId) -> Option<Operand>,
+    /// The number the function writes to a column of the row of a param.
+    pub next_value: &'a dyn Fn(u8, &str) -> Option<Given>,
     /// The `Bound` index of the first quantifier's row.
     pub base: usize,
     /// The function's rows: a quantifier's row is numbered after them.
@@ -30,6 +30,14 @@ pub(in crate::codegen) struct Quant<'a> {
     pub lists: Vec<(String, String)>,
     /// The type of the current time the action's guards read.
     pub clock: Option<Scalar>,
+}
+
+/// A number a function writes, or gives a condition.
+#[derive(Clone)]
+pub(in crate::codegen) enum Given {
+    Null,
+    Number(i64),
+    Value(Operand),
 }
 
 /// A predicate on the rows `bind` names. `quant` lets it range over related rows.
@@ -268,11 +276,35 @@ pub(super) fn atom(
         return Err("a condition on a comparison proposition".into());
     };
     // A value the caller chooses for a written row: the condition reads the input.
-    if let At::Next(_) = at {
-        let (input, decl) = quant
-            .as_deref()
-            .and_then(|q| (q.next_input)(*var))
-            .ok_or_else(unsupported)?;
+    if let At::Next(p) = at {
+        let q = quant.as_deref().ok_or_else(unsupported)?;
+        let chosen = (q.next_input)(*var);
+        // One it calculates: whether it is null, which is all a literal other than a number asks.
+        if let (None, Domain::NullableInt, Term::Lit(v)) = (&chosen, &ts.var(*var).domain, rhs) {
+            let is_null = match (q.next_value)(*p, column).ok_or_else(unsupported)? {
+                Given::Null => Expr::True,
+                Given::Value(Operand::Field { row, field }) if field.nullable => {
+                    Expr::IsNull { row, field }
+                }
+                Given::Value(Operand::Input {
+                    input,
+                    nullable: true,
+                    ..
+                }) => Expr::InputIsNull { input },
+                Given::Value(Operand::Local {
+                    name,
+                    nullable: true,
+                    ..
+                }) => Expr::LocalIsNull { name },
+                Given::Number(_) | Given::Value(_) => Expr::False,
+            };
+            return match (op, *v == Value::NULL) {
+                (TsCmp::Eq, true) | (TsCmp::Ne, false) => Ok(is_null),
+                (TsCmp::Eq, false) | (TsCmp::Ne, true) => Ok(Expr::Not(Box::new(is_null))),
+                _ => Err(unsupported()),
+            };
+        }
+        let (input, decl) = chosen.ok_or_else(unsupported)?;
         return input_atom(&ts.var(*var).domain, op, rhs, input, &decl);
     }
     let quant_ref: &Option<&mut Quant<'_>> = quant;
@@ -527,8 +559,8 @@ fn compare_atom(
         return Ok(None);
     }
     let unsupported = || "a comparison of columns the generator does not print".to_string();
-    // `None` for a column its row's state keeps null.
-    let side = |t: &Term| -> Result<Option<Operand>, String> {
+    // Null for a column its row's state keeps null.
+    let side = |t: &Term| -> Result<Given, String> {
         let (at, column, var) = match t {
             Term::Slot { var, at } => match &ts.var(*var).kind {
                 VarKind::Column { column, .. } => (*at, column, Some(*var)),
@@ -538,21 +570,16 @@ fn compare_atom(
             Term::Arith(a) => (t.row().ok_or_else(unsupported)?, &a.column, None),
             _ => return Err(unsupported()),
         };
-        if let At::Next(_) = at {
-            let var = var.ok_or_else(|| {
-                "a condition on a derived column of the row the use case writes".to_string()
-            })?;
-            if let Some(sum) = quant.as_deref().and_then(|q| (q.next_sum)(var)) {
-                return Ok(Some(sum));
-            }
-            let (input, decl) = quant
-                .as_deref()
-                .and_then(|q| (q.next_input)(var))
-                .ok_or_else(unsupported)?;
+        if let At::Next(p) = at {
+            let q = quant.as_deref().ok_or_else(unsupported)?;
+            let chosen = var.and_then(|var| (q.next_input)(var));
+            let Some((input, decl)) = chosen else {
+                return (q.next_value)(p, column).ok_or_else(unsupported);
+            };
             let InputType::Value(FieldType::Scalar(ty)) = decl.ty else {
                 return Err(unsupported());
             };
-            return Ok(Some(Operand::Input {
+            return Ok(Given::Value(Operand::Input {
                 input,
                 nullable: decl.nullable,
                 ty,
@@ -560,7 +587,7 @@ fn compare_atom(
         }
         let (row, _, decl) = resolve(at, rows, bind, quant).ok_or_else(unsupported)?;
         if decl.always_null.contains(column) {
-            return Ok(None);
+            return Ok(Given::Null);
         }
         let field = (decl.fields.iter().find(|f| f.wire == *column))
             .ok_or_else(unsupported)?
@@ -568,30 +595,24 @@ fn compare_atom(
         if !matches!(field.ty, FieldType::Scalar(_)) {
             return Err(unsupported());
         }
-        Ok(Some(Operand::Field { row, field }))
+        Ok(Given::Value(Operand::Field { row, field }))
     };
     let literal = |n: i64, other: &Operand| match other.scalar() {
         Some(ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal)) => Ok(Operand::Number { n, ty }),
         Some(ty) => Err(format!("a comparison of a {} with a number", ty.name())),
         None => Err(unsupported()),
     };
-    let sides = match (number(lhs, rhs), number(rhs, lhs)) {
-        (Some(n), _) => match side(rhs)? {
-            Some(right) => Some((literal(n, &right)?, right)),
-            None => None,
-        },
-        (None, Some(n)) => match side(lhs)? {
-            Some(left) => Some((left.clone(), literal(n, &left)?)),
-            None => None,
-        },
-        (None, None) => side(lhs)?.zip(side(rhs)?),
-    };
-    let Some((left, right)) = sides else {
-        return Ok(Some(if op == TsCmp::Ne {
-            Expr::True
-        } else {
-            Expr::False
-        }));
+    let given = |n: Option<i64>, t: &Term| n.map_or_else(|| side(t), |n| Ok(Given::Number(n)));
+    let holds = |is: bool| if is { Expr::True } else { Expr::False };
+    let (left, right) = match (given(number(lhs, rhs), lhs)?, given(number(rhs, lhs), rhs)?) {
+        (Given::Null, _) | (_, Given::Null) => return Ok(Some(holds(op == TsCmp::Ne))),
+        (Given::Number(a), Given::Number(b)) => return Ok(Some(holds(ir_op(op).holds(a, b)))),
+        (Given::Number(n), Given::Value(right)) => (literal(n, &right)?, right),
+        (Given::Value(left), Given::Number(n)) => {
+            let n = literal(n, &left)?;
+            (left, n)
+        }
+        (Given::Value(left), Given::Value(right)) => (left, right),
     };
     if let (Operand::Field { row, field }, Operand::Number { n, ty: Scalar::Int }) = (&left, &right)
     {

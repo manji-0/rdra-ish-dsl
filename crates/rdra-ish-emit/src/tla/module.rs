@@ -701,8 +701,8 @@ fn action(ts: &TransitionSystem, names: &TlaNames, id: ActId, latches: &[Latch],
             depth: 0,
         };
         match g.sum() {
-            Some(sum) => ctx.sum(&sum),
-            None => ctx.pred(&g.pred),
+            Some(sum) if sum.of_slots() => ctx.sum(&sum),
+            _ => ctx.pred(&g.pred),
         }
     };
     // TLC reads a primed var only after the conjunct that binds it, and a guard on the

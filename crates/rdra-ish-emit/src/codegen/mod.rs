@@ -142,7 +142,7 @@ impl Ceilings {
                 }
                 c.label = label.unwrap_or_else(|| std::mem::take(&mut c.label));
                 let (ir::Expr::Ceiling { ceiling, .. }
-                | ir::Expr::InputCeiling { ceiling, .. }
+                | ir::Expr::ValueCeiling { ceiling, .. }
                 | ir::Expr::Amount {
                     ceiling: Some(ceiling),
                     ..

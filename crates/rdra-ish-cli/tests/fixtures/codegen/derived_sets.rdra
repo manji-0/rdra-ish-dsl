@@ -1,0 +1,45 @@
+// `sets` that take a calculated number away from a column of the parent: the cost of a row the step
+// creates, which it copies too and holds conditions on, and a number that may be below 0
+// (codegen_builds.rs, codegen_differential.rs, codegen_pbt.rs, codegen_pbt_go.rs,
+// codegen_pbt_rust.rs, codegen_replay.rs).
+entity Account "Account" {
+  id: Int @pk
+  balance: Int @default(3)
+}
+
+entity Item "Item" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  amount: Int @derived(qty * price)
+  charged: Int
+}
+
+entity Gift "Gift" {
+  id: Int @pk
+  qty: Int
+  net: Int @derived(qty - 2)
+}
+
+relate(Item, Account, N:1)
+relate(Gift, Account, N:1)
+
+usecase OpenAccount "Open an account"
+usecase Buy "Buy"
+usecase Give "Give"
+
+creates(OpenAccount, Account)
+creates(Buy, Item)
+chooses(Buy, Item.qty)
+chooses(Buy, Item.price)
+sets(Buy, Item.charged == Item.amount)
+sets(Buy, Account.balance == Account.balance - Item.amount)
+condition Worth "Costs something, and less than all there is"
+holds(Worth, Item.amount >= 1, Item.charged < Account.balance)
+applies_to(Worth, Buy)
+
+creates(Give, Gift)
+chooses(Give, Gift.qty)
+sets(Give, Account.balance == Account.balance - Gift.net)
+
+forbidden(Item, Item.charged != Item.amount)

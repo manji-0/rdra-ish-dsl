@@ -109,6 +109,7 @@ fn reads_shared_keys(f: &FnDecl, p: usize, sum: &SumDecl) -> bool {
             | Assigned::EventId { .. }
             | Assigned::MarkId { .. }
             | Assigned::Local { .. }
+            | Assigned::Written { .. }
             | Assigned::Null => true,
         }),
     });

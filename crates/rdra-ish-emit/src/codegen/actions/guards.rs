@@ -25,8 +25,8 @@ pub(super) fn fold_next(pred: &Pred, next: &dyn Fn(&Term) -> Option<NextRead>) -
         if !reads_next(t) {
             return Some(t.clone());
         }
-        // A derived column reads the field of a row only where every column it reads is
-        // still that row's own.
+        // A derived column reads the field of a row where every column it reads is still that
+        // row's own, else what the function calculates for the row it writes.
         if let Term::Arith(_) = t {
             let mut kept = true;
             let out = t.map_leaves(&mut |leaf| match (leaf, next(leaf)) {
@@ -41,7 +41,8 @@ pub(super) fn fold_next(pred: &Pred, next: &dyn Fn(&Term) -> Option<NextRead>) -
                     leaf.clone()
                 }
             });
-            return (kept && matches!(out.row(), Some(At::Param(_)))).then_some(out);
+            let own = kept && matches!(out.row(), Some(At::Param(_)));
+            return Some(if own { out } else { t.clone() });
         }
         Some(match next(t)? {
             NextRead::Value(v) => Term::Lit(v),

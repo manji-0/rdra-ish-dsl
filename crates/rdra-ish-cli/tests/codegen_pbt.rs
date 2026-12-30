@@ -745,6 +745,8 @@ fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     for name in [
         "offsets",
         "sum_columns",
+        "derived_sets",
+        "derived_copies",
         "created_copies",
         "given_values",
         "given_fields",

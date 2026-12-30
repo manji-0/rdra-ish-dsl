@@ -365,10 +365,7 @@ impl Call<'_, '_> {
             Operand::Field { row, field } => self.field(*row, field),
             Operand::Input { input, .. } | Operand::Choice { input, .. } => self.input(*input),
             Operand::Number { n, .. } => Val::Is(n.to_string()),
-            Operand::Local { name, .. } => (self.f.locals.iter())
-                .find(|l| l.name == *name)
-                .and_then(|l| self.local(l))
-                .unwrap_or(Val::Unknown),
+            Operand::Local { name, .. } => self.held(name),
             Operand::Sum {
                 base,
                 amount,
@@ -377,10 +374,19 @@ impl Call<'_, '_> {
         }
     }
 
+    /// What the function calculates as `name`.
+    fn held(&self, name: &str) -> Val {
+        (self.f.locals.iter())
+            .find(|l| l.name == name)
+            .and_then(|l| self.local(l))
+            .unwrap_or(Val::Unknown)
+    }
+
     fn amount(&self, a: &Amount) -> Val {
         match a {
             Amount::Field { row, field } => self.field(*row, field),
             Amount::Input(i) => self.input(*i),
+            Amount::Local(name) => self.held(name),
             Amount::Written { .. } => Val::Unknown,
             Amount::Number(n) => Val::Is(n.to_string()),
         }
@@ -497,7 +503,7 @@ impl Call<'_, '_> {
                 k,
                 ceiling,
             } => whole(self.field(*row, field), &|n| n <= ceiling.value() - k),
-            Expr::InputCeiling { input, ceiling, .. } => match self.input(*input) {
+            Expr::ValueCeiling { value, ceiling } => match self.operand(value) {
                 Val::Null => Some(true),
                 value => whole(value, &|n| (0..=ceiling.value()).contains(&n)),
             },
@@ -689,6 +695,7 @@ impl Call<'_, '_> {
             Assigned::EventId { field, .. } => self.event.get(field)?.stored.clone(),
             Assigned::MarkId { mark, .. } => self.marks.get(*mark)?.stored.clone(),
             Assigned::Null => NULL.to_string(),
+            Assigned::Written { .. } => return None,
             Assigned::Derived { expr, fails, .. } => {
                 match (self.eval(expr), fails.as_ref().map(|e| self.eval(e))) {
                     (Some(true), _) => "true".to_string(),

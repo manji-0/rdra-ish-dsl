@@ -83,6 +83,16 @@
   ([Derived numbers](docs/language-reference.md#derived-numbers)). These reads were the error
   `DerivedColumnRead`, which is left for an expression that reads a key, whose value can pass
   2147483647, or that holds more than 64 operations.
+- `sets` reads an arithmetic `@derived` column: `sets(PlaceOrder, OrderLine.charged == OrderLine.amount)` keeps
+  the number, and `sets(PlaceOrder, Account.balance == Account.balance - OrderLine.amount)` moves a column by it, for
+  each row of a `.many()` too. The use case does not run where the column written cannot hold the result. The generated
+  functions of all three languages calculate the number once and refuse such a call. Both lines were the errors
+  `SetsCopyMismatch` and `SetsOffsetUnsupported`, which are left for an expression that can be null where the
+  target is not, and one that reads no column
+  ([Derived numbers](docs/language-reference.md#derived-numbers)).
+- A use case gets its function where a sum on the row it creates reads another sum (`total == net + tax` beside
+  `grand == total + fee`), and where a condition reads a `@derived` number of a row it creates or
+  changes. They were checked, and the output named the use case under `Use cases with no function`.
 - `http_test = "../tests/support/http.rs"` in `[code.rust]`, `http.ts` in `[code.ts]`, or `../service/http_test.go` in `[code.go]`: `check --code=run` sends the calls of the model's traces
   through the HTTP handlers of the service, in the process of the test, and compares the status, the rows and the body
   with the model. It tries each API that has an `auth` without a caller too. The traces called the functions of the use cases alone, so a handler that swapped two values, dropped one or

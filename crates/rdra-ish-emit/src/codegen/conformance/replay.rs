@@ -1641,13 +1641,12 @@ pub(super) fn reads_input(e: &Expr, i: usize) -> bool {
         Expr::InputIsNull { input } => *input == i,
         Expr::InputEnumEq { input, .. }
         | Expr::InputBoolEq { input, .. }
-        | Expr::InputCeiling { input, .. }
         | Expr::TimeCmp {
             left: TimeOperand::Input { input, .. },
             ..
         } => *input == i,
         Expr::Compare { left, right, .. } => left.reads_input(i) || right.reads_input(i),
-        Expr::Takes { value, .. } => value.reads_input(i),
+        Expr::Takes { value, .. } | Expr::ValueCeiling { value, .. } => value.reads_input(i),
         Expr::SumTaken { add, .. } => {
             matches!(add, Addend::Amount { amount: Amount::Input(input), .. } if *input == i)
         }

@@ -665,7 +665,8 @@ impl<'a> Enc<'a> {
             bound: Vec::new(),
         };
         // A sum of two columns holds in every Int range, so its equation stands for its cases.
-        for sum in action.guards.iter().filter_map(Guard::sum) {
+        let in_cases = action.guards.iter().filter(|g| g.reads_bound());
+        for sum in in_cases.filter_map(Guard::sum) {
             let read = |t: &Term| match t {
                 Term::Slot { var, at } => {
                     let (row, _, frame) = self.row(*at, &scope);

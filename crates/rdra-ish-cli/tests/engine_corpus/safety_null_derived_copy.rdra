@@ -1,0 +1,29 @@
+// trap: a copy of a derived number is null while an operand is (rule 0), and never for -1, which
+// the TLA+ writes a null Int as: a rest of 0 less 1 is no number of the range, so the quote is not
+// closed (rule 1).
+// flags: --int-range-max 2
+// expect Forbidden_Quote_0: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Quote_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Quote "Quote" {
+  id: Int @pk
+  price: Int @default(0)
+  discount: Int @null
+  rest: Int @null @derived(price - discount)
+  kept: Int @null
+  closed: Bool @default(false)
+}
+
+usecase Offer "Offer a price"
+usecase Lower "Lower it"
+usecase Close "Close the quote"
+
+creates(Offer, Quote)
+sets(Lower, Quote.discount == present)
+sets(Close, Quote.kept == Quote.rest)
+sets(Close, Quote.closed == true)
+condition StillOpen "Still open"
+holds(StillOpen, Quote.closed == false)
+applies_to(StillOpen, Lower)
+
+forbidden(Quote, closed == true, kept == null)
+forbidden(Quote, closed == true, kept == null, discount == present)

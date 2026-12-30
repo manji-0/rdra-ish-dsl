@@ -111,6 +111,22 @@ fn once_each(each: Vec<Expr>, parts: impl Fn(Expr) -> Vec<Expr>) -> Vec<Expr> {
     out
 }
 
+/// The columns `expr` reads.
+pub(super) fn reads(expr: &DerivedExpr) -> Vec<String> {
+    match expr {
+        DerivedExpr::Arith(expr) => expr.columns().map(str::to_string).collect(),
+        DerivedExpr::Logical(expr) => (expr.comparisons().into_iter())
+            .flat_map(|prop| {
+                let right = match &prop.rhs {
+                    CmpRhs::Column(name) => Some(name.clone()),
+                    _ => None,
+                };
+                std::iter::once(prop.lhs_column.clone()).chain(right)
+            })
+            .collect(),
+    }
+}
+
 /// What the expressions read of the row the function writes.
 pub(super) struct RowValues<'a> {
     pub(super) model: &'a SemanticModel,
@@ -131,7 +147,8 @@ pub(super) struct RowValues<'a> {
 impl RowValues<'_> {
     /// The value of `column` (a `@derived` one), or why the function cannot compute it. The
     /// locals it needs are added to `locals`.
-    pub(super) fn value(&mut self, column: &ModelColumn) -> Result<Assigned, String> {
+    pub(super) fn value(&mut self, column: &str) -> Result<Assigned, String> {
+        let column = &self.column(column)?;
         let expr = (column.derived_expr.as_ref()).ok_or("the column is not derived")?;
         let target = (self.fields.iter())
             .find(|(f, _)| f.wire == column.name)
@@ -180,6 +197,50 @@ impl RowValues<'_> {
             self.locals.truncate(kept);
         }
         value
+    }
+
+    /// The sum the function writes to `column`, in a local, or the literal it comes to.
+    pub(super) fn number(&mut self, column: &str) -> Option<Amount> {
+        match self.written(column).ok()? {
+            Written::Number(n) => Some(Amount::Number(n)),
+            Written::Value(Operand::Local { name, .. }) => Some(Amount::Local(name)),
+            _ => None,
+        }
+    }
+
+    /// The name of the local that holds `base` plus or minus `amount`, written to `column`.
+    pub(super) fn sum_of(
+        &mut self,
+        column: &str,
+        base: Amount,
+        minus: bool,
+        amount: Amount,
+    ) -> String {
+        let (of, by) = (self.side(base), self.side(amount));
+        let local = self.sum((column, None), of, minus, by, Scalar::Int);
+        match self.hold(local) {
+            Written::Value(Operand::Local { name, .. }) => name,
+            _ => unreachable!("`hold` gives a local"),
+        }
+    }
+
+    /// A side of a sum, as a local reads it.
+    fn side(&self, side: Amount) -> Operand {
+        match side {
+            Amount::Field { row, field } => Operand::Field { row, field },
+            Amount::Input(input) => Operand::Input {
+                input,
+                nullable: self.inputs[input].nullable,
+                ty: Scalar::Int,
+            },
+            Amount::Number(n) => number(n),
+            Amount::Local(name) => self.held(&name).operand(),
+            Amount::Written { .. } => unreachable!("lowering resolves it first"),
+        }
+    }
+
+    fn held(&self, name: &str) -> &Local {
+        (self.locals.iter().find(|l| l.name == name)).expect("a row holds a local of the function")
     }
 
     fn entity(&self) -> &Entity {
@@ -410,26 +471,21 @@ impl RowValues<'_> {
                 amount,
                 minus,
             } => {
-                let side = |side: Amount| match side {
-                    Amount::Field { row, field } => Operand::Field { row, field },
-                    Amount::Input(input) => Operand::Input {
-                        input,
-                        nullable: self.inputs[input].nullable,
-                        ty: Scalar::Int,
-                    },
-                    Amount::Number(n) => number(n),
-                    Amount::Written { .. } => unreachable!("lowering resolves it first"),
-                };
-                let (of, by) = (side(base), side(amount));
+                let (of, by) = (self.side(base), self.side(amount));
                 self.hold(self.sum((name, None), of, minus, by, Scalar::Int))
             }
             Assigned::Switch {
                 row, field, arms, ..
             } => Written::Switch { row, field, arms },
             Assigned::EventId { .. } | Assigned::MarkId { .. } => Written::Present,
-            Assigned::Derived { .. } | Assigned::Local { .. } => {
-                unreachable!("only a derived column holds one")
+            // A copy of a calculated number, or a sum that needs both ends of its range tested.
+            Assigned::Local { name, .. } => {
+                let held = self.held(&name);
+                let (of, digits) = (held.operand(), held.scale);
+                self.stored(&column, of, digits)
             }
+            Assigned::Derived { .. } => unreachable!("only a derived column holds one"),
+            Assigned::Written { .. } => unreachable!("lowering resolves it first"),
         })
     }
 

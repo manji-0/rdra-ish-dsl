@@ -240,7 +240,19 @@ fn functions_agree_with_the_transition_system() {
                             let Some((var, got)) = at(&target.wire, post) else {
                                 continue;
                             };
+                            // No var holds a calculated number: `codegen_differential` runs it.
+                            let calculated = |a: &Amount| match a {
+                                Amount::Local(_) => true,
+                                Amount::Field { field, .. } => field.derived.is_some(),
+                                _ => false,
+                            };
                             let ok = match assigned {
+                                Assigned::From { field, .. } if field.derived.is_some() => true,
+                                Assigned::SumOf { base, amount, .. }
+                                    if calculated(base) || calculated(amount) =>
+                                {
+                                    true
+                                }
                                 Assigned::Lit { lit, .. } => match lit {
                                     Lit::Enum { value, .. } => {
                                         enum_name(ts, var, got).as_deref()
@@ -320,7 +332,7 @@ fn functions_agree_with_the_transition_system() {
                                             let s = usize::from(params[o.param]);
                                             read(&ts.entity(e).id, &to.wire, s, post)
                                         }),
-                                        Amount::Written { .. } => None,
+                                        Amount::Local(_) | Amount::Written { .. } => None,
                                     }
                                     };
                                     let (before, by) = (value(base), value(amount));
@@ -340,6 +352,7 @@ fn functions_agree_with_the_transition_system() {
                                 | Assigned::EventId { .. }
                                 | Assigned::Derived { .. }
                                 | Assigned::Local { .. } => true,
+                                Assigned::Written { .. } => false,
                             };
                             if !ok {
                                 failures.push(format!(

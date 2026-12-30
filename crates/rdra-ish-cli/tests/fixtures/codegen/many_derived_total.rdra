@@ -1,0 +1,26 @@
+// The total of an order from what each line costs, a calculated number, added to the order the same
+// call creates (codegen_builds.rs, codegen_differential.rs).
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(placed, paid) @default(placed)
+  total: Int @default(0)
+}
+entity Line "Line" {
+  id: Int @pk
+  qty: Int
+  price: Int
+  amount: Int @derived(qty * price)
+}
+relate(Line, Order, N:1)
+usecase Place "Place"
+usecase Pay "Pay"
+creates(Place, Order)
+creates(Place, Line).many()
+chooses(Place, Line.qty)
+chooses(Place, Line.price)
+sets(Place, Order.total == Order.total + Line.amount)
+condition Costs "A line costs something"
+holds(Costs, Line.amount >= 1)
+applies_to(Costs, Place)
+transitions(Pay, Order.status, placed -> paid)
+forbidden(Order, Line, Line.amount > Order.total).along(Line, Order)

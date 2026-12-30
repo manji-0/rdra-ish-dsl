@@ -11,7 +11,7 @@ use rdra_ish_syntax::ast::ArithOp;
 
 use super::ir::{
     Amount, DomainModel, Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local,
-    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, UseCaseErrorDecl, SENSITIVE,
+    Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step, UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -1955,7 +1955,15 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             invalid(message)
         ));
     }
-    for c in &f.conditions {
+    for step in f.steps() {
+        let c = match step {
+            Step::Condition(c) => c,
+            Step::Local(l) => {
+                let value = local_value(l, &read, &compared_input, &invalid(&l.message));
+                body.push_str(&format!("    let {} = {value};\n", ident(&l.name)));
+                continue;
+            }
+        };
         body.push_str(&format!(
                 "    if {} {{\n        return {RESULT}::Err({error}::Rejected(Rejected {{\n            condition: {},\n            label: {},\n            site: {},\n        }}));\n    }}\n",
                 expr(&c.expr.fails(), &row, &compared_input),
@@ -2015,10 +2023,6 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             format!("{} {{ {} }}", event.ty, parts.join(", "))
         };
         body.push_str(&format!("    let out_{} = {value};\n", snake(&event.ty)));
-    }
-    for l in &f.locals {
-        let value = local_value(l, &read, &compared_input, &invalid(&l.message));
-        body.push_str(&format!("    let {} = {value};\n", ident(&l.name)));
     }
     // The derived columns too: their expressions read the rows the result moves.
     let derived = |o: &str, field: &str| ident(&format!("derived_{o}_{field}"));
@@ -2144,6 +2148,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 Amount::Field { row, field } => read(*row, field),
                                 Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
                                 Amount::Number(n) => n.to_string(),
+                                Amount::Local(name) => ident(name),
                                 Amount::Written { .. } => unreachable!("lowering resolves it"),
                             };
                             let v = super::ir::sum_text(
@@ -2226,6 +2231,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                                 *w,
                             )
                         }
+                        Assigned::Written { .. } => unreachable!("lowering resolves it"),
                         Assigned::Null => format!("{OPTION}::None"),
                         Assigned::Derived { fails, wrap: w, .. } => {
                             wrap(derived(&o.name, &target.name), *w && fails.is_none())
@@ -2235,7 +2241,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             nullable,
                             wrap: w,
                         } => {
-                            let v = rewrap(ident(name), *nullable, false, target.wrapped);
+                            // Every use but the one of a number that has no other takes a copy.
+                            let copied = match super::ir::copies_local(f, name) {
+                                true => ".clone()",
+                                false => "",
+                            };
+                            let v = format!("{}{copied}", ident(name));
+                            let v = rewrap(v, *nullable, false, target.wrapped);
                             wrap(v, *w)
                         }
                     };
@@ -2418,6 +2430,29 @@ fn expr(
         let (name, wrapped) = input(*i);
         value(&name, wrapped)
     };
+    // What a side of a sum holds.
+    let held = |amount: &Amount| match amount {
+        Amount::Field { row, field } => read(row, field),
+        Amount::Input(i) => given(i),
+        Amount::Number(n) => n.to_string(),
+        Amount::Local(name) => ident(name),
+        Amount::Written { .. } => unreachable!("lowering resolves it"),
+    };
+    // The place of the one value a condition holds to a limit, and whether it is wrapped.
+    let one = |o: &Operand| match o {
+        Operand::Field { row: r, field } => (place(r, field), field.wrapped),
+        Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
+        Operand::Local { name, .. } => (ident(name), false),
+        Operand::Sum {
+            base,
+            amount,
+            minus,
+        } => {
+            let sum = super::ir::sum_text(&held(base), &held(amount), *minus, super::Lang::Rust);
+            (sum, false)
+        }
+        Operand::Number { .. } => unreachable!("a limit is on a column's value"),
+    };
     match e {
         Expr::True => "true".to_string(),
         Expr::False => "false".to_string(),
@@ -2506,71 +2541,40 @@ fn expr(
             amount,
             signed,
             ceiling,
-        } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(row, field),
-                Amount::Input(i) => given(i),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::amount_fits(
-                (&by(amount), *signed),
-                (&by(base), *base_signed),
-                ceiling,
-                super::Lang::Rust,
-            )
-        }
-        Expr::InputCeiling {
-            input: i,
-            ty: ty @ (Scalar::Money | Scalar::Decimal),
-            nullable,
+        } => super::ir::amount_fits(
+            (&held(amount), *signed),
+            (&held(base), *base_signed),
             ceiling,
-        } => {
-            let ty = ty.name();
+            super::Lang::Rust,
+        ),
+        Expr::ValueCeiling { value: of, ceiling } => {
+            let (name, wrapped) = one(of);
             let top = ceiling.name(super::Lang::Rust);
-            let within = |x: &str| {
-                format!(
-                    "({ty}({STRING}::from(\"0\"))..={ty}(::std::string::ToString::to_string(&{top}))).contains({x})"
-                )
-            };
-            let (name, wrapped) = input(*i);
-            if *nullable {
-                format!(
-                    "{}.is_none_or(|n| {})",
-                    option_ref(&name, wrapped),
-                    within("n")
-                )
-            } else {
-                within(&by_ref(&value(&name, wrapped)))
-            }
-        }
-        Expr::InputCeiling {
-            input: i,
-            nullable: true,
-            ceiling,
-            ..
-        } => {
-            let (name, wrapped) = input(*i);
-            let top = ceiling.name(super::Lang::Rust);
-            if wrapped {
-                format!(
+            match (of.scalar(), of.nullable()) {
+                (Some(ty @ (Scalar::Money | Scalar::Decimal)), nullable) => {
+                    let ty = ty.name();
+                    let within = |x: &str| {
+                        format!(
+                            "({ty}({STRING}::from(\"0\"))..={ty}(::std::string::ToString::to_string(&{top}))).contains({x})"
+                        )
+                    };
+                    match nullable {
+                        true => format!(
+                            "{}.is_none_or(|n| {})",
+                            option_ref(&name, wrapped),
+                            within("n")
+                        ),
+                        false => within(&by_ref(&value(&name, wrapped))),
+                    }
+                }
+                (_, true) if wrapped => format!(
                     "!{}.is_some_and(|n| !(0..={top}).contains(n))",
                     option_ref(&name, true)
-                )
-            } else {
-                format!("!{name}.is_some_and(|n| !(0..={top}).contains(&n))")
+                ),
+                (_, true) => format!("!{name}.is_some_and(|n| !(0..={top}).contains(&n))"),
+                (_, false) => format!("(0..={top}).contains({})", by_ref(&value(&name, wrapped))),
             }
         }
-        Expr::InputCeiling {
-            input: i,
-            nullable: false,
-            ceiling,
-            ..
-        } => format!(
-            "(0..={}).contains({})",
-            ceiling.name(super::Lang::Rust),
-            by_ref(&given(i))
-        ),
         Expr::TimeCmp { left, op, now } => {
             let now = given(now);
             let (time, nullable, wrapped) = match left {
@@ -2612,15 +2616,9 @@ fn expr(
                     amount,
                     minus,
                 } => {
-                    let by = |a: &Amount| match a {
-                        Amount::Field { row, field } => read(row, field),
-                        Amount::Input(i) => given(i),
-                        Amount::Number(n) => n.to_string(),
-                        Amount::Written { .. } => unreachable!("lowering resolves it"),
-                    };
                     let lang = super::Lang::Rust;
                     (
-                        super::ir::sum_text(&by(base), &by(amount), *minus, lang),
+                        super::ir::sum_text(&held(base), &held(amount), *minus, lang),
                         false,
                     )
                 }
@@ -2666,13 +2664,7 @@ fn expr(
             id,
             column,
         } => {
-            let (at, wrapped) = match of {
-                Operand::Field { row: r, field } => (place(r, field), field.wrapped),
-                Operand::Input { input: i, .. } | Operand::Choice { input: i, .. } => input(*i),
-                Operand::Number { .. } | Operand::Local { .. } | Operand::Sum { .. } => {
-                    unreachable!("a condition is on a column's value")
-                }
-            };
+            let (at, wrapped) = one(of);
             // `x` is a reference where the column takes null, and else a place.
             let within = |x: &str, reference: bool| {
                 let int = match (id, reference) {
@@ -2749,13 +2741,7 @@ fn expr(
             }
         }
         Expr::SumTaken { base, add, column } => {
-            let by = |amount: &Amount| match amount {
-                Amount::Field { row, field } => read(row, field),
-                Amount::Input(i) => given(i),
-                Amount::Number(n) => n.to_string(),
-                Amount::Written { .. } => unreachable!("lowering resolves it"),
-            };
-            super::ir::sum_taken(&by(base), add, &by, column, super::Lang::Rust)
+            super::ir::sum_taken(&held(base), add, &held, column, super::Lang::Rust)
         }
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i).0),
         Expr::LocalIsNull { name } => format!("{}.is_none()", ident(name)),

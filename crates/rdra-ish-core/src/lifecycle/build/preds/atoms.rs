@@ -31,7 +31,12 @@ const MOST_OPERATIONS: usize = 64;
 impl<'m> Builder<'m> {
     /// The term that reads a column of the row `at`, and its domain: the slot of its var, or
     /// the arithmetic of a `@derived` column over the columns it reads.
-    pub(super) fn slot(&self, ek: EntityKey, column: &str, at: At) -> Option<(Term, Domain)> {
+    pub(in crate::lifecycle::build) fn slot(
+        &self,
+        ek: EntityKey,
+        column: &str,
+        at: At,
+    ) -> Option<(Term, Domain)> {
         match self.derived(ek, column) {
             Some(DerivedExpr::Arith(expr)) => self.calculated(ek, column, expr, at, &mut 0).ok(),
             _ => self.var_slot(ek, column, at),
@@ -97,7 +102,11 @@ impl<'m> Builder<'m> {
     }
 
     /// The `@derived` expression of a column, if it has one.
-    pub(super) fn derived(&self, ek: EntityKey, column: &str) -> Option<&'m DerivedExpr> {
+    pub(in crate::lifecycle::build) fn derived(
+        &self,
+        ek: EntityKey,
+        column: &str,
+    ) -> Option<&'m DerivedExpr> {
         let model = self.model;
         model.entities[ek]
             .columns
@@ -113,7 +122,7 @@ impl<'m> Builder<'m> {
     /// column nothing writes): each caller reports what it cannot read (`eq_atom` reads a
     /// key's null through its owner var, `key_eq_atom`, and `unchanged` reads a key through
     /// it before it gets here). A name that is no column was reported by the front end.
-    pub(super) fn read_slot(
+    pub(in crate::lifecycle::build) fn read_slot(
         &mut self,
         ek: EntityKey,
         column: &str,
@@ -155,7 +164,7 @@ impl<'m> Builder<'m> {
     }
 
     /// `DerivedColumnRead` for `column`, an arithmetic `@derived` one.
-    pub(super) fn derived_read(
+    pub(in crate::lifecycle::build) fn derived_read(
         &mut self,
         ek: EntityKey,
         column: &str,

@@ -46,6 +46,9 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/caller_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/deadlines.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/sum_columns.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_sets.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/derived_copies.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/many_derived_total.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/created_copies.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/given_values.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/given_fields.rdra".to_string());

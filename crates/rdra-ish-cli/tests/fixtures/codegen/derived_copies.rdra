@@ -1,0 +1,70 @@
+// Copies of calculated numbers: of the row itself, one of them null while a column is; and on a row
+// the step creates, of a sum of a sum, and of an amount of money (codegen_builds.rs,
+// codegen_differential.rs, codegen_pbt.rs, codegen_pbt_go.rs, codegen_pbt_rust.rs,
+// codegen_replay.rs).
+entity Plan "Plan" {
+  id: Int @pk
+  width: Int @default(1)
+  depth: Int @null
+  area: Int @derived(width * 2)
+  volume: Int @null @derived(area * depth)
+  last: Int @default(0)
+  size: Int @null
+}
+
+entity Bill "Bill" {
+  id: Int @pk
+  net: Int
+  tax: Int @default(1)
+  total: Int
+  grand: Int
+  twice: Int @derived(total * 2)
+  due: Int
+}
+
+entity Slip "Slip" {
+  id: Int @pk
+  rate: Money(10, 2)
+  hours: Int
+  cost: Money(12, 2) @derived(rate * hours)
+  billed: Money(12, 2)
+  owed: Money(12, 2) @null
+}
+
+usecase Draft "Draft a plan"
+usecase Widen "Widen"
+usecase Dig "Dig"
+usecase Measure "Measure"
+usecase Issue "Issue a bill"
+usecase Report "Report hours"
+usecase Rebill "Bill again"
+
+creates(Draft, Plan)
+sets(Draft, Plan.depth == null)
+updates(Widen, Plan)
+sets(Widen, Plan.width == Plan.width + 1)
+updates(Dig, Plan)
+sets(Dig, Plan.depth == 1)
+updates(Measure, Plan)
+sets(Measure, Plan.last == Plan.area)
+sets(Measure, Plan.size == Plan.volume)
+
+creates(Issue, Bill)
+chooses(Issue, Bill.net)
+sets(Issue, Bill.total == Bill.net + Bill.tax)
+sets(Issue, Bill.grand == Bill.total + Bill.tax)
+sets(Issue, Bill.due == Bill.twice)
+
+creates(Report, Slip)
+chooses(Report, Slip.rate)
+chooses(Report, Slip.hours)
+sets(Report, Slip.billed == Slip.cost)
+sets(Report, Slip.owed == Slip.cost)
+updates(Rebill, Slip)
+chooses(Rebill, Slip.hours)
+sets(Rebill, Slip.billed == Slip.cost)
+sets(Rebill, Slip.owed == null)
+
+forbidden(Plan, Plan.last > Plan.area)
+forbidden(Bill, Bill.due < Bill.grand)
+forbidden(Slip, Slip.owed != null, Slip.owed != Slip.billed)

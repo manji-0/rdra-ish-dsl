@@ -424,9 +424,9 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row, but for a `given(E.d)`, read on the post-state |
 | `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
-| `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`; on a row the step creates `c` has a `@default`) | `F`'s row `q` is found as a copy's; `c[p] + d[q] ≤ m` for `+`, `d[q] ≤ c[p]` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step, where the slot of a row the step creates holds the base value of `c`, its `@default` (D3), and `d[q]` read as a copy reads it |
-| `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`) | The rows `q` of `A` and `r` of `B` are found as a copy's; `x[q] + y[r] ≤ m` for `+`, `y[r] ≤ x[q]` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
-| `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
+| `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `F.d` stored or an arithmetic `@derived` one; on a row the step creates `c` has a `@default`) | `F`'s row `q` is found as a copy's; `0 ≤ c[p] + d[q] ≤ m` for `+`, `0 ≤ c[p] - d[q] ≤ m` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step, where the slot of a row the step creates holds the base value of `c`, its `@default` (D3), and `d[q]` read as a copy reads it |
+| `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`, the two read stored or arithmetic `@derived` ones) | The rows `q` of `A` and `r` of `B` are found as a copy's; `0 ≤ x[q] + y[r] ≤ m` for `+`, `0 ≤ x[q] - y[r] ≤ m` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
+| `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key; where `F.d` is an arithmetic `@derived` column, its value is null or in `[m+1]` | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates; an arithmetic `@derived` `F.d` has the value of its expression over those reads |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
 | an existing child the step updates, under a parent the step creates, when no key makes that parent a child of it | `owner[p] = ⊥` under `.optional()` | `owner[p] := q` |
@@ -463,9 +463,9 @@ a new row and an existing one, or a row kept and deleted.
 
 An addition to the column itself reads the value the row holds before the step. On a row the step
 creates that is the `@default`, which only `E.c + F.d` and `E.c - F.d` read; a literal added there, a
-column with no `@default`, and `F.d - E.c` are the error `OffsetOnCreatedRow`. Every form but the row's own
-column plus or minus a literal or an Int column, and an Int column plus or minus another, is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
-column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), a literal added
+column with no `@default`, `F.d - E.c`, and a `@derived` column of the created row whose expression reads the column it goes to are the error `OffsetOnCreatedRow`. Every form but the row's own
+column plus or minus a literal or an Int column, and an Int column plus or minus another, is an error of the model (`SetsOffsetUnsupported`): a `@null`
+column, a write to a `@derived` one, a read of one whose expression reads a nullable column or none, a column that is not Int, Money, or Decimal (a Date or DateTime among them), a literal added
 to another column, an operator other than `==`, a `k` too large to hold, or a
 `.when` on the line. Its column is read as a number (D2). The
 guard is the whole of its bound: an addition whose `k` is larger than `m` never runs, and
@@ -481,7 +481,11 @@ addition is a `Transition` whose arms are `v -> v + k` over the values of `[m+1]
 stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k`) or `Floor`
 (`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`). An addition of a column is a
 `Choose` of every number whose successor the guard `GuardWhy::Sum` pins, as a copy's
-(`build/sets.rs::Builder::copy_effects`, `types.rs::Sum::pred`).
+(`build/sets.rs::Builder::copy_effects`, `types.rs::Sum::pred`). The guard lists the sums of stored
+columns as cases. A read of an arithmetic `@derived` column has no such list, so the guard of its copy
+or sum is one equation over `Term::Arith` (`Guard::calculated_copy`, `Guard::sum`), and a cone keeps
+that copy's guard as it keeps a condition's, since the step stops where the target cannot hold the
+number (`tests/derived_sets.rs`).
 
 <a id="d9"></a>**D9 (Delete guards).** For each `relate` whose child is `Child` and whose parent is `E`, with `.on_delete`
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names

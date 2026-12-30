@@ -124,6 +124,12 @@ nothing is `UnbindableCondition`.
 - Add or take the value of another row's column:
   `sets(PlaceOrder, Product.stock == Product.stock - OrderLine.qty)`. Both columns are an `Int`
   without `@null`; the row is found as a copy's source. A stock too low refuses the use case.
+- For a price times a quantity, name the product as a `@derived` column and read that one:
+  `amount: Int @derived(qty * price)` with
+  `sets(PlaceOrder, Account.balance == Account.balance - OrderLine.amount)`. A `sets` takes no `*`. Copy it
+  (`sets(PlaceOrder, OrderLine.charged == OrderLine.amount)`) where the number must stay when `price`
+  changes. The step runs only while the result fits the Int range, so raise `--int-range-max` for a
+  product.
 - Leave one column plus or minus another in a third:
   `sets(IssueInvoice, Invoice.total == Invoice.net + Invoice.tax)`, all three an `Int` without
   `@null`. On an existing row both are read before the step, so a step that also writes `net` adds

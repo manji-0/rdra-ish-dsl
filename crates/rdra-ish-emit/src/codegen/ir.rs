@@ -490,7 +490,8 @@ pub struct FnDecl {
     pub conditions: Vec<CondGuard>,
     /// The conditions a state of a row breaks: the same for every function of the action.
     pub state_conditions: Vec<StateCondition>,
-    /// The numbers it calculates once the conditions hold, each after those it reads.
+    /// The numbers it calculates, each after those it reads: once the conditions hold, or where
+    /// a condition reads one, before that condition ([`FnDecl::steps`]).
     pub locals: Vec<Local>,
     pub outputs: Vec<RowOut>,
     /// The event types the use case raises.
@@ -513,7 +514,68 @@ pub struct FnDecl {
     pub marks_out: Vec<MarkOut>,
 }
 
+/// Whether more than one column of the rows `f` returns takes the amount in local `name`, so that
+/// a language which moves a value has to copy it.
+pub fn copies_local(f: &FnDecl, name: &str) -> bool {
+    let whole = (f.locals.iter()).any(|l| l.name == name && l.ty == Scalar::Int);
+    let takes = |a: &Assigned| matches!(a, Assigned::Local { name: n, .. } if n == name);
+    let uses = f.outputs.iter().map(|o| match &o.kind {
+        OutKind::Row { fields, .. } => fields.iter().filter(|(_, a)| takes(a)).count(),
+        OutKind::Deleted { .. } => 0,
+    });
+    !whole && uses.sum::<usize>() > 1
+}
+
+/// What a function does between its argument checks and its result, in order.
+#[derive(Clone, Copy, Debug)]
+pub enum Step<'f> {
+    Condition(&'f CondGuard),
+    Local(&'f Local),
+}
+
 impl FnDecl {
+    /// The conditions and the numbers it calculates: a number comes right before the first
+    /// condition that reads it, and after the last where none does.
+    pub fn steps(&self) -> Vec<Step<'_>> {
+        let mut out = Vec::new();
+        let mut done = vec![false; self.locals.len()];
+        for c in &self.conditions {
+            let mut needed: Vec<bool> = (self.locals.iter())
+                .map(|l| c.expr.reads_local(&l.name))
+                .collect();
+            // Each local reads only those before it.
+            for k in (0..self.locals.len())
+                .rev()
+                .filter(|&k| needed[k])
+                .collect::<Vec<_>>()
+            {
+                self.needs(k, &mut needed);
+            }
+            for (k, l) in self.locals.iter().enumerate() {
+                if needed[k] && !std::mem::replace(&mut done[k], true) {
+                    out.push(Step::Local(l));
+                }
+            }
+            out.push(Step::Condition(c));
+        }
+        let rest = self.locals.iter().zip(done).filter(|(_, done)| !done);
+        out.extend(rest.map(|(l, _)| Step::Local(l)));
+        out
+    }
+
+    /// Marks in `needed` the locals that local `k` reads, through others too.
+    fn needs(&self, k: usize, needed: &mut [bool]) {
+        for side in [&self.locals[k].left, &self.locals[k].right] {
+            let Operand::Local { name, .. } = side else {
+                continue;
+            };
+            if let Some(j) = self.locals.iter().position(|l| l.name == *name) {
+                needed[j] = true;
+                self.needs(j, needed);
+            }
+        }
+    }
+
     /// The conditions that read its value input `i`, or a number it calculates from it.
     pub fn conditions_on(&self, i: usize) -> impl Iterator<Item = &CondGuard> {
         let mut from: Vec<&str> = Vec::new();
@@ -848,12 +910,11 @@ pub enum Expr {
         nullable: bool,
         value: bool,
     },
-    /// A number input (Int, Money or Decimal) is from 0 to the ceiling of the column it is
-    /// written to: what the model was checked with. A null input passes: the column takes it.
-    InputCeiling {
-        input: usize,
-        ty: Scalar,
-        nullable: bool,
+    /// A number (Int, Money or Decimal) the caller gives or the function calculates is from 0 to
+    /// the ceiling of the column it is written to: what the model was checked with. A null one
+    /// passes: the column takes it.
+    ValueCeiling {
+        value: Operand,
         ceiling: Ceiling,
     },
     /// A Date or DateTime against the current time, the input `now`: `left op now`. A null
@@ -993,6 +1054,14 @@ impl Operand {
         }
     }
 
+    pub(in crate::codegen) fn reads_local(&self, name: &str) -> bool {
+        match self {
+            Operand::Local { name: n, .. } => n == name,
+            Operand::Sum { base, amount, .. } => base.reads_local(name) || amount.reads_local(name),
+            _ => false,
+        }
+    }
+
     pub(in crate::codegen) fn reads_input(&self, i: usize) -> bool {
         match self {
             Operand::Input { input, .. } | Operand::Choice { input, .. } => *input == i,
@@ -1086,7 +1155,7 @@ impl Expr {
     pub fn ceiling(&self) -> Option<&Ceiling> {
         match self {
             Expr::Ceiling { ceiling, .. }
-            | Expr::InputCeiling { ceiling, .. }
+            | Expr::ValueCeiling { ceiling, .. }
             | Expr::Amount {
                 ceiling: Some(ceiling),
                 ..
@@ -1150,6 +1219,7 @@ impl Expr {
                 ..
             } => *row == r,
             Expr::Compare { left, right, .. } => left.reads_row(r) || right.reads_row(r),
+            Expr::ValueCeiling { value, .. } => value.reads_row(r),
             Expr::Amount { base, amount, .. } => base.reads_row(r) || amount.reads_row(r),
             Expr::SumTaken { base, add, .. } => {
                 base.reads_row(r)
@@ -1162,7 +1232,6 @@ impl Expr {
             | Expr::LocalIsNull { .. }
             | Expr::InputEnumEq { .. }
             | Expr::InputBoolEq { .. }
-            | Expr::InputCeiling { .. }
             | Expr::Takes { .. }
             | Expr::TimeCmp {
                 left: TimeOperand::Input { .. },
@@ -1182,13 +1251,12 @@ impl Expr {
             Expr::InputIsNull { input }
             | Expr::InputEnumEq { input, .. }
             | Expr::InputBoolEq { input, .. }
-            | Expr::InputCeiling { input, .. }
             | Expr::TimeCmp {
                 left: TimeOperand::Input { input, .. },
                 ..
             } => *input == i,
             Expr::Compare { left, right, .. } => left.reads_input(i) || right.reads_input(i),
-            Expr::Takes { value, .. } => value.reads_input(i),
+            Expr::Takes { value, .. } | Expr::ValueCeiling { value, .. } => value.reads_input(i),
             Expr::Amount { base, amount, .. } => base.reads_input(i) || amount.reads_input(i),
             Expr::SumTaken { base, add, .. } => {
                 base.reads_input(i)
@@ -1223,14 +1291,22 @@ impl Expr {
         }
     }
 
-    /// Whether it reads the [`Local`] `name`: a `@derived` column's expression has no quantifier.
+    /// Whether it reads the [`Local`] `name`.
     pub(in crate::codegen) fn reads_local(&self, name: &str) -> bool {
-        let is = |o: &Operand| matches!(o, Operand::Local { name: n, .. } if n == name);
         match self {
             Expr::Not(x) => x.reads_local(name),
             Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_local(name)),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.reads_local(name)
+            }
             Expr::LocalIsNull { name: n } => n == name,
-            Expr::Compare { left, right, .. } => is(left) || is(right),
+            Expr::Compare { left, right, .. } => left.reads_local(name) || right.reads_local(name),
+            Expr::Takes { value, .. } | Expr::ValueCeiling { value, .. } => value.reads_local(name),
+            Expr::Amount { base, amount, .. } => base.reads_local(name) || amount.reads_local(name),
+            Expr::SumTaken { base, add, .. } => {
+                base.reads_local(name)
+                    || matches!(add, Addend::Amount { amount, .. } if amount.reads_local(name))
+            }
             _ => false,
         }
     }
@@ -1627,6 +1703,8 @@ pub enum Amount {
     Written { param: usize, column: String },
     /// The number the step writes to the column of a row it creates.
     Number(i64),
+    /// A [`Local`] of the function.
+    Local(String),
 }
 
 /// What [`Expr::SumTaken`] adds to a column.
@@ -1645,6 +1723,10 @@ pub enum Addend {
 impl Amount {
     fn reads_input(&self, i: usize) -> bool {
         *self == Amount::Input(i)
+    }
+
+    pub(in crate::codegen) fn reads_local(&self, name: &str) -> bool {
+        matches!(self, Amount::Local(n) if n == name)
     }
 
     pub fn reads_row(&self, r: usize) -> bool {
@@ -1716,7 +1798,13 @@ pub enum Assigned {
         fails: Option<Box<Expr>>,
         wrap: bool,
     },
-    /// A `@derived` number, which a [`Local`] holds.
+    /// What the step writes to `column` of the row it creates for action param `param`: a copy
+    /// of a number the function calculates. Lowering replaces it, so no printer meets it.
+    Written {
+        param: usize,
+        column: String,
+    },
+    /// A `@derived` number or a copy of one, which a [`Local`] holds.
     Local {
         name: String,
         nullable: bool,
@@ -1843,7 +1931,7 @@ impl RowOut {
             && fields.iter().all(|(to, from)| match from {
                 Assigned::From { row, field, .. } => *row == source && field.wire == to.wire,
                 // Read from the row's other columns.
-                Assigned::Derived { .. } | Assigned::Local { .. } => true,
+                Assigned::Derived { .. } | Assigned::Local { .. } => to.derived.is_some(),
                 _ => false,
             })
     }
