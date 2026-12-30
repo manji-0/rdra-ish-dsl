@@ -376,7 +376,13 @@ fn http_check(w: &mut ProbeWriter, domain: &DomainModel, http: &super::HttpBindi
     w.line(&format!("    const db = {};", http.database));
     w.line(&format!("    return {{ db, port: domain.{port}(db) }};"));
     w.line("  };");
-    w.line("  return domain.conformHttp(open, cases, http.setsClock, http.status, http.send);");
+    let pages = match http.pages {
+        true => "http.sendsPages",
+        false => "null",
+    };
+    w.line(&format!(
+        "  return domain.conformHttp(open, cases, http.setsClock, {pages}, http.status, http.send);"
+    ));
     w.line("}).then(");
     w.line("  (sent) => {");
     w.line("    if (sent === null) {");

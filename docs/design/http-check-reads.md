@@ -3,7 +3,7 @@
 <!-- derived-from ./http-check.md -->
 <!-- constrained-by ../language-reference.md#query-shapes -->
 
-Status: accepted, with every recommendation of the [decisions](#decisions). [Steps 1 and 2](#steps), the lists in Rust, are implemented:
+Status: accepted, with every recommendation of the [decisions](#decisions). [Steps 1 and 2](#steps), the lists in Rust, and step 3 in TypeScript are implemented:
 [the HTTP check](../cli-reference.md#the-http-check) says how to use it, and [what step 1](#what-step-1-settled) and [step 2](#what-step-2-settled) settled what the design left open.
 
 ## Summary
@@ -162,7 +162,7 @@ Each step is a pull request that is useful by itself, and plants its mistakes in
 
 1. Done. Rust: the first page, the filter, the order, the fields and the caller. It finds 10 of the 13 mistakes.
 2. Done. Rust: the pages, for the other three.
-3. TypeScript and Go.
+3. TypeScript: done, with the same cases and the same reports, and `httpEnd` for the end of a list. Go is open.
 
 ## Later steps
 

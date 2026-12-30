@@ -11,7 +11,13 @@ use super::{
 };
 
 /// The names the section exports.
-const NAMES: [&str; 3] = ["HttpRequest", "HttpResponse", "conformHttp"];
+const NAMES: [&str; 5] = [
+    "HttpPage",
+    "HttpRequest",
+    "HttpResponse",
+    "conformHttp",
+    "httpEnd",
+];
 
 /// The constructor of `Unimplemented`, and what counts its calls: a framework answers 500 for an
 /// error that a handler throws, so the error itself does not reach the check.
@@ -65,11 +71,20 @@ export const setsClock: boolean = false;
 /**
  * Gives a request of the model to the router of the service over `db`, in this process, and
  * returns what it answers: in Hono, `app.request`. Add what says who `request.caller` is, such as a
- * session or a token: `request.left` has the ids that the service then finds by itself, and
- * `request.rows` all rows.
+ * session or a token: `request.left` has the ids that the service then finds by itself, for a list
+ * what `.by` names, and `request.rows` all rows.
  */
 export const send = async (db: ReturnType<typeof openTestDb>, request: HttpRequest): Promise<HttpResponse> => {{
   return {unwritten}("send", db, request);
+}};
+
+/**
+ * Whether `send` asks `api` for the page that `request.page` names. The list of any other is
+ * checked on its first page alone, which has to hold all of up to 10 rows.
+ */
+export const sendsPages = (api: string): boolean => {{
+  void api;
+  return false;
 }};
 
 /**
@@ -188,7 +203,7 @@ const RUNNER: &str = r##"// ── Conformance: the HTTP check, the calls of the
 export type HttpRequest = Readonly<{
   /** The id of the `api` in the model. */
   api: string;
-  /** `POST` */
+  /** `POST`, or `GET` for a list. */
   method: string;
   /** The path, percent-encoded: `/orders/101/pay`. */
   path: string;
@@ -202,17 +217,42 @@ export type HttpRequest = Readonly<{
   caller: string | null;
   /**
    * What the use case takes that the request has no place for, by name: the id of a row that the
-   * service finds by itself, such as the account of a session.
+   * service finds by itself, such as the account of a session. For a list, each column that `.by`
+   * names and the path does not, by its own name: `account_id`.
    */
   left: Readonly<Record<string, string>>;
+  /**
+   * The page of a list to ask for, where `sendsPages` says so of the API; null for the page that the
+   * service shows by itself.
+   */
+  page: HttpPage | null;
   /** What the store holds. */
   rows: StoreSnapshot;
   /** The time the times of the rows are told from, in UTC: `2026-11-07T00:00:00Z`. */
   now: string;
 }>;
 
+/** A page of a list. `send` puts it in the query as the service reads it. */
+export type HttpPage = Readonly<{
+  /** The most items it may hold: the limit. */
+  size: number;
+  /** How many items the pages before it had: the offset. */
+  skip: number;
+  /**
+   * The body of the page before, which may say where this one begins; null for the first. Where it
+   * says that no page follows, `send` returns `httpEnd`.
+   */
+  last: string | null;
+}>;
+
 /** What the router answers. */
 export type HttpResponse = Readonly<{ status: number; body: string }>;
+
+/**
+ * In place of an answer, where the page before is the last one of the list. A list also ends with a
+ * page of no items.
+ */
+export const httpEnd: HttpResponse = { status: 0, body: "" };
 
 /** The values of a row, in the order of the columns. */
 type $ConfHttpRow = readonly unknown[];
@@ -248,6 +288,8 @@ type $ConfHttpCase = {
   said: string[];
   maybe: string[];
   several: boolean;
+  /** For a list, how the body has it: the items are those of `said`. */
+  list: string | null;
 };
 
 type $ConfHttpStatus = (refusal: Readonly<{ status: number; code: string; detail: string }>) => number;
@@ -256,7 +298,8 @@ type $ConfHttpStatus = (refusal: Readonly<{ status: number; code: string; detail
  * Sends the calls of `cases` (the file `codegen --code` writes) through `send`, each to a fresh
  * database of `open` that holds the rows of its state, and compares the status and the rows stored
  * with the model. `setsClock` says whether the service takes the time of a request for the current
- * one. `status` gives the status of a refusal from the generated one. Returns a line that says what
+ * one. `sendsPages` says of which APIs it asks for the further pages of a list; null where the file
+ * of the service has no such function. `status` gives the status of a refusal from the generated one. Returns a line that says what
  * it called, or the first fault of each API, or what is wrong with `cases`. A request with no answer
  * ends the check.
  */
@@ -264,6 +307,7 @@ export async function conformHttp<D>(
   open: () => Readonly<{ db: D; port: ConformancePort }>,
   cases: string,
   setsClock: boolean,
+  sendsPages: ((api: string) => boolean) | null,
   status: $ConfHttpStatus,
   send: (db: D, request: HttpRequest) => Promise<HttpResponse>,
 ): Promise<Result<string, readonly string[]>> {
@@ -273,7 +317,7 @@ export async function conformHttp<D>(
   }
   const fresh = (words: readonly string[]): $ConfHttpCase => {
     const [api = "", method = "", path = "", caller = "~", clock] = words;
-    return { api, method, path, caller: caller === "~" ? null : caller, clock: clock === "clock", left: [], body: null, before: [], after: [], said: [], maybe: [], several: false };
+    return { api, method, path, caller: caller === "~" ? null : caller, clock: clock === "clock", left: [], body: null, before: [], after: [], said: [], maybe: [], several: false, list: null };
   };
   let next = fresh([]);
   const faults = new Map<string, string>();
@@ -284,7 +328,9 @@ export async function conformHttp<D>(
   const ran = new Set<string>();
   // Of which a call that the model runs is refused for a value of the service's own.
   const denied = new Set<string>();
-  let [runs, refused, callerless] = [0, 0, 0];
+  // The lists with pages of which the first alone is asked for.
+  const firstPage = new Set<string>();
+  let [runs, lists, refused, callerless] = [0, 0, 0, 0];
   const count = (calls: Map<string, number>, api: string): void => {
     calls.set(api, (calls.get(api) ?? 0) + 1);
   };
@@ -323,8 +369,9 @@ export async function conformHttp<D>(
         next.said.push(rest);
         break;
       case "C":
-      case "X": {
-        const it = next;
+      case "X":
+      case "G": {
+        const it = { ...next, list: kind === "G" ? rest : null };
         next = fresh([]);
         if (faults.has(it.api)) {
           break;
@@ -336,13 +383,19 @@ export async function conformHttp<D>(
         const answer = kind === "X" ? rest : null;
         // Told apart: a handler may refuse every list of several items.
         const of = it.several ? `${it.api} with several items` : it.api;
-        const got = await $confHttpCase(open(), it, answer, status, send);
+        const hasPages = it.list?.split(" ")[1] === "page";
+        const paged = hasPages && sendsPages !== null && sendsPages(it.api);
+        const got = await $confHttpCase(open(), it, answer, paged, status, send);
         if (got.kind === "unwritten") {
           count(unwritten, it.api);
         } else if (got.kind === "fault" || got.kind === "late") {
           late = got.kind === "late";
-          const said = $confHttpTimes(it.body === null ? it.path : `${it.path} with ${it.body}`, globalThis.Math.floor(globalThis.Date.now() / 1000));
-          const fault = `{fault}${it.api}: ${it.method} ${said} ${got.why} (case at line ${n + 1})`;
+          const left = it.list === null ? "" : it.left.map(([name, value]) => `${name} ${value}`).join(", ");
+          const by = left === "" ? "" : ` for ${left} in \`request.left\``;
+          // A `send` of before there were lists puts none of them in the request.
+          const hint = by !== "" && got.why.includes(" has 0 items") ? ". Has `send` put the value of `request.left` in the request?" : "";
+          const said = $confHttpTimes(it.body === null ? `${it.path}${by}` : `${it.path} with ${it.body}`, globalThis.Math.floor(globalThis.Date.now() / 1000));
+          const fault = `{fault}${it.api}: ${it.method} ${said} ${got.why}${hint} (case at line ${n + 1})`;
           // One line, whatever the service says.
           faults.set(it.api, fault.replace(/\p{Cc}|[\u2028\u2029]/gu, " "));
         } else {
@@ -356,6 +409,11 @@ export async function conformHttp<D>(
             callerless += 1;
           } else if (answer !== null) {
             refused += 1;
+          } else if (it.list !== null) {
+            lists += 1;
+            if (hasPages && !paged) {
+              firstPage.add(it.api);
+            }
           } else {
             ran.add(of);
             runs += 1;
@@ -374,7 +432,8 @@ export async function conformHttp<D>(
     return { ok: true, value: `{unwritten}${why}` };
   }
   const each = (calls: ReadonlyMap<string, number>): string => [...calls].sort(([a], [b]) => (a < b ? -1 : 1)).map(([api, n]) => `${api} ${n}`).join(", ");
-  let line = `{ok}${runs} calls that run, ${refused} refused and ${callerless} without a caller, through ${called.size} APIs`;
+  const asked = lists === 0 ? "" : `, ${lists} for a list`;
+  let line = `{ok}${runs} calls that run${asked}, ${refused} refused and ${callerless} without a caller, through ${called.size} APIs`;
   if (atClock.size > 0) {
     line += `; not sent, since setsClock is false: ${each(atClock)}`;
   }
@@ -384,6 +443,10 @@ export async function conformHttp<D>(
     if (never.length > 0) {
       line += `{never}${never.join(", ")}`;
     }
+  }
+  if (firstPage.size > 0) {
+    const how = sendsPages === null ? "the file of `send` has no `sendsPages`; add `export const sendsPages = (api: string): boolean => ..` and run `codegen --code` again" : "`sendsPages` says false for it";
+    line += `; checked on its first page alone: ${[...firstPage].sort().join(", ")} (${how})`;
   }
   if (unwritten.size > 0) {
     line += `; stopped at a function that is not written: ${each(unwritten)}`;
@@ -409,11 +472,88 @@ function $confHttpWithin<T>(answer: Promise<T>): Promise<T | "late"> {
   });
 }
 
-/** Sends one request: `answer` is what the model refuses it with, null for a call it runs. */
+/** What `send` answers, or why it does not. */
+async function $confHttpSend<D>(db: D, request: HttpRequest, send: (db: D, request: HttpRequest) => Promise<HttpResponse>): Promise<Result<HttpResponse, $ConfHttpGot>> {
+  const failed = (error: $ConfHttpGot): Result<HttpResponse, $ConfHttpGot> => ({ ok: false, error });
+  const made = Unimplemented.made;
+  let response: HttpResponse | "late" | null = null;
+  let threw = "";
+  try {
+    response = await $confHttpWithin(send(db, request));
+  } catch (e) {
+    threw = globalThis.String(e);
+  }
+  if (Unimplemented.made > made) {
+    return failed({ kind: "unwritten" });
+  }
+  if (response === null) {
+    return failed({ kind: "fault", why: `throws: ${threw}` });
+  }
+  if (response === "late") {
+    return failed({ kind: "late", why: `is not answered within ${$confHttpSeconds} seconds: a handler may wait for a second transaction inside its first` });
+  }
+  return { ok: true, value: response };
+}
+
+/**
+ * Asks for a list by pages of one item, and of three, so that a page begins after each of them:
+ * together they have to hold the items of `said`. Null where they do.
+ */
+async function $confHttpPages<D>(
+  db: D,
+  rows: StoreSnapshot,
+  request: HttpRequest,
+  said: readonly string[],
+  how: string,
+  send: (db: D, request: HttpRequest) => Promise<HttpResponse>,
+): Promise<$ConfHttpGot | null> {
+  const fault = (why: string): $ConfHttpGot => ({ kind: "fault", why });
+  for (const size of [1, 3]) {
+    let skip = 0;
+    let last: string | null = null;
+    for (;;) {
+      const at = `by pages of ${size}, after ${skip} items,`;
+      const sent: Result<HttpResponse, $ConfHttpGot> = await $confHttpSend(db, { ...request, page: { size, skip, last } }, send);
+      if (!sent.ok) {
+        return "why" in sent.error ? { ...sent.error, why: `${at} ${sent.error.why}` } : sent.error;
+      }
+      const { status: is, body }: HttpResponse = sent.value;
+      if (last !== null && is === httpEnd.status && body === httpEnd.body) {
+        break;
+      }
+      if (is < 200 || is > 299) {
+        return fault(`${at} is answered ${is} ${[...body].slice(0, 300).join("")}, and the model lists ${said.length - skip} more rows: 200`);
+      }
+      const items = $confHttpList(rows, said.slice(skip), how, body, true);
+      if (!items.ok) {
+        return fault(`${at} is answered ${is}, but ${items.error}`);
+      }
+      if (items.value > size) {
+        return fault(`${at} is answered ${is}, but its list has ${items.value} items`);
+      }
+      if (items.value === 0) {
+        break;
+      }
+      skip += items.value;
+      last = body;
+    }
+    const missing = said[skip];
+    if (missing !== undefined) {
+      return fault(`by pages of ${size} ends after ${skip} items, and the model has ${said.length}: ${$confHttpName(missing)} is missing`);
+    }
+  }
+  return null;
+}
+
+/**
+ * Sends one request: `answer` is what the model refuses it with, null for a call it runs. A `paged`
+ * list is asked for page by page too.
+ */
 async function $confHttpCase<D>(
   { db, port }: Readonly<{ db: D; port: ConformancePort }>,
   it: $ConfHttpCase,
   answer: string | null,
+  paged: boolean,
   status: $ConfHttpStatus,
   send: (db: D, request: HttpRequest) => Promise<HttpResponse>,
 ): Promise<$ConfHttpGot> {
@@ -435,29 +575,28 @@ async function $confHttpCase<D>(
     body: it.body === null ? null : $confHttpTimes(it.body, now),
     caller: it.caller,
     left: globalThis.Object.fromEntries(it.left.map(([name, value]) => [name, $confHttpTimes(value, now)])),
+    page: null,
     rows,
     now: $confHttpTime(now),
   };
   await port.seed(rows);
   const before = await port.snapshot();
-  const made = Unimplemented.made;
-  let response: HttpResponse | "late" | null = null;
-  let threw = "";
-  try {
-    response = await $confHttpWithin(send(db, request));
-  } catch (e) {
-    threw = globalThis.String(e);
+  const sent = await $confHttpSend(db, request, send);
+  if (!sent.ok) {
+    return sent.error;
   }
-  if (Unimplemented.made > made) {
-    return { kind: "unwritten" };
-  }
-  if (response === null) {
-    return fault(`throws: ${threw}`);
-  }
-  if (response === "late") {
-    return { kind: "late", why: `is not answered within ${$confHttpSeconds} seconds: a handler may wait for a second transaction inside its first` };
-  }
+  const response = sent.value;
   const is = response.status;
+  if (it.list !== null && paged && is >= 200 && is <= 299) {
+    // A fault that the page of the service itself has is told of that one, below.
+    const first = $confHttpList(before, it.said, it.list, response.body, true);
+    if (first.ok && (first.value > 0 || it.said.length === 0)) {
+      const wrong = await $confHttpPages(db, before, request, it.said, it.list, send);
+      if (wrong !== null) {
+        return wrong;
+      }
+    }
+  }
   const after = await $confHttpWithin(port.snapshot());
   if (after === "late") {
     return { kind: "late", why: `is answered ${is}, but then the database does not answer within ${$confHttpSeconds} seconds: a handler may leave a transaction open` };
@@ -478,7 +617,21 @@ async function $confHttpCase<D>(
       return unchanged("own");
     }
     if (is < 200 || is > 299) {
-      return fault(`is answered ${is}${said}, and the model runs the call`);
+      return fault(`is answered ${is}${said}, and the model ${it.list === null ? "runs the call" : `lists ${it.said.length} rows: 200`}`);
+    }
+    if (it.list !== null) {
+      const kept = unchanged("right");
+      if (kept.kind === "fault") {
+        return kept;
+      }
+      const items = $confHttpList(before, it.said, it.list, response.body, paged);
+      if (!items.ok) {
+        return fault(`is answered ${is}, but ${items.error}`);
+      }
+      if (paged && items.value === 0 && it.said.length > 0) {
+        return fault(`is answered ${is}, but its list has 0 items, and the model has ${it.said.length}`);
+      }
+      return kept;
     }
     const want = it.after.map((line) => $confHttpTimes(line, now).split(" "));
     const why = $confHttpRows(after, want) ?? $confHttpBody(before, after, it.said.map((line) => $confHttpTimes(line, now)), response.body);
@@ -640,21 +793,107 @@ function $confHttpMatch(entity: $ConfHttpEntity, rows: readonly $ConfHttpRow[], 
   return rest.length === 0 ? null : `the store has ${rest.length} ${name} too many`;
 }
 
+/** The value that `body` spells, or undefined where it is no JSON. */
+function $confHttpJson(body: string): unknown {
+  try {
+    return globalThis.JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The members of `value`, or null where it is no object. */
+function $confHttpMembers(value: unknown): ReadonlyMap<string, unknown> | null {
+  return typeof value !== "object" || value === null || globalThis.Array.isArray(value) ? null : new Map<string, unknown>(globalThis.Object.entries(value));
+}
+
+/** The entity and the key that a line of the cases begins with. */
+function $confHttpName(line: string): string {
+  return line.split(" ").slice(0, 2).join(" ");
+}
+
+/** The items of the list that `body` is, or that is its member `member`: with `*`, its one array. */
+function $confHttpItems(body: string, member: string): Result<readonly unknown[], string> {
+  const value = $confHttpJson(body);
+  if (value === undefined) {
+    return { ok: false, error: "the body is no JSON" };
+  }
+  if (member === "*" && globalThis.Array.isArray(value)) {
+    return { ok: true, value };
+  }
+  const members = $confHttpMembers(value);
+  if (members === null) {
+    return { ok: false, error: "the body has no list: it is no JSON object" };
+  }
+  const lists: (readonly unknown[])[] = [];
+  for (const [name, list] of members) {
+    if (globalThis.Array.isArray(list) && (member === "*" || member === name)) {
+      lists.push(list);
+    }
+  }
+  const [one, another] = lists;
+  if (one === undefined) {
+    return { ok: false, error: member === "*" ? "the body has no list" : `the body has no list \`${member}\`` };
+  }
+  if (another !== undefined) {
+    return { ok: false, error: "the body has several lists: name the one with a List(..) of the item in the response DTO" };
+  }
+  return { ok: true, value: one };
+}
+
+/**
+ * Compares the list that `body` holds with the items that the model says, a line of `said` for each.
+ * `how` has whether they come in an order, whether the list has pages, and the member of the body
+ * that holds it: `ordered page items`, with `*` for its one array. With `part` the body may hold the
+ * first of them alone. Returns how many it holds.
+ */
+function $confHttpList(rows: StoreSnapshot, said: readonly string[], how: string, body: string, part: boolean): Result<number, string> {
+  const [order, pages, member = "*"] = $confHttpWords(how, 3);
+  const items = $confHttpItems(body, member);
+  if (!items.ok) {
+    return items;
+  }
+  const failed = (error: string): Result<number, string> => ({ ok: false, error });
+  const differs = (line: string, item: unknown): string | null => {
+    const members = $confHttpMembers(item);
+    return members === null ? "it is no JSON object" : $confHttpSaid(rows, rows, line.split(" "), members);
+  };
+  const size = items.value.length;
+  const counts = `its list has ${size} items, and the model has ${said.length}${part ? " from there on" : ""}`;
+  const short = pages === "page" ? ". The first page has to hold up to 10 rows: where it is smaller, let `send` ask for more, or for the pages that `request.page` names" : "";
+  const rest = [...items.value];
+  for (const [i, line] of said.entries()) {
+    if (order === "ordered") {
+      if (rest.length === 0) {
+        if (part) {
+          break;
+        }
+        return failed(`${counts}: ${$confHttpName(line)} is missing${short}`);
+      }
+      const why = differs(line, rest.shift());
+      if (why !== null) {
+        return failed(`item ${i + 1} of its list is not ${$confHttpName(line)}: ${why}${part || size === said.length ? "" : `; ${counts}`}`);
+      }
+    } else {
+      const at = rest.findIndex((item) => differs(line, item) === null);
+      if (at < 0) {
+        return failed(`no item of its list is ${$confHttpName(line)}; ${counts}${short}`);
+      }
+      rest.splice(at, 1);
+    }
+  }
+  return rest.length === 0 ? { ok: true, value: size } : failed(`${counts}: ${[...globalThis.JSON.stringify(rest[0])].slice(0, 300).join("")} is too many`);
+}
+
 /** Compares what the body says of the rows, a line of `said` for each, with the store. */
 function $confHttpBody(before: StoreSnapshot, after: StoreSnapshot, said: readonly string[], body: string): string | null {
   if (said.length === 0) {
     return null;
   }
-  let members: unknown = null;
-  try {
-    members = globalThis.JSON.parse(body);
-  } catch {
-    // Told below.
-  }
-  if (typeof members !== "object" || members === null || globalThis.Array.isArray(members)) {
+  const of = $confHttpMembers($confHttpJson(body));
+  if (of === null) {
     return "the body is no JSON object";
   }
-  const of = new Map<string, unknown>(globalThis.Object.entries(members));
   for (const line of said) {
     const why = $confHttpSaid(before, after, line.split(" "), of);
     if (why !== null) {

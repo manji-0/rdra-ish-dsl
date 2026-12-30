@@ -174,13 +174,17 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
     let probe_dir = normalize(&t.path(probe)).parent()?.to_path_buf();
     let cases = t.path(&t.target.http_cases()?);
     let cases = (cases.strip_prefix(t.root()).ok()?.to_string_lossy()).replace('\\', "/");
+    // The file is the service's: one that is not there yet is written with the function.
+    let has_pages = |function: &str| {
+        std::fs::read_to_string(t.path(file)).map_or(true, |text| text.contains(function))
+    };
     if t.request.lang == Lang::TypeScript {
         return Some(HttpBinding {
             file: super::ts::specifier(&probe_dir, &normalize(&t.path(file))),
             cases,
             dto: String::new(),
             database: test_db(t)?,
-            pages: false,
+            pages: has_pages("sendsPages"),
         });
     }
     if t.request.lang == Lang::Go {
@@ -203,9 +207,7 @@ pub(super) fn http_binding(t: &Target<'_>, probe: &Path) -> Option<HttpBinding> 
             Stores::ByHand | Stores::Memory => format!("{own}port.0"),
             _ => "port.0.database()".to_string(),
         },
-        // The file is the service's: one that is not there yet is written with the function.
-        pages: std::fs::read_to_string(t.path(file))
-            .map_or(true, |text| text.contains("fn sends_pages")),
+        pages: has_pages("fn sends_pages"),
     })
 }
 
