@@ -7,15 +7,15 @@
 //! holds is asked as well for more numbers past the last constant than the run has where it compares columns of several rows, and
 //! for the ones beside a constant that a value had no room for (`TransitionSystem::held_at_bound`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use super::build::constants::Cut;
 use super::cone::{Cone, Target};
 use super::diag::{Diag, StateDiag};
 use super::types::{
-    ArithOp, At, CmpOp, Effect, Guard, GuardWhy, Ltl, ParamRole, Pred, Rhs, Start, Term, VarId,
-    VarKind,
+    Action, ArithOp, At, CmpOp, Effect, Guard, GuardWhy, Ltl, ParamRole, Pred, Rhs, Start, Term,
+    VarId, VarKind,
 };
 use super::TransitionSystem;
 
@@ -217,12 +217,126 @@ impl TransitionSystem {
         })
     }
 
+    /// The number columns whose every number the run holds, up to the greatest it has: each starts at a
+    /// number and takes literals, copies, additions and subtractions of such columns alone, and none
+    /// of them gives a number between two the run has (`build/constants.rs`, `Group::worked`).
+    fn all_held(&self) -> HashSet<VarId> {
+        let is_number = |v: &VarId| self.var(*v).ints().is_some();
+        let mut held: HashMap<VarId, BTreeSet<i64>> = HashMap::new();
+        let mut unknown: HashSet<VarId> = HashSet::new();
+        for var in self.var_ids().filter(is_number) {
+            let decl = self.var(var);
+            if decl.start != Start::Base {
+                unknown.insert(var);
+            }
+            let start = decl.domain.number(decl.base).into_iter().collect();
+            held.insert(var, start);
+        }
+        loop {
+            let before = (
+                unknown.len(),
+                held.values().map(BTreeSet::len).sum::<usize>(),
+            );
+            for action in &self.actions {
+                for effect in &action.effects {
+                    let (var, param) = match effect {
+                        Effect::Assign { var, param, .. }
+                        | Effect::Transition { var, param, .. }
+                        | Effect::Choose { var, param, .. } => (*var, *param),
+                        _ => continue,
+                    };
+                    if !is_number(&var) {
+                        continue;
+                    }
+                    let given = match effect {
+                        Effect::Assign {
+                            rhs: Rhs::Lit(n), ..
+                        } => Some(self.var(var).domain.number(*n).into_iter().collect()),
+                        Effect::Transition {
+                            offset: Some(k), ..
+                        } => (!unknown.contains(&var))
+                            .then(|| held[&var].iter().map(|n| n + k).collect()),
+                        Effect::Choose { .. } => self.given(action, (var, param), &held, &unknown),
+                        _ => None,
+                    };
+                    let ints = self.var(var).ints().expect("a number column");
+                    // Past the greatest the run stops, and what is taken from there is unknown.
+                    let falls = action_takes(self, var);
+                    let in_run = |n: &i64| {
+                        *n < 0 || ints.iter().any(|x| x == *n) || *n > ints.most() && !falls
+                    };
+                    match given.filter(|g: &BTreeSet<i64>| g.iter().all(in_run)) {
+                        Some(numbers) => {
+                            let numbers =
+                                (numbers.into_iter()).filter(|n| (0..=ints.most()).contains(n));
+                            held.entry(var).or_default().extend(numbers);
+                        }
+                        None => {
+                            unknown.insert(var);
+                        }
+                    }
+                }
+            }
+            if before
+                == (
+                    unknown.len(),
+                    held.values().map(BTreeSet::len).sum::<usize>(),
+                )
+            {
+                break;
+            }
+        }
+        held.into_keys().filter(|v| !unknown.contains(v)).collect()
+    }
+
+    /// The numbers the guards of `action` leave a choice of the slot `to`: a copy or a sum of slots.
+    /// `None` where a caller chooses it, or a source is `unknown`.
+    fn given(
+        &self,
+        action: &Action,
+        to: (VarId, u8),
+        held: &HashMap<VarId, BTreeSet<i64>>,
+        unknown: &HashSet<VarId>,
+    ) -> Option<BTreeSet<i64>> {
+        let is_to = |t: &Term| {
+            *t == Term::Slot {
+                var: to.0,
+                at: At::Next(to.1),
+            }
+        };
+        let of = |t: &Term| match t {
+            Term::Slot { var, .. } if !unknown.contains(var) => held.get(var),
+            _ => None,
+        };
+        action.guards.iter().find_map(|g| {
+            if let Some(sum) = g.sum().filter(|s| is_to(&s.after)) {
+                let (before, amount) = (of(&sum.before)?, of(&sum.amount)?);
+                let by = |n: &i64| {
+                    let n = *n;
+                    let sign = if sum.minus { -1 } else { 1 };
+                    amount.iter().map(move |a| n + sign * a)
+                };
+                return Some(before.iter().flat_map(by).collect());
+            }
+            match (&g.why, &g.pred) {
+                (GuardWhy::Copy, Pred::Cmp(target, CmpOp::Eq, from)) if is_to(target) => {
+                    of(from).cloned()
+                }
+                _ => None,
+            }
+        })
+    }
+
     /// The first gap in the numbers of a column that its steps would count across, one by one.
     pub(super) fn gap(&self) -> Option<Short> {
         if self.ints.is_run() {
             return None;
         }
+        let known = self.all_held();
         self.var_ids().find_map(|var| {
+            if known.contains(&var) {
+                return None;
+            }
             let decl = self.var(var);
             let VarKind::Column { entity, column, .. } = &decl.kind else {
                 return None;
@@ -526,6 +640,20 @@ impl TransitionSystem {
     }
 }
 
+/// Whether a step takes a number from a column that has the numbers of `var`.
+fn action_takes(ts: &TransitionSystem, var: VarId) -> bool {
+    let ints = ts.var(var).ints();
+    let shares = |v: VarId| ts.var(v).ints() == ints;
+    ts.actions.iter().any(|a| {
+        let offsets = a.effects.iter().any(|e| {
+            matches!(e, Effect::Transition { var, offset: Some(k), .. } if *k < 0 && shares(*var))
+        });
+        offsets
+            || (a.guards.iter().filter_map(Guard::sum))
+                .any(|s| s.minus && matches!(s.after, Term::Slot { var, .. } if shares(var)))
+    })
+}
+
 fn gives_to(from: &mut From, gap: (i64, i64), n: Option<i64>) {
     from.past |= n.is_some_and(|n| n >= gap.1);
     from.before |= n.is_some_and(|n| n <= gap.0);
@@ -570,7 +698,7 @@ updates(Rate, Shop)
 updates(Trust, Shop)
 transitions(Trust, Shop.status, new -> trusted)
 condition Enough "enough"
-holds(Enough, Shop.rating_count >= 20)
+holds(Enough, Shop.rating_count >= 200)
 applies_to(Enough, Trust)
 "#;
 
@@ -587,20 +715,37 @@ applies_to(Enough, Trust)
         for (step, want) in [
             (
                 "sets(Rate, Shop.rating_count == Shop.rating_count + 1)",
-                Some((5, 19)),
+                Some((5, 199)),
             ),
             // Adding the constant itself crosses the gap, and a write lands past it.
-            ("sets(Rate, Shop.rating_count == 20)", None),
+            ("sets(Rate, Shop.rating_count == 200)", None),
             ("chooses(Rate, Shop.rating_count)", None),
-            // No step counts at all: that nobody reaches 20 is the model's own.
+            // No step counts at all: that nobody reaches 200 is the model's own.
             ("sets(Rate, Shop.rating_count == 3)", None),
         ] {
             assert_eq!(short(&format!("{SHOP}{step}\n")), want, "{step}");
         }
-        // A constant right past the range leaves no gap.
-        let near = SHOP.replace("20", "6");
+        // The run holds a count of 64 numbers, and no gap.
         let step = "sets(Rate, Shop.rating_count == Shop.rating_count + 1)\n";
-        assert_eq!(short(&format!("{near}{step}")), None);
+        for (limit, want) in [("6", None), ("68", None), ("69", Some((5, 68)))] {
+            let near = SHOP.replace("200", limit);
+            assert_eq!(short(&format!("{near}{step}")), want, "{limit}");
+        }
+    }
+
+    /// A count the run holds reaches its constant, and a wait for it ends.
+    #[test]
+    fn a_short_count_reaches_its_constant() {
+        let src = SHOP.replace("200", "20");
+        let step = "sets(Rate, Shop.rating_count == Shop.rating_count + 1)\n";
+        let bad = "forbidden(Shop, status == trusted, rating_count == 20)\n";
+        let derived = derive_src(&format!("{src}{step}{bad}"));
+        let names = derived.diags.iter().map(|d| &d.diag);
+        let names: Vec<_> = names.filter(|d| d.severity() != Severity::Info).collect();
+        assert!(
+            matches!(names[..], [StateDiag::ConstraintViolated { .. }]),
+            "{names:?}"
+        );
     }
 
     #[test]
@@ -629,11 +774,11 @@ forbidden(Order, total > 50000)
     fn a_count_down_stops_past_the_range() {
         let stock = |by: &str| {
             format!(
-                "entity Item \"Item\" {{ id: Int @pk  left: Int @default(40) }}\nusecase Add \"a\"\nusecase Take \"t\"\ncreates(Add, Item)\nupdates(Take, Item)\nsets(Take, Item.left == Item.left {by} 1)\nforbidden(Item, left == 0)\n"
+                "entity Item \"Item\" {{ id: Int @pk  left: Int @default(400) }}\nusecase Add \"a\"\nusecase Take \"t\"\ncreates(Add, Item)\nupdates(Take, Item)\nsets(Take, Item.left == Item.left {by} 1)\nforbidden(Item, left == 0)\n"
             )
         };
-        assert_eq!(short(&stock("-")), Some((5, 40)));
-        // From 40 up, it never was to come below.
+        assert_eq!(short(&stock("-")), Some((5, 400)));
+        // From 400 up, it never was to come below.
         assert_eq!(short(&stock("+")), None);
     }
 
@@ -649,7 +794,7 @@ forbidden(Order, total > 50000)
             assert_ne!(d.severity(), Severity::Error, "{d}");
         }
         for d in bound {
-            assert!(d.to_string().contains("--int-range-max 19"), "{d}");
+            assert!(d.to_string().contains("--int-range-max 199"), "{d}");
         }
     }
 
@@ -749,28 +894,35 @@ chooses(Add, Lot.top)
 
     #[test]
     fn a_rule_on_a_sum_the_run_does_not_hold_holds_at_the_bound() {
-        let order = |extra: u32| {
+        let order = |extra: &str, most: u32| {
             format!(
                 r#"
-entity Order "Order" {{ id: Int @pk  base: Int  extra: Int  total: Int @default(0) }}
+entity Order "Order" {{ id: Int @pk  base: Int  extra: Int @range(1..350)  total: Int @default(0) }}
 usecase Place "place"
 usecase Price "price"
 creates(Place, Order)
 sets(Place, Order.base == 300)
-sets(Place, Order.extra == {extra})
+{extra}
 updates(Price, Order)
 sets(Price, Order.total == Order.base + Order.extra)
-forbidden(Order, total > 500)
+forbidden(Order, total > {most})
 "#
             )
         };
         let gap = Gap::Count {
             below: 301,
-            above: 499,
+            above: 639,
         };
-        assert_eq!(held(&order(250)), [("Forbidden_Order_0".to_string(), gap)]);
-        // 300 + 201 is one of the numbers, and breaks the rule.
-        assert_eq!(held(&order(201)), []);
+        // 300 + 350 breaks it, and no caller chooses a 350 in the run.
+        let chosen = "chooses(Place, Order.extra)";
+        assert_eq!(
+            held(&order(chosen, 640)),
+            [("Forbidden_Order_0".to_string(), gap)]
+        );
+        // 300 + 250 breaks it, or gives the greatest there is.
+        let written = "sets(Place, Order.extra == 250)";
+        assert_eq!(held(&order(written, 500)), []);
+        assert_eq!(held(&order(written, 550)), []);
     }
 
     /// 7 times 2 is 14, and the run holds a 14 and no 7.

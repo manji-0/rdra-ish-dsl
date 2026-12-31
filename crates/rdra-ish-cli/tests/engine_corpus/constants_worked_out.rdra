@@ -1,0 +1,42 @@
+// trap: a number that no line of the model writes, and that its steps make of the ones written.
+// 300 and 250 add up to 550, which breaks a limit of 500, and a count goes from 0 to its 20 one by
+// one. A run that holds the constants and the numbers beside them alone has neither the 550 nor
+// the numbers between 5 and 19, and stops before both.
+// - Forbidden_Order_0 (total > 500): the 550.
+// - Forbidden_Shop_1 (`trusted`, ratings == 20): twenty steps reach it.
+// - Forbidden_Shop_2 (`trusted`, ratings < 20): `Trust` runs from 20 alone.
+// expect Forbidden_Order_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Shop_1: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Shop_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Order "Order" {
+  id: Int @pk
+  base: Int @default(0)
+  extra: Int @default(0)
+  total: Int @default(0)
+}
+entity Shop "Shop" {
+  id: Int @pk
+  ratings: Int @default(0)
+  status: Enum(new, trusted) @default(new) @end(new, trusted)
+}
+usecase Place "place"
+usecase Price "price"
+usecase Start "start"
+usecase Rate "rate"
+usecase Trust "trust"
+creates(Place, Order)
+sets(Place, Order.base == 300)
+sets(Place, Order.extra == 250)
+updates(Price, Order)
+sets(Price, Order.total == Order.base + Order.extra)
+creates(Start, Shop)
+updates(Rate, Shop)
+sets(Rate, Shop.ratings == Shop.ratings + 1)
+condition Enough "enough ratings"
+holds(Enough, Shop.ratings >= 20)
+updates(Trust, Shop)
+transitions(Trust, Shop.status, new -> trusted)
+applies_to(Enough, Trust)
+forbidden(Order, total > 500)
+forbidden(Shop, status == trusted, ratings == 20)
+forbidden(Shop, status == trusted, ratings < 20)

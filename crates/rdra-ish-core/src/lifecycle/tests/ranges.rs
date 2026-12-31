@@ -94,10 +94,10 @@ fn a_range_a_run_cannot_hold_is_a_warning() {
         let src = CART.replace("@range(1..3)", range);
         (state_diags(&src), numbers(&src, "qty"))
     };
-    // Past 0..5, a run holds the lowest two and the highest.
+    // Past 0..5, a run holds the lowest two and the highest, and what is counted from the lowest.
     let (diags, held) = of("@range(6..9)");
     assert_eq!(diags, Vec::<String>::new());
-    assert_eq!(held, ["6", "7", "9"]);
+    assert_eq!(held, ["6", "7", "8", "9"]);
     let (diags, held) = of("@range(3000000000..4000000000)");
     assert_eq!(
         diags,

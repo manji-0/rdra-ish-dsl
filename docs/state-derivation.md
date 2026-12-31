@@ -507,18 +507,21 @@ bounds: 1 instance per entity, Int 0..5, 499..501; no state cap per cone; entiti
 - A literal at the top counts too: `fee > 5` gives the column a 6.
 - Two columns that are compared with each other can both be past a constant: `second > 500, top > second` needs a 501 and a 502. So
   joined columns have one more number on each side of a constant for each pair of them that the model compares: here 498 to 502.
+- What the steps make of the numbers the model writes is in the run too: with 300 and 250 written and a rule on `total > 500`, `total` can be
+  550, and a `+ 1` from 0 counts to its 20 and one further. Joined columns take at most 64 such numbers, and
+  none where there are more. A number that a caller chooses starts none.
 - Columns that a copy, a comparison or a sum joins share their constants, so a total passes 50,000 by one amount
   of 50,001. A `@derived` column shares them with the columns it is worked out from: a rule on `amount - used >= 500` gives
   `amount` its 499, 500 and 501. No other column takes more values.
-- A state holds 256 values of a column. Where the constants and their neighbours do not fit, the numbers for compared columns and then the
-  other neighbours are left out of that column and the ones joined to it; where the constants alone do not, the column is `DomainTooLarge`.
-- A run holds no number between. A count that goes up by one stops at 5, before its 20. A state it
+- A state holds 256 values of a column. Where the constants and their neighbours do not fit, the numbers the steps make, then the ones for
+  compared columns and then the other neighbours are left out of that column and the ones joined to it; where the constants alone do not, the column is `DomainTooLarge`.
+- A run holds no number between. A count that goes up by one stops at 5, before its 500. A state it
   would reach there, a use case it would let run, a deadlock it would end, a rule it would give something to say and a `can_reach` it would meet are then
   warnings that say `at the bound`, with the `--int-range-max` that decides them. An `eventually` or a `leads_to` that
   waits for such a count still fails with a counterexample that stops at the bound: raise the range for it.
 - A rule, an assertion or a property that holds is the warning `AtBound_<name>` where the run lacks a number that may
-  break it. It names the column and one of four reasons: a step calculates the column across numbers the run does not hold, as 300 + 250
-  is no 550 beside a 500; columns are compared past their constants, and several rows or a column written again may need more numbers there than the run holds, as a bid that has to pass the last one each time; a product, or a sum with a fixed number in it, is to be exactly a constant, as `qty * 2 == 14` needs a 7; or the neighbours above were left out. `verify` gives none for a rule it
+  break it. It names the column and one of four reasons: a step calculates the column across numbers the run does not hold, as a total of chosen
+  amounts of at most 100 each beside a 500; columns are compared past their constants, and several rows or a column written again may need more numbers there than the run holds, as a bid that has to pass the last one each time; a product, or a sum with a fixed number in it, is to be exactly a constant, as `qty * 2 == 14` needs a 7; or the neighbours above were left out. `verify` gives none for a rule it
   proves, which holds for every number. A number in place of 500 that is below 5 shows what the rule does.
 - A literal no run holds is `IntLiteralOutOfBounds`: one below 0, one past 2147483647 (TLC reads no
   greater one), and one that an arithmetic `@derived` column cannot be.

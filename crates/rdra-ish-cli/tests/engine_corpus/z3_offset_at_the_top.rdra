@@ -8,7 +8,7 @@
 // - Forbidden_Counter_1 (n > 5): 6 is the number past the constant, and breaks it.
 // - Forbidden_Counter_2 (m == 5): m stays even; z3 cannot say so with one rule.
 // - Forbidden_Counter_3 (m > 4): 6 breaks it.
-// - Forbidden_Counter_5 (area == 14): 14 = 7 * 2, and only the top guard keeps n below 7, so z3 must not prove it.
+// - Forbidden_Counter_5 (area == 142): 14 = 7 * 2, and only the top guard keeps n below 7, so z3 must not prove it.
 // - Forbidden_Counter_4 (n < 0): Leave's floor guard keeps n at 0 or more at every range,
 //   so z3 proves it; an encoding that dropped the floor with the top would not.
 // expect Forbidden_Counter_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
@@ -39,4 +39,4 @@ forbidden(Counter, n > 5)
 forbidden(Counter, m == 5)
 forbidden(Counter, m > 4)
 forbidden(Counter, n < 0)
-forbidden(Counter, area == 14)
+forbidden(Counter, area == 142)

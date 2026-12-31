@@ -12,12 +12,15 @@
 //! One number on each side of a constant tells a column from it. Two columns that are compared
 //! with each other can both be past it, `second > 500, top > second`, so a group has one more
 //! number on each side for each pair of its columns that the model compares.
+//!
+//! What the steps make of the numbers the model writes is in the run too (`Group::worked`): 300 and
+//! 250 add up to 550, and a count goes from 0 to its 20.
 
 use std::collections::{BTreeSet, HashMap};
 
 use super::naming::Named;
 use crate::lifecycle::types::{Domain, Ints};
-use crate::model::{EntityKey, ModelColumn, SemanticModel};
+use crate::model::{EffectValue, EntityKey, ModelColumn, SemanticModel, SetValue};
 
 pub(crate) type Column = (EntityKey, String);
 
@@ -94,6 +97,7 @@ fn constants(
     for group in groups(models, same) {
         let group = Group {
             models,
+            same,
             columns: &group,
         };
         let (numbers, cut) = group.numbers(int_max);
@@ -157,8 +161,12 @@ fn groups(models: &[(&Named, &SemanticModel)], same: &[(Column, Column)]) -> Vec
 /// Columns that joins connect.
 struct Group<'a> {
     models: &'a [(&'a Named, &'a SemanticModel)],
+    same: &'a [(Column, Column)],
     columns: &'a BTreeSet<Node>,
 }
+
+/// The most numbers past `int_max` that a group takes from its steps.
+const MOST_WORKED: usize = 64;
 
 impl Group<'_> {
     /// The numbers past `int_max` that every column of the group has, and what is left out: the
@@ -169,9 +177,16 @@ impl Group<'_> {
         if pairs > 0 {
             sets.push((1, Some(Cut::Pairs)));
         }
+        let fits = |n: usize| Domain::admits(1 + usize::from(int_max) + 1 + n);
+        if let Some(worked) = self.worked(int_max) {
+            let numbers = &self.beside(int_max, 1 + pairs) | &worked;
+            if fits(numbers.len()) {
+                return (numbers, None);
+            }
+        }
         for (beside, cut) in sets {
             let numbers = self.beside(int_max, beside);
-            if Domain::admits(1 + usize::from(int_max) + 1 + numbers.len()) {
+            if fits(numbers.len()) {
                 return (numbers, cut);
             }
         }
@@ -186,6 +201,117 @@ impl Group<'_> {
             named.compared.iter().filter(within)
         });
         pairs.count() as i64
+    }
+
+    /// The numbers past `int_max` that the columns hold when no caller chooses one: the least sets
+    /// that hold where each column starts and each integer a `sets` writes to it, and that a copy, an
+    /// addition and a subtraction do not leave. A number past the greatest constant of the group is added
+    /// to no other, so a count goes one step past it. `None` for a group with no constant from
+    /// `int_max` up, and where they are more than `MOST_WORKED`.
+    fn worked(&self, int_max: u8) -> Option<BTreeSet<i64>> {
+        let top = i64::from(int_max);
+        let literals = self.columns.iter().flat_map(|(side, column)| {
+            let literals = self.models[*side].0.literals.iter();
+            literals.filter(move |(c, _)| c == column).map(|(_, n)| *n)
+        });
+        let most = (literals.filter(|n| *n >= top))
+            .chain(self.beside(int_max, 0))
+            .max()?;
+        let mut held: HashMap<Node, BTreeSet<i64>> = HashMap::new();
+        for node in self.columns {
+            held.insert(node.clone(), self.starts(node));
+        }
+        loop {
+            let mut more: Vec<(Node, BTreeSet<i64>)> = Vec::new();
+            for (side, (_, model)) in self.models.iter().enumerate() {
+                for ce in &model.column_effects {
+                    let to = (side, (ce.entity, ce.column.clone()));
+                    let Some(own) = held.get(&to) else { continue };
+                    let of = |r: &crate::model::QualifiedModelColumnRef| {
+                        let from = held.get(&(side, (r.entity, r.column.clone())));
+                        from.into_iter().flatten().copied()
+                    };
+                    let add = |a: i64, b: i64| (a.max(b) <= most).then_some(a + b);
+                    let got: BTreeSet<i64> = match &ce.value {
+                        SetValue::Copy(from) => of(from).collect(),
+                        SetValue::Add(k) if *k < 0 => own.iter().map(|n| n + k).collect(),
+                        SetValue::Add(k) => own.iter().filter_map(|n| add(*n, *k)).collect(),
+                        SetValue::AddColumn {
+                            base,
+                            amount,
+                            minus,
+                        } => {
+                            let base: Vec<i64> = match base {
+                                Some(base) => of(base).collect(),
+                                None => own.iter().copied().collect(),
+                            };
+                            let by = |n: i64| {
+                                of(amount).filter_map(move |a| match minus {
+                                    true => Some(n - a),
+                                    false => add(n, a),
+                                })
+                            };
+                            base.into_iter().flat_map(by).collect()
+                        }
+                        SetValue::Value(_) | SetValue::Time { .. } => continue,
+                    };
+                    more.push((to, got));
+                }
+            }
+            for (l, h) in self.same {
+                let (l, h) = ((0, l.clone()), (1, h.clone()));
+                if let (Some(a), Some(b)) = (held.get(&l), held.get(&h)) {
+                    let both = a | b;
+                    more.extend([(l, both.clone()), (h, both)]);
+                }
+            }
+            let mut grown = false;
+            for (node, got) in more {
+                let range = declared(self.models[node.0].1, &node.1).and_then(|c| c.range.as_ref());
+                let takes = |n: &i64| {
+                    (0..=MOST).contains(n) && range.is_none_or(|r| r.contains(&(*n).into()))
+                };
+                let own = held.get_mut(&node).expect("a column of the group");
+                for n in got.into_iter().filter(takes) {
+                    grown |= own.insert(n);
+                }
+            }
+            let past: BTreeSet<i64> = (held.values().flatten().copied())
+                .filter(|n| *n > top)
+                .collect();
+            if past.len() > MOST_WORKED {
+                return None;
+            }
+            if !grown {
+                return Some(past);
+            }
+        }
+    }
+
+    /// Where a column starts, and the integers a `sets` writes to it. A calculated column holds none.
+    fn starts(&self, (side, column): &Node) -> BTreeSet<i64> {
+        let (named, model) = &self.models[*side];
+        let of = declared(model, column).filter(|c| c.derived_expr.is_none());
+        let Some(c) = of.filter(|_| named.numeric.contains(column)) else {
+            return BTreeSet::new();
+        };
+        let lowest = || match c.is_nullable {
+            true => None,
+            false => Some(c.range.as_ref().map_or(0, |r| r.lowest().unwrap_or(0))),
+        };
+        let writes = model
+            .column_effects
+            .iter()
+            .filter_map(|ce| match &ce.value {
+                SetValue::Value(EffectValue::Int(n)) => {
+                    ((ce.entity, &ce.column) == (column.0, &column.1)).then_some(*n)
+                }
+                _ => None,
+            });
+        (default_number(c).or_else(lowest).into_iter())
+            .chain(writes)
+            .filter(|n| (0..=MOST).contains(n))
+            .collect()
     }
 
     /// Its constants past `int_max`, each literal with the `beside` numbers on either side of it.
@@ -240,5 +366,65 @@ impl Named {
         (self.numeric.iter().filter_map(default))
             .chain(literals)
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lifecycle::tests::model_from as model;
+
+    fn column(model: &SemanticModel, entity: &str, name: &str) -> Column {
+        let (ek, _) = (model.entities.iter())
+            .find(|(_, e)| e.id == entity)
+            .expect("the entity");
+        (ek, name.to_string())
+    }
+
+    /// The model above names the limit, the one below counts to it: each count is in both.
+    #[test]
+    fn the_columns_a_refinement_pairs_have_the_same_numbers() {
+        let low = model(
+            "entity Try \"t\" { id: Int @pk  done: Int @default(0) }\nusecase Add \"a\"\nusecase Go \"g\"\ncreates(Add, Try)\nupdates(Go, Try)\nsets(Go, Try.done == Try.done + 1)\n",
+        );
+        let high = model(
+            "entity Job \"j\" { id: Int @pk  tries: Int @default(0) }\nusecase Add \"a\"\ncreates(Add, Job)\nforbidden(Job, tries > 20)\n",
+        );
+        let (l, h) = (column(&low, "Try", "done"), column(&high, "Job", "tries"));
+        let alone = Constants::of(&low, 5).of_column(&l);
+        assert_eq!(alone.to_string(), "0..5");
+        let same = [(l.clone(), h.clone())];
+        let (of_low, of_high) = Constants::of_both((&low, &high), &same, 5);
+        assert_eq!(of_low.of_column(&l).to_string(), "0..5, 6..21");
+        assert_eq!(of_low.of_column(&l), of_high.of_column(&h));
+    }
+
+    /// The steps give the same numbers in any order, and all of them or none.
+    #[test]
+    fn the_numbers_of_the_steps_do_not_depend_on_their_order() {
+        let of = |steps: &[&str], limit: u32| {
+            let head = "entity Sum \"s\" { id: Int @pk  a: Int @default(0)  b: Int @default(0) }\nusecase Add \"a\"\nusecase P \"p\"\nusecase Q \"q\"\nusecase R \"r\"\ncreates(Add, Sum)\nupdates(P, Sum)\nupdates(Q, Sum)\nupdates(R, Sum)\n";
+            let m = model(&format!(
+                "{head}{}\nforbidden(Sum, a > {limit})\n",
+                steps.join("\n")
+            ));
+            let all = Constants::of(&m, 5);
+            let [a, b] = ["a", "b"].map(|c| all.of_column(&column(&m, "Sum", c)));
+            assert_eq!(a, b);
+            a.to_string()
+        };
+        let mut steps = [
+            "sets(P, Sum.a == Sum.a + 100)",
+            "sets(Q, Sum.b == Sum.a)",
+            "sets(R, Sum.b == Sum.b - 30)",
+        ];
+        let some = of(&steps, 250);
+        assert!(some.contains("70") && some.contains("270"), "{some}");
+        steps.reverse();
+        assert_eq!(of(&steps, 250), some);
+        // 100 at a time to 9,000 is more than 64 numbers.
+        assert_eq!(of(&steps, 9_000), "0..5, 8999..9001");
+        steps.reverse();
+        assert_eq!(of(&steps, 9_000), "0..5, 8999..9001");
     }
 }

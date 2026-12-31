@@ -3474,11 +3474,107 @@ impl Said {
     }
 }
 
+/// D2: `W`, the numbers past `top` the columns of `group` hold when no caller chooses one. `k` is
+/// the greatest constant: an addition reads no number past it. `None` where they are more than 64.
+fn worked(
+    m: &SemanticModel,
+    numeric: &HashSet<(EntityKey, String)>,
+    group: &[(EntityKey, String)],
+    k: i64,
+    top: i64,
+) -> Option<BTreeSet<i64>> {
+    // Each pair is a number and the place in `group` of the column that holds it.
+    let mut held: BTreeSet<(usize, i64)> = BTreeSet::new();
+    let place = |e: EntityKey, c: &str| group.iter().position(|(x, y)| *x == e && y == c);
+    let column = |at: usize| {
+        let (e, name) = &group[at];
+        let column = m.entities[*e].columns.iter().find(|c| c.name == *name);
+        column.filter(|c| c.derived_expr.is_none() && numeric.contains(&group[at]))
+    };
+    for at in 0..group.len() {
+        let Some(c) = column(at) else { continue };
+        let given = c.default_val.as_deref().and_then(|d| d.parse::<i64>().ok());
+        let least = c.range.as_ref().and_then(|r| r.min.as_ref()?.whole());
+        let first = (least.unwrap_or(0).max(0)..).take(2).find(|n| {
+            let range = c.range.as_ref();
+            range.is_none_or(|r| r.min.is_none() || r.contains(&Number::from(*n)))
+        });
+        let start = given.or(first.filter(|_| !c.is_nullable));
+        held.extend(start.map(|n| (at, n)));
+    }
+    for ce in &m.column_effects {
+        if let (SetValue::Value(EffectValue::Int(n)), Some(at)) =
+            (&ce.value, place(ce.entity, &ce.column))
+        {
+            held.extend(column(at).map(|_| (at, *n)));
+        }
+    }
+    held.retain(|(_, n)| (0..=i64::from(i32::MAX)).contains(n));
+    let mut new: Vec<(usize, i64)> = held.iter().copied().collect();
+    while !new.is_empty() {
+        let past: BTreeSet<i64> = held.iter().map(|(_, n)| *n).filter(|n| *n > top).collect();
+        if past.len() > 64 {
+            return None;
+        }
+        let in_column = |at: usize| held.iter().filter(move |(c, _)| *c == at).map(|(_, n)| *n);
+        new.clear();
+        for ce in &m.column_effects {
+            let Some(to) = place(ce.entity, &ce.column) else {
+                continue;
+            };
+            let mut give = |n: i64| {
+                let range = column(to).and_then(|c| c.range.as_ref());
+                let takes = range.is_none_or(|r| r.contains(&Number::from(n)));
+                if takes && (0..=i64::from(i32::MAX)).contains(&n) && !held.contains(&(to, n)) {
+                    new.push((to, n));
+                }
+            };
+            let sum = |x: i64, y: i64| (x <= k && y <= k).then_some(x + y);
+            match &ce.value {
+                SetValue::Copy(s) => {
+                    let from = place(s.entity, &s.column).into_iter().flat_map(in_column);
+                    from.for_each(give);
+                }
+                SetValue::Add(by) => {
+                    let all = in_column(to).filter_map(|n| match *by < 0 {
+                        true => Some(n + by),
+                        false => sum(n, *by),
+                    });
+                    all.for_each(give);
+                }
+                SetValue::AddColumn {
+                    base,
+                    amount,
+                    minus,
+                } => {
+                    let x = match base {
+                        Some(b) => place(b.entity, &b.column),
+                        None => Some(to),
+                    };
+                    let y = place(amount.entity, &amount.column);
+                    let (Some(x), Some(y)) = (x, y) else { continue };
+                    for x in in_column(x) {
+                        for y in in_column(y) {
+                            let n = if *minus { Some(x - y) } else { sum(x, y) };
+                            n.into_iter().for_each(&mut give);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        held.extend(new.iter().copied());
+    }
+    let past = held.into_iter().map(|(_, n)| n).filter(|n| *n > top);
+    Some(past.collect())
+}
+
 /// D2: the numbers past `m` a column holds. A literal `k >= m` of the column, or of one that
 /// `same` leads to, gives the numbers from `k - d` to `k + d`, where `d` is one more than the pairs
 /// of those columns that are compared; a `@default` gives itself; and a `@range` with
-/// no integer in `0..=m` its two lowest and its highest. Where a variable's 256 values do not hold
-/// them, `d` is 1, and where they do not hold those, 0. It is worked out here from the columns
+/// no integer in `0..=m` its two lowest and its highest. What the steps make of the numbers the
+/// model writes (`worked`) is held too. Where a variable's 256 values do not hold all, those of the steps
+/// go; then `d` is 1, and then 0. It is worked out here from the columns
 /// outward, and calls nothing of `build/constants.rs`.
 fn constants(m: &SemanticModel, said: &Said, top: i64) -> HashMap<(EntityKey, String), Vec<i64>> {
     let own = |at: &(EntityKey, String), d: i64| -> Vec<i64> {
@@ -3534,7 +3630,23 @@ fn constants(m: &SemanticModel, said: &Said, top: i64) -> HashMap<(EntityKey, St
         };
         // Null, `0..=top` and these have to fit.
         let fits = |past: &BTreeSet<i64>| top + 2 + past.len() as i64 <= 256;
-        let past = [d, 1].into_iter().map(past).find(fits);
+        // A `@default` in the range is no constant.
+        let line = |n: &i64| {
+            *n > top
+                || said
+                    .literals
+                    .iter()
+                    .any(|(c, k)| k == n && group.contains(c))
+        };
+        let k = (group.iter().flat_map(|c| own(c, 0))).filter(line).max();
+        let all = k.and_then(|k| {
+            let mut all = worked(m, &said.columns, &group, k, top)?;
+            all.extend(past(d));
+            Some(all)
+        });
+        let past = (all.into_iter())
+            .chain([d, 1].into_iter().map(past))
+            .find(fits);
         let past = past.unwrap_or_else(|| {
             let alone = group.iter().flat_map(|c| own(c, 0));
             let held = |n: &i64| *n > top && *n <= i64::from(i32::MAX);

@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 127 cases with 330 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 128 cases with 333 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -243,6 +243,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `constants_in_order` | Two columns past one constant, in order: the run holds two different numbers on each side of it |  |
 | `constants_of_another_column` | A column with more constants than a value has room for, and one nothing joins to it: the second keeps the numbers beside its own |  |
 | `constants_past_the_range` | A rule, a guard and a `@default` past the range: the column holds each constant and the numbers beside it, and a copied column the constants of its source |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_2`, `Forbidden_Order_3` cex, z3 refuted, BFS cex/cex/cex |
+| `constants_worked_out` | A sum of two written numbers and a count to a constant: the run holds what the steps make of the numbers written |  |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |
 | `fair_creating_use_case` | A fair use case that creates (a `New` parameter) and runs out of slots |  | `PendingPays` cex; `BillPays` ok |
 | `fair_enabled_by_leaving_step` | A fair instance whose only step leaves the goal-false region is still enabled |  | `PaidShips` ok |

@@ -153,9 +153,18 @@ column `c` of `G` read as a number, is `[m+1]` and the *constants* of `G`, which
   compares one with. `d` is 1 and one more for each pair of columns of `G` that a comparison joins, a column whose
   rows a quantifier compares (`.same`, `.above`, `.below`) being a pair of itself;
 - the integer `@default` of each column of `G`;
-- for a `@range` of a column of `G` with no integer in `[m+1]`, its two lowest integers and its highest.
+- for a `@range` of a column of `G` with no integer in `[m+1]`, its two lowest integers and its highest;
+- the *worked* numbers of `G`: the numbers past `m` in the sets `W_c`, for the columns `c` of `G` that are read as numbers and not `@derived`, where
+  these are at most 64 together.
 
-Where null, `[m+1]` and the constants of `G` together are more than 256 values, `d` is 1; where they still are, `d` is 0. `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
+The sets `W_c` are the least such that: `W_c` holds the integer `@default` of `c`, or without one, where `c` has no `@null`, the lowest
+integer from 0 up in its `@range` (0 without a `@range`); it holds each integer literal a `sets` writes to `c`; a copy `c == a` gives `W_c` the numbers of
+`W_a`, and an addition or a subtraction (`c == c + k`, `c == a ± b`) its result on each choice of numbers from the sets it reads;
+and columns that a refinement maps to each other have one set. A result counts where it is from 0 to `2^31 - 1` and in the `@range` of
+`c`. An addition reads no number past `K`, the greatest number of the first three items at `d = 0`, with a literal `m` among them; without a `K` there are no worked numbers. So
+a count goes one step past its last constant. A step of a guard, a chosen number and a calculated date give nothing.
+
+Where null, `[m+1]` and the constants of `G` together are more than 256 values, the worked numbers go first; then `d` is 1; then `d` is 0. `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a

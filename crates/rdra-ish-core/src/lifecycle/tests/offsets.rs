@@ -87,11 +87,11 @@ fn an_addition_is_a_transition_of_the_sum_behind_its_room() {
 }
 
 /// Two Visits from 0 reach 4, and the third does not run: the sum, 6, is past the top, and no rule
-/// names it.
+/// names a number from the top up.
 #[test]
 fn the_step_does_not_run_where_the_sum_leaves_the_range() {
     let d = derive_src(&format!(
-        "{COUNTER}\nforbidden(Counter, n == 4)\nforbidden(Counter, n > 9)\nforbidden(Counter, n == 3)\n"
+        "{COUNTER}\nforbidden(Counter, n == 4)\nforbidden(Counter, n < 0)\nforbidden(Counter, n == 3)\n"
     ));
     let mut violated: Vec<&str> = (d.diags.iter())
         .filter_map(|x| match &x.diag {

@@ -7,8 +7,8 @@
 
 Status (2026-12-31): the set is in use and in no release yet.
 
-- **Landed.** The constants of the model beside `0..5`; [stages](#stages) A, B and C.
-- **Open.** Stage D, and the study of freely chosen dates.
+- **Landed.** The constants of the model beside `0..5`, and [stages](#stages) A to D.
+- **Open.** A study of freely chosen dates, which cost more states than the numbers do.
 
 ## Summary
 
@@ -33,9 +33,9 @@ columns compared with each other past a constant. Three choices follow:
 | Threshold on a `@derived` column | `amount - used >= 500` | Where one operand can be the constant |
 | Columns of one row in order past a constant | `second > 500, top > second` | Exactly, where each is written once |
 | The same over several rows, or written again | each bid passes the last | Up to as many steps as there are numbers past the constant. `AtBound` |
-| Written numbers, then added | `300 + 250` against 500 | No: 550 is not there. `AtBound` |
+| Written numbers, then added | `300 + 250` against 500 | Exactly, up to 64 such numbers; past them `AtBound` |
 | Total of chosen numbers against a constant | `total >= 500` | A violation that one number can cause; not one that needs several |
-| Count up to a constant | `tries >= 20` from 0 | Not reached. A warning `at the bound`, but a false violation for `eventually` and `leads_to` |
+| Count up to a constant | `tries >= 20` from 0 | Exactly, up to 64 steps. Past them not reached: a warning `at the bound`, but a false violation for `eventually` and `leads_to` |
 | Numbers compared only with each other | `reserved <= on_hand` | In the small, `0..5` |
 
 ## The alternatives
@@ -74,16 +74,23 @@ columns made that unnecessary: the change is smaller, and no reader of a domain 
 | A | A `@derived` column hands its constants to its operands | Landed |
 | B | A rule that holds over a gap is the warning `AtBound_<rule>`; exit 0, and `--deny-undecided` fails | Landed |
 | C | A table for each column, equal in joined ones | Landed |
-| D | Numbers the model computes, below | Open |
+| D | Numbers for compared columns, and the ones the steps compute, below | Landed |
 
 **Stage D.** Two additions to the set of a group of joined columns:
 
-- **Order.** `d` numbers on each side of a constant in place of 1, where `d` is 1 plus the strict
-  comparisons between columns of the group. A rule is broken where its body is false, so
-  `a <= b` counts as `a > b`. `d` comes from the model and not from the instances, so Lemma U keeps its form.
-- **Sums.** What the `sets` of the model make of its `@default`s and written numbers, up to one step past
-  the greatest constant: 300 and 250 give 550, and `+ 1` under a 20 gives 6 to 21. A column that would take more
-  than 64 of them takes none.
+- **Order.** `d` numbers on each side of a constant in place of 1, where `d` is 1 plus the pairs of columns the
+  model compares. Every comparison counts, whatever its operator: a rule is broken where its body is false, so
+  `a <= b` needs an `a > b`. `d` comes from the model and not from the instances, so Lemma U keeps its form.
+- **Sums.** What the `sets` of the model make of its `@default`s and written numbers. An addition starts from no
+  number past the greatest constant, so the set is finite and does not depend on the order of the steps. A group that would
+  take more than 64 takes none.
 
-It decides written sums, short counts and orders that are `AtBound` today, and ends the false
-violation of a `leads_to` that waits for such a count. Sums of chosen numbers stay samples.
+A chosen number starts no sum. It could be any number of the set, so a total of chosen numbers would
+fill the set with sums of samples, and a rule on several of them would still need the sum of others.
+
+The warning goes only where the run is known to have the numbers: for an order, where the columns are of one row and
+each is written once; for a count, where every write is followed from its start and no result falls between
+two numbers of the run.
+
+**Cost.** Columns that are compared and also chosen cost the most: a model with two constants and one compared pair takes
+10 values more in place of 6. On the largest model tried, `check` took 1.8 times the time and 1.2 times the memory, with the same findings.
