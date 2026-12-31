@@ -4,6 +4,7 @@
 // a total up to 2 (rule 0). left is a price less a discount that may be null: it is null then, so
 // it is less than nothing (rule 2). net is total less such a discount: it is -1 for one that is
 // one above the total (rule 3), which the TLA+ writes a null Int as.
+// The ranges keep the 3 and the 4 that the rules name out of the columns.
 // flags: --int-range-max 2
 // expect Forbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Forbidden_Order_1: native=counterexample tlc=counterexample z3=refuted
@@ -12,9 +13,9 @@
 // expect Forbidden_Order_4: native=counterexample tlc=counterexample z3=refuted
 entity Order "Order" {
   id: Int @pk
-  qty: Int
-  price: Int
-  discount: Int @null
+  qty: Int @range(0..2)
+  price: Int @range(0..2)
+  discount: Int @null @range(0..2)
   total: Int @derived(qty * price)
   net: Int @null @derived(total - discount)
   status: Enum(open, approved) @default(open) @end(open, approved)
