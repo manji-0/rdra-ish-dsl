@@ -6,6 +6,8 @@
 //!
 //! Columns that a copy, a comparison or a sum joins have the constants of all of them: a copied
 //! fee is 500 only where its source can be, and a total passes 50,000 only where an amount does.
+//! A calculated column joins the ones it is worked out from: `amount - used` is 500 only where an
+//! amount is.
 
 use std::collections::{BTreeSet, HashMap};
 

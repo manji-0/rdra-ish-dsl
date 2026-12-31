@@ -1,13 +1,13 @@
-// trap: a rule that fails only at a number past the run's range that no line names.
-// `AdjustItem` may write any number, and 7 = 1 * 7 breaks the rule. A run holds 0..5 and the
-// constants of the columns, not 7: it is the constant of the calculated `total`, and no two of
-// 0..5 multiply to it. So BFS and TLC find nothing at any instance count, and the rule is false at
-// `--int-range-max 7`; z3 has no top and must not prove it.
+// trap: a rule that fails only at a number past the run's range that the columns do not hold.
+// `AdjustItem` may write any number, and 14 = 7 * 2 breaks the rule. A run holds 0..5 and the
+// constants: 13, 14 and 15, which `qty` takes from the calculated `total`. A 7 is none of them, so
+// BFS and TLC find nothing at any instance count, and the rule is false at `--int-range-max 7`; z3
+// has no top and must not prove it.
 // expect Forbidden_Item_0: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
 entity Item "Item" {
   id: Int @pk
   qty: Int @null
-  price: Int @default(1)
+  price: Int @default(2)
   total: Int @null @derived(qty * price)
 }
 usecase AddItem "add"
@@ -15,4 +15,4 @@ usecase AdjustItem "adjust"
 creates(AddItem, Item)
 updates(AdjustItem, Item)
 sets(AdjustItem, Item.qty == present)
-forbidden(Item, total == 7)
+forbidden(Item, total == 14)

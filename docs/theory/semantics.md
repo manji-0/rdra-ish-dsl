@@ -150,7 +150,7 @@ variation column only such lines mention is read by nothing, and has no variable
 - the integer `@default` of `c`;
 - for a `@range` of `c` with no integer in `[m+1]`, its two lowest integers and its highest;
 - the constants of each column that a copy, a comparison or a sum joins to `c`, through any number of
-  joins, also through a `@derived` column.
+  joins; a `@derived` column that something reads is joined to each column of its expression.
 
 A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of every column together are more
 than 256 values, a literal `k` gives `k` alone. The two models of a refinement take the constants of the columns the

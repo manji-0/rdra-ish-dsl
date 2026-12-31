@@ -51,13 +51,16 @@ fn broken(rules: &str) -> bool {
 fn a_rule_reads_the_true_value() {
     for (rule, want) in [
         ("forbidden(Line, total == 25)", true),
-        // No two of 0..5 multiply to 7 or 18.
-        ("forbidden(Line, total in (7, 18))", false),
-        ("forbidden(Line, total > 24, qty < 5)", false),
+        // The columns it is worked out from hold the constants it is compared with: 1 times 7.
+        ("forbidden(Line, total in (7, 18))", true),
+        ("forbidden(Line, total == 7, qty > 1, price > 1)", false),
+        ("forbidden(Line, total > 24, qty < 5)", true),
+        ("forbidden(Line, total > 24, qty < 5, price < 6)", false),
         ("forbidden(Line, double == 50)", true),
         ("forbidden(Line, double != 50, total == 25)", false),
         ("forbidden(Line, big == true)", true),
-        ("forbidden(Line, big == true, price < 5)", false),
+        ("forbidden(Line, big == true, price < 5)", true),
+        ("forbidden(Line, big == true, price < 5, qty < 6)", false),
         ("forbidden(Line, net < 0)", true),
         ("forbidden(Line, net < 0, total > 1)", false),
         ("forbidden(Line, total < qty, price > 0)", false),
@@ -151,6 +154,7 @@ entity Line "明細" {{
   a4: Int @derived(a2 * a2)
   a8: Int @derived(a4 * a4)
   a16: Int @derived(a8 * a8)
+  less: Int @derived(a - 3)
   d1: Int @derived(a + a)
   d2: Int @derived(d1 + d1)
   d3: Int @derived(d2 + d2)
@@ -215,10 +219,10 @@ fn a_value_the_lifecycle_cannot_work_out_is_an_error() {
             _ => None,
         })
     };
-    assert_eq!(past("forbidden(Line, a2 > 26)"), Some((26, 25)));
-    assert_eq!(past("forbidden(Line, a2 == 26)"), Some((26, 25)));
-    assert_eq!(past("forbidden(Line, a2 > 25)"), None);
-    // A column holds the constants it is compared with, and what is calculated follows.
+    // `a` holds 19, 20 and 21, and three less is 18 at most.
+    assert_eq!(past("forbidden(Line, less == 20)"), Some((20, 18)));
+    // A column holds the constants it is compared with, and so do the ones it is worked out from.
+    assert_eq!(past("forbidden(Line, a2 > 26)"), None);
     assert_eq!(past("forbidden(Line, a > 6)"), None);
     assert_eq!(
         past("forbidden(Line, a > 6)\nforbidden(Line, a2 > 26)"),

@@ -33,8 +33,8 @@ pub(super) struct Named {
     pub reads_now: bool,
     /// The Int literals each column is compared with or set to.
     pub literals: Vec<((EntityKey, String), i64)>,
-    /// Columns that a copy, a comparison or a sum joins: what tells the numbers of one apart does
-    /// so for the other.
+    /// Columns that a copy, a comparison or a sum joins, and a calculated column and the ones it is
+    /// worked out from: what tells the numbers of one apart does so for the other.
     pub joined: Vec<[(EntityKey, String); 2]>,
 }
 
@@ -222,6 +222,8 @@ impl Named {
                         DerivedExpr::Arith(_) | DerivedExpr::Moved(_) => {
                             for operand in derived.operands().unwrap_or_default() {
                                 n.number(ek, operand);
+                                // `left >= 500` needs an `amount` of 500 for `amount - used`.
+                                n.join((ek, &col.name), (ek, operand));
                             }
                         }
                     }

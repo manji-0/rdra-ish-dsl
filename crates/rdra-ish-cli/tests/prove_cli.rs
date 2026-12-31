@@ -1011,7 +1011,8 @@ forbidden(Order, Shipment, Order.status == pending, Shipment.status == shipped).
 
 /// An Int literal past what a calculated column can be in an entity `--entity` leaves out is deferred, and the
 /// action that holds it loses the effect at the run's bound. The printed range then holds only
-/// the bounds that defer the same errors: below the literal at the default 5, from it at 20.
+/// the bounds that defer the same errors: `k` holds up to 65 for the literal 64, so `k - 3` is 64
+/// from the bound 67 on.
 /// A bound that defers less is another system, not a fault of the proof.
 #[test]
 fn the_int_range_holds_only_bounds_that_defer_the_same_errors() {
@@ -1025,7 +1026,7 @@ fn the_int_range_holds_only_bounds_that_defer_the_same_errors() {
     std::fs::write(
         &model,
         r#"entity Door "扉" { id: Int @pk  n: Int @default(0) }
-entity Box "箱" { id: Int @pk  k: Int @default(0)  area: Int @derived(k * k) }
+entity Box "箱" { id: Int @pk  k: Int @default(0)  area: Int @derived(k - 3) }
 usecase Fit "扉設置"
 usecase Bump "数える"
 usecase Pack "箱作成"
@@ -1043,10 +1044,10 @@ forbidden(Box, area > 64)
     .unwrap();
     let model = model.to_str().unwrap();
     for (flags, range) in [
-        (&[][..], "every --int-range-max from 1 to 7"),
+        (&[][..], "every --int-range-max from 1 to 66"),
         (
-            &["--int-range-max", "20"][..],
-            "every --int-range-max from 8 to 255",
+            &["--int-range-max", "70"][..],
+            "every --int-range-max from 67 to 255",
         ),
     ] {
         let mut args = vec!["--entity", "Door"];
@@ -1069,7 +1070,8 @@ forbidden(Box, area > 64)
 /// A proof holds for any Int value, so no guard of a step may read the run's Int range. A
 /// `present` write guarded by `.when(C)` lists the values it may write, up to the greatest the run
 /// holds, and the guard that pins the write to `C` named each of them: z3 then read the write as
-/// capped there, and proved a rule that `Fill` breaks with a 7 (7 = 1 * 7, and a run holds 0..5).
+/// capped there, and proved a rule that `Fill` breaks with a 7 (14 = 7 * 2, and a run holds 0..5 and
+/// 13..15).
 /// The same write without `.when` was unproved, as both are now.
 #[test]
 fn a_guarded_present_write_reaches_past_the_int_range() {
@@ -1084,7 +1086,7 @@ fn a_guarded_present_write_reaches_past_the_int_range() {
         std::fs::write(
             &file,
             format!(
-                r#"entity Item "i" {{ id: Int @pk  open: Bool @default(true)  n: Int @null  m: Int @default(1)  area: Int @null @derived(n * m) }}
+                r#"entity Item "i" {{ id: Int @pk  open: Bool @default(true)  n: Int @null  m: Int @default(2)  area: Int @null @derived(n * m) }}
 usecase Add "a"
 usecase Fill "f"
 creates(Add, Item)
@@ -1092,7 +1094,7 @@ updates(Fill, Item)
 condition IsOpen "o"
 holds(IsOpen, Item.open == true)
 sets(Fill, Item.n == present){when}
-forbidden(Item, area == 7)
+forbidden(Item, area == 14)
 "#
             ),
         )
@@ -1171,7 +1173,8 @@ fn a_rule_that_holds_only_under_the_int_bound_is_unproved() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
-    // No two of 0..5 multiply to 7, so `check` passes; Adjust may write any number.
+    // A run holds 0..5 and 13..15, and none of them times 2 is 14, so `check` passes; Adjust may
+    // write a 7.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_int_top");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1181,7 +1184,7 @@ fn a_rule_that_holds_only_under_the_int_bound_is_unproved() {
         r#"entity Item "商品" {
   id: Int @pk
   qty: Int @null
-  price: Int @default(1)
+  price: Int @default(2)
   total: Int @null @derived(qty * price)
 }
 
@@ -1191,7 +1194,7 @@ usecase Adjust "調整"
 creates(CreateItem, Item)
 updates(Adjust, Item)
 sets(Adjust, Item.qty == present)
-forbidden(Item, total == 7)
+forbidden(Item, total == 14)
 "#,
     )
     .unwrap();

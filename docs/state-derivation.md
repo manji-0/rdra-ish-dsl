@@ -506,7 +506,8 @@ bounds: 1 instance per entity, Int 0..5, 499..501; no state cap per cone; entiti
 
 - A literal at the top counts too: `fee > 5` gives the column a 6.
 - Columns that a copy, a comparison or a sum joins share their constants, so a total passes 50,000 by one amount
-  of 50,001. No other column takes more values.
+  of 50,001. A `@derived` column shares them with the columns it is worked out from: a rule on `amount - used >= 500` gives
+  `amount` its 499, 500 and 501. No other column takes more values.
 - A state holds 256 values of a column. Where the constants and their neighbours do not fit, the
   neighbours are left out; where the constants alone do not, the column is `DomainTooLarge`.
 - A run holds no number between. A count that goes up by one stops at 5, before its 20. A state it

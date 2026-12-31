@@ -263,8 +263,8 @@ fn a_copy_of_a_derived_date_is_a_date_of_the_clock() {
         ))
     };
     assert!(tell("lent_on == 3, told_on == 4"));
-    // The clock has no mark for the date one after 5, so the step does not run.
-    assert!(!tell("lent_on == 5, told_on == present"));
+    // A rule that names 5 gives the one after it to the date moved as to the date it moves.
+    assert!(tell("lent_on == 5, told_on == present"));
     assert!(!tell("told_on != due_on, told_on == present"));
 }
 
