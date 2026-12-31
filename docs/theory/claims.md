@@ -423,7 +423,7 @@ this table from the Classes cells.
 | P-sketch | 0 | 10 | 5 | 7 | 3 | 0 | 0 | 25 |
 | M | 1 | 11 | 1 | 15 | 2 | 0 | 1 | 31 |
 | D | 3 | 15 | 13 | 16 | 12 | 3 | 3 | 65 |
-| U | 3 | 19 | 11 | 16 | 8 | 5 | 5 | 67 |
+| U | 3 | 20 | 11 | 16 | 8 | 5 | 5 | 68 |
 | R | 1 | 14 | 6 | 9 | 4 | 1 | 1 | 36 |
 | A | 0 | 0 | 5 | 0 | 1 | 2 | 0 | 8 |
 | none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 4 |
