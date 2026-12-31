@@ -13,7 +13,8 @@ Status (2026-11-26): 3.1 is done; 3.2 and 3.3 are open.
   Part 3: the findings tail of the largest cone runs on the threads BFS gave back
   ([Part 3: the findings tail](#part-3-the-findings-tail)). Follow-up (a): a growing table
   files its states again in store order. Follow-up (b), an own table with prefetch, missed
-  its bar and was dropped.
+  its bar and was dropped; hashbrown's table with prefetch
+  ([below](#the-prefetch-on-hashbrowns-table)) is in.
 - **3.1's exit (owner, 2026-11-26).** food-permit-ops at 8 jobs takes 31% of its one-job
   time, against 30%; clinic-ops takes 28% and insurance-claim-ops 25% to 28%. The owner
   accepted 3.1 as done at that
@@ -950,8 +951,32 @@ round 1 at 1-minute load 3 to 6, round 2 at 4 to 9):
 So the release build keeps hashbrown, and (a) stays. Why clinic-ops loses is not known. The
 shared table's find costs more instructions than hashbrown's, 95 against 59 in the second
 opinion's microbenchmark, and the prefetch hides only the latency. That would matter most
-where the table fits in cache; it is a guess, not measured. A further try would start from a
-prefetch hashbrown itself can take, which hashbrown 0.17's public API does not offer.
+where the table fits in cache; it is a guess, not measured. The next section is the further
+try, a prefetch on hashbrown's own table.
+
+### The prefetch on hashbrown's table
+
+<!-- derived-from #follow-up-b-the-readers-look-ups-prefetched-not-taken -->
+
+hashbrown's `insert_unique` returns an entry that names its bucket and lends its value, so
+the first insert after a growth tells where the table lies (`Lies` in `explore/arena.rs`).
+`Seen::ahead` computes from that the place where a look-up starts, and the reader asks the
+cache for its control bytes and its indices 12 moves ahead (`AHEAD_MOVES`). The addresses go
+to the prefetch instruction alone and are never loaded from, so a change of hashbrown's
+layout costs speed and not results.
+
+**Measured** (2026-12-31, M5 Max, one job, `verify --no-prove`, least cycles of three
+interleaved runs on a quiet machine, against the build without it):
+
+| | microblog-oidc | microblog-oidc, `Like=3` |
+|---|---:|---:|
+| 8 moves ahead, every table | +1.4% | -3.7% |
+| 16 moves ahead, every table | +0.7% | -3.8% |
+
+A small table is in the core's cache already, so the reader asks only for tables of 2^18
+buckets (1.3 MB) and more (`FEWEST_AHEAD`). Asking for the first candidate row too added
+2.3% instructions on `Like=3` and was slower than asking for the table alone, at 1 job and at
+18; it is not taken.
 
 ## Beyond 3.1: in-flight dedup
 

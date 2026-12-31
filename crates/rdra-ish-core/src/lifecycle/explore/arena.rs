@@ -486,6 +486,8 @@ pub(super) fn hash(packed: &[u8]) -> u64 {
 /// beside the table, so a packing that makes two states alike shows.
 pub(super) struct Seen {
     table: Index,
+    /// Where hashbrown's table lies, for `ahead`.
+    lies: Lies,
     #[cfg(feature = "shadow")]
     twin: reference::Seen,
     /// Under the `shadow` feature: a hashbrown table filed as `insert_unique` grows it, which
@@ -542,7 +544,64 @@ enum Index {
     Shared(Writer),
 }
 
+/// Where a hashbrown table of `u32` lies: its control bytes from `control` on, one a bucket,
+/// and bucket `i`'s index `i + 1` indices before them. Only `Seen::ahead` reads it, to name
+/// addresses to the cache, never to load from: a layout hashbrown changes costs speed alone.
+#[derive(Clone, Copy)]
+struct Lies {
+    control: *const u8,
+    mask: usize,
+}
+
+impl Default for Lies {
+    fn default() -> Self {
+        Lies {
+            control: std::ptr::null(),
+            mask: 0,
+        }
+    }
+}
+
+/// The fewest buckets, five bytes each, of a table `Seen::ahead` is asked for. On smaller
+/// ones, which a core's caches hold, asking cost 1.4% of microblog-oidc's cycles.
+const FEWEST_AHEAD: usize = 1 << 18;
+
+/// Asks the cache for the line at `at`, which need not be an address the process holds.
+#[inline(always)]
+fn fetch(at: *const u8) {
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
+    // SAFETY: a prefetch is a hint: it reads and writes nothing the program sees, and an
+    // address that is not mapped is dropped without a fault.
+    unsafe {
+        std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) at, options(nostack, preserves_flags, readonly));
+    }
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    // SAFETY: as above; SSE is part of x86_64.
+    unsafe {
+        std::arch::x86_64::_mm_prefetch::<{ std::arch::x86_64::_MM_HINT_T0 }>(at.cast());
+    }
+    #[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+    let _ = at;
+}
+
 impl Seen {
+    /// Whether the table is too large for a core's own cache to hold it, so that `ahead` pays.
+    #[inline]
+    pub fn outgrows_cache(&self) -> bool {
+        self.lies.mask >= FEWEST_AHEAD
+    }
+
+    /// Asks the cache for where a look-up of `hash` begins, a few moves before it is made.
+    #[inline(always)]
+    pub fn ahead(&self, hash: u64) {
+        let Lies { control, mask } = self.lies;
+        // The low bits, as hashbrown takes them.
+        #[allow(clippy::cast_possible_truncation)]
+        let home = hash as usize & mask;
+        fetch(control.wrapping_add(home));
+        fetch(control.wrapping_sub((home + 1) * size_of::<u32>()));
+    }
+
     /// An empty table, which workers can probe when `shared`.
     pub fn new(shared: bool) -> Self {
         Seen {
@@ -550,6 +609,7 @@ impl Seen {
                 true => Index::Shared(Writer::default()),
                 false => Index::Local(HashTable::new()),
             },
+            lies: Lies::default(),
             #[cfg(feature = "shadow")]
             twin: Default::default(),
             #[cfg(feature = "shadow")]
@@ -641,10 +701,18 @@ impl Seen {
         let hash_of = |i: u32| hash(states.packed_row(i as usize));
         match &mut self.table {
             Index::Local(table) => {
-                if table.len() == table.capacity() {
+                let grows = table.len() == table.capacity();
+                if grows {
                     *table = grown_in_store_order(table.len(), hash_of);
                 }
-                table.insert_unique(hash_of_at, at, |&i| hash_of(i));
+                let entry = table.insert_unique(hash_of_at, at, |&i| hash_of(i));
+                if grows {
+                    let (at, bucket) = (std::ptr::from_ref(entry.get()), entry.bucket_index());
+                    self.lies = Lies {
+                        control: at.wrapping_add(bucket + 1).cast(),
+                        mask: table.num_buckets() - 1,
+                    };
+                }
             }
             Index::Shared(table) => insert_shared(table, states, at, hash_of_at),
         }

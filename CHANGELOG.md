@@ -422,6 +422,10 @@
   state whether a wider bound would free it, and read every state for lemmas. It now asks once for
   the states that agree on the cells the answer reads. Over 186 models it runs a fifth fewer
   instructions, and a model of 3 instances that took 1190 G takes 65 G. The output does not change.
+- `verify` waits less for memory on large models. The state search asks for a large table's cache
+  lines before it needs them, and the reduction reads one array where it read two. A model of 3
+  instances takes about 6% fewer cycles on one thread, a small one the same or up to 2% fewer. The output
+  does not change.
 
 ### Fixed
 

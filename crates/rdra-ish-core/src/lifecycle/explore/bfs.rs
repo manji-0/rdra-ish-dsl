@@ -531,6 +531,9 @@ struct Recent {
     floor: u32,
 }
 
+/// How many moves ahead of a look-up the reader asks the cache for its place in the table.
+const AHEAD_MOVES: usize = 12;
+
 impl Recent {
     /// Holding nothing, the states below `floor` being in the run's table.
     fn new(floor: usize) -> Self {
@@ -798,7 +801,13 @@ impl<'t> Bfs<'t, '_> {
             self.states.read_into(at, &mut s.0);
         }
         let s: &State = s;
+        let ahead = !recent && self.seen.outgrows_cache();
         for i in range {
+            if ahead {
+                if let Some(hash) = probes.missed(i + AHEAD_MOVES) {
+                    self.seen.ahead(hash);
+                }
+            }
             let (act, params, next) = moves.get(i);
             let s2 = StateSlice::new(next);
             if views && !self.observe(at, act, params, s, s2) {

@@ -121,6 +121,12 @@ impl Probes {
         }
     }
 
+    /// The hash of move `i`'s successor when the reader looks it up, none past the last move.
+    #[inline]
+    pub(super) fn missed(&self, i: usize) -> Option<u64> {
+        (self.probe.get(i) == Some(&Probe::Miss)).then(|| self.hash[i])
+    }
+
     /// Move `i`'s packed successor and its hash.
     pub(super) fn packed(&self, i: usize) -> (&[u8], u64) {
         (
