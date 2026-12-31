@@ -721,12 +721,21 @@ struct Report {
 /// The calls over a twin's cap that a `shadow` build of the corpus lets pass: the case, the run,
 /// and the twin's `name=compared/skipped/stopped`. The value-class twin runs a cone whole, and
 /// z3_three_free_columns's entity cone has 217 states per row (three free numbers, or no row):
-/// 217^3 at 3 instances. Its runs at 1 and 2 instances are compared.
-const EXPECTED_SKIPS: &[(&str, &str, &str)] = &[(
-    "z3_three_free_columns",
-    "rule 8, unreduced at 3 instances",
-    "value_classes=4/1/0",
-)];
+/// 217^3 at 3 instances. The cone of constants_past_the_range's fees, which has an order's fee and
+/// zone for each row beside every zone's fee, is past the cap at 3 instances too. Their runs at 1
+/// and 2 instances are compared.
+const EXPECTED_SKIPS: &[(&str, &str, &str)] = &[
+    (
+        "constants_past_the_range",
+        "rule 8, unreduced at 3 instances",
+        "value_classes=5/1/0",
+    ),
+    (
+        "z3_three_free_columns",
+        "rule 8, unreduced at 3 instances",
+        "value_classes=4/1/0",
+    ),
+];
 
 fn check_case(case: &Case, tools: &Tools) -> Report {
     let mut report = Report::default();
