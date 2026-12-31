@@ -280,7 +280,7 @@ pub(super) fn atom(
         let q = quant.as_deref().ok_or_else(unsupported)?;
         let chosen = (q.next_input)(*var);
         // One it calculates: whether it is null, which is all a literal other than a number asks.
-        if let (None, Domain::NullableInt, Term::Lit(v)) = (&chosen, &ts.var(*var).domain, rhs) {
+        if let (None, Domain::NullableInt(_), Term::Lit(v)) = (&chosen, &ts.var(*var).domain, rhs) {
             let is_null = match (q.next_value)(*p, column).ok_or_else(unsupported)? {
                 Given::Null => Expr::True,
                 Given::Value(Operand::Field { row, field }) if field.nullable => {
@@ -366,7 +366,10 @@ pub(super) fn atom(
         }
         // `col == null` / `col == present` on any nullable column.
         (
-            Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool | Domain::NullableInt,
+            Domain::Nullable
+            | Domain::NullableEnum(_)
+            | Domain::NullableBool
+            | Domain::NullableInt(_),
             Term::Lit(v),
         ) => {
             let is_null = match row.fields.iter().find(|f| f.wire == *column) {
@@ -536,7 +539,7 @@ fn compare_atom(
     bind: Bind<'_, '_>,
     quant: &Option<&mut Quant<'_>>,
 ) -> Result<Option<Expr>, String> {
-    let ordered = |d: &Domain| matches!(d, Domain::Int | Domain::NullableInt);
+    let ordered = |d: &Domain| matches!(d, Domain::Int(_) | Domain::NullableInt(_));
     let is_ordered = |t: &Term| match t {
         Term::Slot { var, .. } => {
             matches!(ts.var(*var).kind, VarKind::Column { .. }) && ordered(&ts.var(*var).domain)
@@ -772,7 +775,10 @@ fn input_atom(
             }
         }
         (
-            Domain::Nullable | Domain::NullableEnum(_) | Domain::NullableBool | Domain::NullableInt,
+            Domain::Nullable
+            | Domain::NullableEnum(_)
+            | Domain::NullableBool
+            | Domain::NullableInt(_),
             Term::Lit(v),
         ) if matches!(domain, Domain::Nullable) || *v == Value::NULL => {
             let is_null = if decl.nullable {

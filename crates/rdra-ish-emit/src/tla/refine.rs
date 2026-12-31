@@ -86,13 +86,13 @@ pub fn print_refinement(
             r.module_name
         ));
     }
-    // A value's code: its byte in the state. A domain of strings is looked up in a small
-    // function, one per domain; the others are arithmetic on the value TLC holds.
+    // A value's code: its byte in the state. A domain of strings, or of numbers with a gap, is
+    // looked up in a small function, one per domain; the others are arithmetic on the value TLC holds.
     let mut code_fns: BTreeMap<Vec<String>, String> = BTreeMap::new();
     let mut code_of = |domain: &Domain, value: &str, out: &mut String| -> String {
         match domain {
-            Domain::Int => value.to_string(),
-            Domain::NullableInt => format!("({value} + 1)"),
+            Domain::Int(ints) if ints.is_run() => value.to_string(),
+            Domain::NullableInt(ints) if ints.is_run() => format!("({value} + 1)"),
             Domain::Instance { optional: true, .. } => value.to_string(),
             Domain::Instance {
                 optional: false, ..

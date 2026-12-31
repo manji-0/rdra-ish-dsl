@@ -244,7 +244,7 @@ impl<'m> Builder<'m> {
                 .map(Value::at)
                 .filter_map(|from| {
                     let sum = domain.number(from)?.checked_add(k)?;
-                    let to = domain.of_number(sum, &self.bounds)?;
+                    let to = domain.of_number(sum)?;
                     Some(Arm {
                         from,
                         to,
@@ -402,7 +402,7 @@ impl<'m> Builder<'m> {
                         after: target,
                         minus: *minus,
                     };
-                    let pred = sum.pred(&self.bounds);
+                    let pred = sum.pred(&self.ts.ints);
                     if let Pred::Cmp(_, _, total) = &pred {
                         if total.span(self.bounds.int_max).is_none() {
                             let of = (ce.value.sources())
@@ -1147,8 +1147,8 @@ impl<'m> Builder<'m> {
             (Domain::Nullable, EffectValue::Present | EffectValue::Int(_)) => {
                 EffectRhs::Value(Value::PRESENT)
             }
-            (Domain::Int | Domain::NullableInt, EffectValue::Int(n)) => {
-                match domain.of_number(*n, &self.bounds) {
+            (Domain::Int(_) | Domain::NullableInt(_), EffectValue::Int(n)) => {
+                match domain.of_number(*n) {
                     Some(v) => EffectRhs::Value(v),
                     None => {
                         self.out_of_bounds(*n, site, ek);
@@ -1156,8 +1156,8 @@ impl<'m> Builder<'m> {
                     }
                 }
             }
-            (Domain::NullableInt, EffectValue::Null) => EffectRhs::Value(Value::NULL),
-            (Domain::NullableInt, EffectValue::Present) => EffectRhs::AnyNonNull,
+            (Domain::NullableInt(_), EffectValue::Null) => EffectRhs::Value(Value::NULL),
+            (Domain::NullableInt(_), EffectValue::Present) => EffectRhs::AnyNonNull,
             _ => EffectRhs::None,
         }
     }

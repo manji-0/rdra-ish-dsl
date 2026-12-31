@@ -3,8 +3,8 @@
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
-    ActId, Action, Arm, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ParamRole, Pred,
-    Term, Value, VarId,
+    ActId, Action, Arm, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, Ints, ParamRole,
+    Pred, Term, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -676,6 +676,17 @@ impl TransitionSystem {
         Some(room)
     }
 
+    /// Every Int-typed domain holds `0..=top`.
+    fn widen(&mut self, top: u8) {
+        self.bounds.int_max = top;
+        self.ints = Ints::up_to(top);
+        for var in &mut self.vars {
+            if let Domain::Int(ints) | Domain::NullableInt(ints) = &mut var.domain {
+                *ints = self.ints.clone();
+            }
+        }
+    }
+
     /// The system with an Int range wide enough for one more run of `act` from any state of
     /// this one: by the most its `sets(.., E.col == E.col + k)` add, by the whole range where it
     /// adds a column, and by one where it only compares numbers. A column that takes a calculated
@@ -702,7 +713,7 @@ impl TransitionSystem {
             )
             .fold(1, i64::max);
         let top = u8::try_from(i64::from(self.bounds.int_max) + more).ok()?;
-        let admits = |top: u8| Domain::admits(Domain::int_values(top, true));
+        let admits = |top: u8| Domain::admits(Ints::up_to(top).len() + 1);
         if !admits(top) {
             return None;
         }
@@ -732,13 +743,13 @@ impl TransitionSystem {
             .collect();
         let mut room = self.clone();
         room.reduction = None;
-        room.bounds.int_max = calculated.iter().map(|c| c.1).fold(top, u8::max);
+        room.widen(calculated.iter().map(|c| c.1).fold(top, u8::max));
         let action = &mut room.actions[act.index()];
         // The range now holds every sum of the step's columns.
         action.guards.retain(|g| g.why != GuardWhy::Room);
         for g in &mut action.guards {
             if let Some(sum) = g.sum() {
-                g.pred = sum.pred(&room.bounds);
+                g.pred = sum.pred(&room.ints);
             }
         }
         for eff in &mut action.effects {
@@ -756,8 +767,8 @@ impl TransitionSystem {
                     *arms = (0..=i64::from(self.bounds.int_max))
                         .filter_map(|n| {
                             Some(Arm {
-                                from: domain.of_number(n, &room.bounds)?,
-                                to: domain.of_number(n + *k, &room.bounds)?,
+                                from: domain.of_number(n)?,
+                                to: domain.of_number(n + *k)?,
                                 site: site.clone(),
                                 conds: Vec::new(),
                             })
@@ -776,7 +787,7 @@ impl TransitionSystem {
                         .fold(top, u8::max);
                     values.extend(
                         (i64::from(self.bounds.int_max) + 1..=i64::from(top))
-                            .filter_map(|n| domain.of_number(n, &room.bounds))
+                            .filter_map(|n| domain.of_number(n))
                             .map(|value| Choice {
                                 value,
                                 site: Some(numbers.site.clone()),

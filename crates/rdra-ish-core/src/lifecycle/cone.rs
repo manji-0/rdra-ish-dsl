@@ -850,7 +850,10 @@ mod proofs {
         ts.vars = vec![
             var(VarKind::Exists(E), Domain::Existence),
             var(VarKind::Exists(P), Domain::Existence),
-            var(column(E), Domain::Int),
+            var(
+                column(E),
+                Domain::Int(crate::lifecycle::types::Ints::up_to(INT_MAX)),
+            ),
             var(column(E), Domain::Bool),
             var(
                 VarKind::Owner {
@@ -864,7 +867,10 @@ mod proofs {
                     optional: true,
                 },
             ),
-            var(VarKind::Now, Domain::Int),
+            var(
+                VarKind::Now,
+                Domain::Int(crate::lifecycle::types::Ints::up_to(INT_MAX)),
+            ),
         ];
         let entity = |exists, columns, owners| EntityDecl {
             key: Default::default(),

@@ -75,7 +75,7 @@ impl HeldColumns {
                     Domain::Nullable
                         | Domain::NullableEnum(_)
                         | Domain::NullableBool
-                        | Domain::NullableInt
+                        | Domain::NullableInt(_)
                 )
             }),
         }

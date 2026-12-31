@@ -844,6 +844,7 @@ mod proofs {
             effects: Vec::new(),
         }];
         TransitionSystem {
+            ints: crate::lifecycle::types::Ints::up_to(Bounds::VERIFY.int_max),
             bounds: Bounds::VERIFY,
             entities,
             vars,

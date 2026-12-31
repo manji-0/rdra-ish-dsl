@@ -52,7 +52,7 @@ pub(super) fn literal(domain: &Domain, value: Value) -> Option<Write> {
         }
         Domain::Bool | Domain::NullableBool => Write::Lit(Lit::Bool(domain.truth(value)?)),
         Domain::Nullable => Write::Input,
-        Domain::Int | Domain::NullableInt => match domain.number(value) {
+        Domain::Int(_) | Domain::NullableInt(_) => match domain.number(value) {
             Some(n) => Write::Lit(Lit::Int(n)),
             None => Write::Null,
         },

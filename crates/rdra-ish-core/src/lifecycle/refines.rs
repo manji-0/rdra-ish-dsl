@@ -898,8 +898,8 @@ impl Pair {
                             "RefinesDomainMismatch",
                             format!(
                                 "`{lid}.{lc}` ({}) and `{he}.{column}` ({}) have different domains or defaults{ranged}",
-                                domain_text(&decl_l.domain, &l, decl_l.base),
-                                domain_text(&decl_h.domain, &h, decl_h.base)
+                                domain_text(&decl_l.domain, decl_l.base),
+                                domain_text(&decl_h.domain, decl_h.base)
                             ),
                             site,
                         ));
@@ -1784,15 +1784,15 @@ pub fn show(ts: &TransitionSystem, s: &StateSlice) -> String {
     }
 }
 
-fn domain_text(d: &Domain, ts: &TransitionSystem, base: super::types::Value) -> String {
+fn domain_text(d: &Domain, base: super::types::Value) -> String {
     let values = match d {
         Domain::Enum(vs) => vs.join(" | "),
         Domain::NullableEnum(vs) => format!("null | {}", vs.join(" | ")),
         Domain::Bool => "false | true".into(),
         Domain::NullableBool => "null | false | true".into(),
         Domain::Nullable => "null | present".into(),
-        Domain::Int => format!("0..{}", ts.bounds.int_max),
-        Domain::NullableInt => format!("null | 0..{}", ts.bounds.int_max),
+        Domain::Int(ints) => ints.to_string(),
+        Domain::NullableInt(ints) => format!("null | {ints}"),
         Domain::Existence => "existence".into(),
         Domain::Instance { .. } => "a key".into(),
     };

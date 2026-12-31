@@ -243,7 +243,7 @@ fn scope(ts: &TransitionSystem, domain: &DomainModel, why: &mut Vec<String>) {
                 }
                 match &var.domain {
                     Domain::Enum(_) | Domain::Bool => {}
-                    Domain::Int | Domain::NullableInt => why.push(format!(
+                    Domain::Int(_) | Domain::NullableInt(_) => why.push(format!(
                         "{}.{column}: Int columns are not covered",
                         entity(*e)
                     )),

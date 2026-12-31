@@ -99,9 +99,9 @@ pub use targets::{
 pub use trace::{Change, Inst, Replay, ReplayError, Trace, TraceStep};
 pub use types::{
     ActId, Action, ActionOrigin, AfterAssert, AfterStep, Arith, ArithOp, Arm, At, Birth, Bounds,
-    Choice, CmpOp, Domain, Effect, EntId, EntityDecl, Guard, GuardWhy, InvKind, InvText, Invariant,
-    Ltl, LtlKind, ModelRef, Numbers, Param, ParamRole, Pred, Property, Reach, Rhs, Site, Start,
-    Sum, Term, Value, VarDecl, VarId, VarKind,
+    Choice, CmpOp, Domain, Effect, EntId, EntityDecl, Guard, GuardWhy, Ints, InvKind, InvText,
+    Invariant, Ltl, LtlKind, ModelRef, Numbers, Param, ParamRole, Pred, Property, Reach, Rhs, Site,
+    Start, Sum, Term, Value, VarDecl, VarId, VarKind,
 };
 pub use unchecked::{UncheckedKind, UncheckedReason, UncheckedSet};
 pub use view::{
@@ -137,6 +137,8 @@ pub struct TransitionSystem {
     properties: Vec<Property>,
     reach: Vec<Reach>,
     now: Option<VarId>,
+    /// The numbers of every Int-typed domain.
+    ints: types::Ints,
     offsets: Vec<usize>,
     width: usize,
     /// The id of each API a `New` param is created through (`Param::via_api`). A `BTreeMap`
@@ -170,6 +172,11 @@ impl TransitionSystem {
         build::build(model, bounds, &Scope::ALL, false)
     }
 
+    /// The numbers of every Int-typed domain.
+    pub fn ints(&self) -> &types::Ints {
+        &self.ints
+    }
+
     /// The marks of the lengths of time that move a date which something reads
     /// ([`SemanticModel::clock_marks`]).
     pub fn clock_marks(&self) -> Option<&ClockMarks> {
@@ -178,6 +185,7 @@ impl TransitionSystem {
 
     fn empty(bounds: Bounds) -> Self {
         TransitionSystem {
+            ints: types::Ints::up_to(bounds.int_max),
             bounds,
             entities: Vec::new(),
             vars: Vec::new(),

@@ -1914,7 +1914,7 @@ fn show(ts: &TransitionSystem, domain: &Domain, value: &Sexp, names: &mut RowNam
     }
 }
 
-/// A domain index as the model writes the value.
+/// A value as the model writes it, from what a proof writes for it (`Domain::code`).
 pub(super) fn value_name(domain: &Domain, i: i64) -> String {
     let idx = usize::try_from(i).unwrap_or(usize::MAX);
     let named = |names: &[&str]| names.get(idx).map_or(i.to_string(), |s| s.to_string());
@@ -1928,8 +1928,8 @@ pub(super) fn value_name(domain: &Domain, i: i64) -> String {
         Domain::Bool => named(&["false", "true"]),
         Domain::NullableBool => named(&["null", "false", "true"]),
         Domain::Nullable => named(&["null", "present"]),
-        Domain::Int | Domain::Instance { .. } => i.to_string(),
-        Domain::NullableInt => match i {
+        Domain::Int(_) | Domain::Instance { .. } => i.to_string(),
+        Domain::NullableInt(_) => match i {
             0 => "null".to_string(),
             n => (n - 1).to_string(),
         },

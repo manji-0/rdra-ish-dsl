@@ -100,6 +100,7 @@ impl TransitionSystem {
             "keeps_entity names the entities restrict_to keeps"
         );
         let mut out = TransitionSystem::empty(self.bounds.clone());
+        out.ints = self.ints.clone();
         out.api_ids = self.api_ids.clone();
         for &v in vars {
             map.var[v.index()] = Some(VarId::at(out.vars.len()));

@@ -527,7 +527,7 @@ impl ActionCx<'_> {
             let tracked = (self.ts.var_ids()).any(|v| {
                 matches!(&self.ts.var(v).kind, VarKind::Column { entity: e, column, .. }
                     if self.ts.entity(*e).id == entity && *column == target.wire
-                        && matches!(self.ts.var(v).domain, Domain::Int | Domain::NullableInt))
+                        && matches!(self.ts.var(v).domain, Domain::Int(_) | Domain::NullableInt(_)))
             });
             let checked = match &limit {
                 Limit::Range(range) if tracked => match range.explored(int_max) {
@@ -902,15 +902,15 @@ impl ActionCx<'_> {
                         }
                         Domain::Enum(_) | Domain::Bool if all => Write::Input,
                         Domain::NullableEnum(_) | Domain::NullableBool if present => Write::Input,
-                        Domain::NullableInt if present => {
+                        Domain::NullableInt(_) if present => {
                             numbers.push((usize::from(*param), column.clone()));
                             Write::Input
                         }
-                        Domain::Int if all => {
+                        Domain::Int(_) if all => {
                             numbers.push((usize::from(*param), column.clone()));
                             Write::Input
                         }
-                        Domain::NullableInt if all => {
+                        Domain::NullableInt(_) if all => {
                             numbers.push((usize::from(*param), column.clone()));
                             Write::InputOrNull
                         }

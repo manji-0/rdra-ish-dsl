@@ -222,7 +222,7 @@ impl TransitionSystem {
             a.guards.iter().filter(same).count()
         };
         let [target, source] = [to.0, from].map(|v| &self.var(v).domain);
-        let null = |d: &Domain| matches!(d, Domain::NullableInt);
+        let null = |d: &Domain| matches!(d, Domain::NullableInt(_));
         let numbers = target.is_numeric() && source.is_numeric() && (null(target) || !null(source));
         let any = a.effects.iter().any(|e| {
             matches!(e, Effect::Choose { var, param, values, .. }
@@ -305,8 +305,8 @@ impl TransitionSystem {
                 | Domain::Bool
                 | Domain::NullableBool
                 | Domain::Nullable
-                | Domain::Int
-                | Domain::NullableInt
+                | Domain::Int(_)
+                | Domain::NullableInt(_)
         );
         if !matches!(decl.kind, VarKind::Column { .. }) || !domain || decl.start != Start::Base {
             return false;

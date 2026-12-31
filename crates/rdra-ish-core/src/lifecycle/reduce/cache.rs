@@ -201,6 +201,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         properties,
         reach,
         now,
+        ints,
         offsets,
         width,
         api_ids,
@@ -240,6 +241,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         && *properties == b.properties
         && *reach == b.reach
         && *now == b.now
+        && *ints == b.ints
         && *api_ids == b.api_ids
         && *reduction == b.reduction
         && *plans == b.plans

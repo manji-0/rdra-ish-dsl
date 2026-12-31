@@ -760,13 +760,7 @@ fn exists(ts: &TransitionSystem, seen: &Seen) -> Vec<Mined> {
         at: At::Bound(b),
     };
     let eq = |(var, x): Atom, b: u8| Pred::Cmp(slot(var, b), CmpOp::Eq, Term::Lit(Value(x)));
-    let one = |(v, x): Atom| {
-        format!(
-            "{} == {}",
-            ts.var_name(v),
-            super::value_name(&ts.var(v).domain, i64::from(x))
-        )
-    };
+    let one = |(v, x): Atom| format!("{} == {}", ts.var_name(v), ts.value_text(v, Value(x)));
     let mut out = Vec::new();
     for (a, (_, kept)) in &seen.exists {
         let Some(e) = ts.var_entity(a.0) else {
@@ -1025,13 +1019,7 @@ fn count_lemma(
         Some((v, x)) => Pred::Or(vec![Pred::Not(Box::new(eq(v, 0, x))), count]),
         None => count,
     };
-    let one = |v: VarId, x: u8| {
-        format!(
-            "{} == {}",
-            ts.var_name(v),
-            super::value_name(&ts.var(v).domain, i64::from(x))
-        )
-    };
+    let one = |v: VarId, x: u8| format!("{} == {}", ts.var_name(v), ts.value_text(v, Value(x)));
     let parent_text = match at {
         Some((v, x)) => format!(" with {}", one(v, x)),
         None => String::new(),
@@ -1093,7 +1081,7 @@ fn one_of(vars: &[VarId], patterns: &BTreeSet<Pattern>, at: u8) -> Pred {
 }
 
 fn show(ts: &TransitionSystem, vars: &[VarId], patterns: &BTreeSet<Pattern>) -> String {
-    let one = |v: VarId, x: u8| super::value_name(&ts.var(v).domain, i64::from(x));
+    let one = |v: VarId, x: u8| ts.value_text(v, Value(x));
     let items: Vec<String> = patterns
         .iter()
         .map(|p| match &p[..] {

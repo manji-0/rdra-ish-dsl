@@ -103,7 +103,7 @@ fn decode(domain: &Domain, v: u8) -> Option<Val> {
         Domain::Enum(names) | Domain::NullableEnum(names) => Val::Enum(names.get(i)?.clone()),
         Domain::Bool | Domain::NullableBool if i < 2 => Val::Bool(i == 1),
         Domain::Nullable if i == 0 => Val::Present,
-        Domain::Int | Domain::NullableInt => Val::Int(i64::try_from(i).ok()?),
+        Domain::Int(ints) | Domain::NullableInt(ints) => Val::Int(ints.iter().nth(i)?),
         _ => return None,
     })
 }

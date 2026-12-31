@@ -466,7 +466,7 @@ impl<'a> Compiler<'a> {
                     .expect("arithmetic is compared with numbers")
                     .0,
                 nullable: matches!(term, Term::Slot { var, .. }
-                    if self.ts.var(*var).domain == Domain::NullableInt),
+                    if matches!(self.ts.var(*var).domain, Domain::NullableInt(_))),
             },
         }
     }
@@ -535,10 +535,12 @@ impl Compiled {
     pub(crate) fn guard(ts: &TransitionSystem, guard: &Guard) -> Compiled {
         let compiler = Compiler { ts };
         let int = |t: &Term| match t {
-            Term::Slot { var, .. } if ts.var(*var).domain == Domain::Int => compiler.cell(t),
+            Term::Slot { var, .. } if matches!(ts.var(*var).domain, Domain::Int(_)) => {
+                compiler.cell(t)
+            }
             _ => None,
         };
-        let sum = (guard.sum()).filter(|s| s.pred(&ts.bounds) == guard.pred);
+        let sum = (guard.sum()).filter(|s| s.pred(&ts.ints) == guard.pred);
         let node = sum.and_then(|s| {
             let cells = [int(&s.before)?.0, int(&s.amount)?.0, int(&s.after)?.0];
             Some(Node::Sum {
@@ -621,7 +623,7 @@ pub(super) fn eval_guard(
     // `TransitionSystem::with_more_ints` widens the range of one action's guards alone: the cases
     // of another's sum are those of the narrower range.
     let (sum, cases) = match (guard.sum(), &guard.pred) {
-        (Some(sum), Pred::Or(cases)) if cases.len() == sum.cases(&ts.bounds) => (sum, cases),
+        (Some(sum), Pred::Or(cases)) if cases.len() == sum.cases(&ts.ints) => (sum, cases),
         _ => return ts.eval(&guard.pred, state, &mut env),
     };
     let read = |t: &Term| match t {
@@ -635,7 +637,7 @@ pub(super) fn eval_guard(
         } => next.get(ts, *var, usize::from(params[usize::from(*p)])),
         _ => panic!("a sum reads slots of the step's rows"),
     };
-    let case = sum.case(read(&sum.before).0, read(&sum.amount).0, &ts.bounds);
+    let case = sum.case(read(&sum.before).0, read(&sum.amount).0, &ts.ints);
     case.is_some_and(|i| ts.eval(&cases[i], state, &mut env))
 }
 

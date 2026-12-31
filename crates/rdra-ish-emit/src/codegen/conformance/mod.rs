@@ -2297,12 +2297,15 @@ impl<'a> Cx<'a> {
                 d @ (Domain::Bool | Domain::NullableBool) => {
                     d.truth(v).expect("a truth value").to_string()
                 }
-                Domain::NullableInt if v == Value::NULL => "~".to_string(),
-                d @ (Domain::Int | Domain::NullableInt) if is_time(self.domain, &field.ty) => {
+                Domain::NullableInt(_) if v == Value::NULL => "~".to_string(),
+                d @ (Domain::Int(_) | Domain::NullableInt(_))
+                    if is_time(self.domain, &field.ty) =>
+                {
                     mark_text(self.domain, &field.ty, d.number(v).expect("a number"))
                 }
-                Domain::Int => v.0.to_string(),
-                Domain::NullableInt => (v.0 - 1).to_string(),
+                d @ (Domain::Int(_) | Domain::NullableInt(_)) => {
+                    d.number(v).expect("a number").to_string()
+                }
                 Domain::Nullable if v == Value::NULL => "~".to_string(),
                 _ => self.default_of(entity, field),
             };

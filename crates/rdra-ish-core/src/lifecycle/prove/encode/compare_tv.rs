@@ -195,7 +195,7 @@ struct Sides<'d> {
 pub(super) fn ground(domain: &Domain, v: Value) -> Val {
     match domain {
         Domain::Instance { .. } => Val::Row(domain.slot(v).map_or(NIL, i64::from)),
-        _ => Val::Int(i64::from(v.0)),
+        _ => Val::Int(domain.code(v)),
     }
 }
 
@@ -389,8 +389,8 @@ mod tests {
         }
         let parent = ts.entity_ids().next().expect("an entity");
         let domains = [
-            Domain::Int,
-            Domain::NullableInt,
+            Domain::Int(ts.ints.clone()),
+            Domain::NullableInt(ts.ints.clone()),
             Domain::Bool,
             Domain::NullableBool,
             Domain::Nullable,
@@ -480,7 +480,9 @@ mod tests {
         // A nullable number read without its offset: `null` as 0.
         let no_null: Encoder = |enc, l, op, r| {
             let strip = |o: &Op| match o {
-                Op::Var(v, Domain::NullableInt) => Op::Var(v.clone(), Domain::Int),
+                Op::Var(v, Domain::NullableInt(ints)) => {
+                    Op::Var(v.clone(), Domain::Int(ints.clone()))
+                }
                 Op::Var(v, d) => Op::Var(v.clone(), d.clone()),
                 Op::Lit(v) => Op::Lit(*v),
                 Op::Num(n) | Op::NullNum(_, n) => Op::Num(n.clone()),

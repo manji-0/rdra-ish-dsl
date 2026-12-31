@@ -64,7 +64,7 @@ impl AbstractValue {
             }
             Domain::NullableBool => AbstractValue::Bool(domain.truth(value) == Some(true)),
             Domain::Nullable => AbstractValue::Present,
-            Domain::Int | Domain::NullableInt => match domain.number(value) {
+            Domain::Int(_) | Domain::NullableInt(_) => match domain.number(value) {
                 Some(n) => AbstractValue::Int(n),
                 None => AbstractValue::Null,
             },
@@ -199,8 +199,8 @@ pub(super) fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis
         (_, Domain::NullableEnum(values)) => AxisKind::NullableEnum(values.clone()),
         (_, Domain::Bool) => AxisKind::Bool,
         (_, Domain::NullableBool) => AxisKind::NullableBool,
-        (_, Domain::Int) => AxisKind::Int { max },
-        (_, Domain::NullableInt) => AxisKind::NullableInt { max },
+        (_, Domain::Int(_)) => AxisKind::Int { max },
+        (_, Domain::NullableInt(_)) => AxisKind::NullableInt { max },
         _ => AxisKind::Nullable,
     };
     StateAxis {

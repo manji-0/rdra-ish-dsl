@@ -370,7 +370,7 @@ impl TransitionSystem {
 impl Operand<'static> {
     /// Arithmetic that is null.
     pub(crate) const NULL_NUMBER: Self = {
-        static NUMBER: Domain = Domain::NullableInt;
+        static NUMBER: Domain = Domain::NullableInt(super::types::Ints::up_to(0));
         Operand::Value(Value::NULL, Some(&NUMBER))
     };
 }
@@ -516,8 +516,8 @@ mod proofs {
             Domain::Bool,
             Domain::NullableBool,
             Domain::Nullable,
-            Domain::Int,
-            Domain::NullableInt,
+            Domain::Int(crate::lifecycle::types::Ints::up_to(5)),
+            Domain::NullableInt(crate::lifecycle::types::Ints::up_to(5)),
             Domain::Instance {
                 parent: EntId::at(0),
                 optional: false,

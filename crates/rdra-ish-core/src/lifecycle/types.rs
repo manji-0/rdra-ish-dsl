@@ -232,10 +232,10 @@ pub enum Domain {
     NullableBool,
     /// null | present
     Nullable,
-    /// 0..=int_max
-    Int,
-    /// null | 0..=int_max
-    NullableInt,
+    /// The numbers a run explores.
+    Int(Ints),
+    /// null | the numbers a run explores
+    NullableInt(Ints),
     /// A slot of the parent entity; `optional` adds `null` (not linked) as value 0.
     Instance {
         parent: EntId,
@@ -243,18 +243,124 @@ pub enum Domain {
     },
 }
 
+/// The numbers a run explores, in order, so that one value of an Int-typed domain is below
+/// another exactly when its number is: `0..=top` and then `beyond`, the numbers past it. Every
+/// Int-typed domain of a system has the same ones, so two columns are compared by their values.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Ints {
+    top: u8,
+    /// `None` where there are none.
+    beyond: Option<std::sync::Arc<[i64]>>,
+}
+
+impl Ints {
+    /// `0..=top`.
+    pub const fn up_to(top: u8) -> Ints {
+        Ints { top, beyond: None }
+    }
+
+    fn beyond(&self) -> &[i64] {
+        self.beyond.as_deref().unwrap_or_default()
+    }
+
+    /// How many numbers.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        usize::from(self.top) + 1 + self.beyond().len()
+    }
+
+    /// The `i`-th number. Past the last, one more than it for each: no value of the domain is.
+    fn at(&self, i: usize) -> i64 {
+        match i.checked_sub(usize::from(self.top) + 1) {
+            None => i as i64,
+            Some(j) => match (self.beyond().get(j), self.beyond().last()) {
+                (Some(n), _) => *n,
+                (None, Some(last)) => last.saturating_add((j - self.beyond().len()) as i64 + 1),
+                (None, None) => i as i64,
+            },
+        }
+    }
+
+    /// Where `n` is in them.
+    fn index(&self, n: i64) -> Option<usize> {
+        match (0..=i64::from(self.top)).contains(&n) {
+            true => usize::try_from(n).ok(),
+            false => (self.beyond().binary_search(&n).ok()).map(|j| usize::from(self.top) + 1 + j),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
+        (0..=i64::from(self.top)).chain(self.beyond().iter().copied())
+    }
+
+    /// The runs of numbers with no gap, each by its ends: `0..=top` first.
+    pub fn runs(&self) -> impl Iterator<Item = (i64, i64)> + '_ {
+        let past = self.beyond().chunk_by(|a, b| a + 1 == *b);
+        std::iter::once((0, i64::from(self.top)))
+            .chain(past.map(|run| (run[0], run[run.len() - 1])))
+    }
+
+    /// Whether they are `0..=top` alone, so that a value's place is its number.
+    pub fn is_run(&self) -> bool {
+        self.beyond.is_none()
+    }
+
+    /// The greatest.
+    pub fn most(&self) -> i64 {
+        self.beyond().last().copied().unwrap_or(i64::from(self.top))
+    }
+}
+
+impl std::fmt::Display for Ints {
+    /// `0..5`, and the numbers past it: `0..5, 499..501`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (from, to)) in self.runs().enumerate() {
+            let comma = if i == 0 { "" } else { ", " };
+            match i > 0 && from == to {
+                true => write!(f, "{comma}{from}")?,
+                false => write!(f, "{comma}{from}..{to}")?,
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Domain {
+    /// The integer a proof writes for `value`, which has no list of the numbers a run explores: a
+    /// number itself, one higher where the domain has null, which is 0; else the value's place.
+    pub fn code(&self, value: Value) -> i64 {
+        match self.is_numeric() {
+            true => self
+                .number(value)
+                .map_or(0, |n| n + i64::from(self.has_null())),
+            false => i64::from(value.0),
+        }
+    }
+
+    /// The value `code` is of. A number past the numbers a run explores has one while it fits a
+    /// byte; one between them has none.
+    pub fn of_code(&self, code: i64) -> Option<Value> {
+        let null = i64::from(self.has_null());
+        match self.ints() {
+            Some(_) if null == 1 && code == 0 => Some(Value::NULL),
+            Some(ints) => self.of_number(code - null).or_else(|| {
+                let past = ints.beyond.is_none() && code > 0;
+                past.then(|| u8::try_from(code).ok().map(Value))?
+            }),
+            None => u8::try_from(code).ok().map(Value),
+        }
+    }
+
     /// How many values the domain has in `ts`: an owner's domain is its parent's slots.
     pub fn size(&self, ts: &super::TransitionSystem) -> usize {
-        let ints = usize::from(ts.bounds.int_max) + 1;
         match self {
             Domain::Existence => 3,
             Domain::Enum(values) => values.len(),
             Domain::NullableEnum(values) => values.len() + 1,
             Domain::Bool | Domain::Nullable => 2,
             Domain::NullableBool => 3,
-            Domain::Int => ints,
-            Domain::NullableInt => ints + 1,
+            Domain::Int(ints) => ints.len(),
+            Domain::NullableInt(ints) => ints.len() + 1,
             Domain::Instance { parent, optional } => ts.slots(*parent) + usize::from(*optional),
         }
     }
@@ -262,23 +368,27 @@ impl Domain {
     /// The integer a value stands for, for Int-typed domains.
     pub fn number(&self, value: Value) -> Option<i64> {
         match self {
-            Domain::Int => Some(i64::from(value.0)),
-            Domain::NullableInt => (value.0 > 0).then(|| i64::from(value.0) - 1),
+            Domain::Int(ints) => Some(ints.at(usize::from(value.0))),
+            Domain::NullableInt(ints) => (value.0 > 0).then(|| ints.at(usize::from(value.0) - 1)),
             _ => None,
         }
     }
 
-    /// The value standing for an integer, when the domain holds it under `bounds`.
-    pub fn of_number(&self, n: i64, bounds: &Bounds) -> Option<Value> {
-        let max = i64::from(bounds.int_max);
-        if !(0..=max).contains(&n) {
-            return None;
-        }
+    /// The value standing for an integer, when the domain holds it.
+    pub fn of_number(&self, n: i64) -> Option<Value> {
         match self {
             // No value past a byte: none for the top of a nullable Int at 255, which the build
             // then reports (`DomainTooLarge`, `IntLiteralOutOfBounds`), never a wrap to null.
-            Domain::Int => u8::try_from(n).ok().map(Value),
-            Domain::NullableInt => u8::try_from(n + 1).ok().map(Value),
+            Domain::Int(ints) => u8::try_from(ints.index(n)?).ok().map(Value),
+            Domain::NullableInt(ints) => u8::try_from(ints.index(n)? + 1).ok().map(Value),
+            _ => None,
+        }
+    }
+
+    /// The numbers of an Int-typed domain.
+    pub fn ints(&self) -> Option<&Ints> {
+        match self {
+            Domain::Int(ints) | Domain::NullableInt(ints) => Some(ints),
             _ => None,
         }
     }
@@ -299,17 +409,17 @@ impl Domain {
         }
     }
 
-    /// How many values a column of this domain has under `bounds`, null included: the count
+    /// How many values a column of this domain has, null included: the count
     /// the build gates with `admits` and reports in `DomainTooLarge`. `None` for the
     /// existence and owner domains, which no column has.
-    pub fn column_values(&self, bounds: &Bounds) -> Option<usize> {
+    pub fn column_values(&self) -> Option<usize> {
         match self {
             Domain::Enum(names) => Some(Domain::enum_values(names.len(), false)),
             Domain::NullableEnum(names) => Some(Domain::enum_values(names.len(), true)),
             Domain::Bool | Domain::Nullable => Some(Domain::enum_values(2, false)),
             Domain::NullableBool => Some(Domain::enum_values(2, true)),
-            Domain::Int => Some(Domain::int_values(bounds.int_max, false)),
-            Domain::NullableInt => Some(Domain::int_values(bounds.int_max, true)),
+            Domain::Int(ints) => Some(ints.len()),
+            Domain::NullableInt(ints) => Some(ints.len() + 1),
             Domain::Existence | Domain::Instance { .. } => None,
         }
     }
@@ -317,11 +427,6 @@ impl Domain {
     /// The values of an Enum or Bool domain with `declared` declared values: one more for null.
     pub fn enum_values(declared: usize, nullable: bool) -> usize {
         declared + usize::from(nullable)
-    }
-
-    /// The values of an Int domain over `0..=int_max`: one more for null.
-    pub fn int_values(int_max: u8, nullable: bool) -> usize {
-        usize::from(int_max) + 1 + usize::from(nullable)
     }
 
     /// A domain of `values` values fits a `Value`, a byte: at most 256 values. The build gives
@@ -332,14 +437,17 @@ impl Domain {
     }
 
     pub fn is_numeric(&self) -> bool {
-        matches!(self, Domain::Int | Domain::NullableInt)
+        matches!(self, Domain::Int(_) | Domain::NullableInt(_))
     }
 
     /// The domain has a null value, `Value::NULL`: a column marked `@null`.
     pub fn has_null(&self) -> bool {
         matches!(
             self,
-            Domain::Nullable | Domain::NullableInt | Domain::NullableEnum(_) | Domain::NullableBool
+            Domain::Nullable
+                | Domain::NullableInt(_)
+                | Domain::NullableEnum(_)
+                | Domain::NullableBool
         )
     }
 
@@ -416,7 +524,7 @@ impl Domain {
         match self {
             Domain::NullableEnum(values) => Domain::Enum(values.clone()),
             Domain::NullableBool => Domain::Bool,
-            Domain::NullableInt => Domain::Int,
+            Domain::NullableInt(ints) => Domain::Int(ints.clone()),
             other => other.clone(),
         }
     }
@@ -714,11 +822,11 @@ impl Sum {
         !matches!(self.before, Term::Arith(_)) && !matches!(self.amount, Term::Arith(_))
     }
 
-    /// The sum as a predicate over the Int range up to `int_max`: one case for each value of
+    /// The sum as a predicate over the numbers `ints`: one case for each value of
     /// `before` and `amount` whose sum the range holds. Written in cases, it needs no
     /// arithmetic of its readers. With a calculated number in it, whose values no range lists, it
     /// is `after = before op amount`. `Guard::sum` reads the terms back from either.
-    pub fn pred(&self, bounds: &Bounds) -> Pred {
+    pub fn pred(&self, ints: &Ints) -> Pred {
         if !self.of_slots() {
             let sum = Term::Arith(Box::new(Arith {
                 column: String::new(),
@@ -731,21 +839,20 @@ impl Sum {
             }));
             return Pred::Cmp(self.after.clone(), CmpOp::Eq, sum);
         }
-        let top = i64::from(bounds.int_max);
-        let is = |t: &Term, n: i64| {
-            let v = Domain::Int.of_number(n, bounds).expect("in the range");
-            Pred::Cmp(t.clone(), CmpOp::Eq, Term::Lit(v))
-        };
+        let domain = Domain::Int(ints.clone());
+        let is = |t: &Term, n: i64| Some((t.clone(), domain.of_number(n)?));
         let mut cases = Vec::new();
-        for before in 0..=top {
-            for amount in 0..=top {
+        for before in ints.iter() {
+            for amount in ints.iter() {
                 let after = before + if self.minus { -amount } else { amount };
-                if (0..=top).contains(&after) {
-                    cases.push(Pred::And(vec![
-                        is(&self.before, before),
-                        is(&self.amount, amount),
-                        is(&self.after, after),
-                    ]));
+                let case = [
+                    is(&self.before, before),
+                    is(&self.amount, amount),
+                    is(&self.after, after),
+                ];
+                if let Some(case) = case.into_iter().collect::<Option<Vec<_>>>() {
+                    let is = |(t, v)| Pred::Cmp(t, CmpOp::Eq, Term::Lit(v));
+                    cases.push(Pred::And(case.into_iter().map(is).collect()));
                 }
             }
         }
@@ -754,27 +861,30 @@ impl Sum {
 
     /// How many cases `pred` lists.
     #[cfg(any(test, feature = "shadow"))]
-    pub(crate) fn cases(&self, bounds: &Bounds) -> usize {
-        let numbers = usize::from(bounds.int_max) + 1;
-        numbers * (numbers + 1) / 2
+    pub(crate) fn cases(&self, ints: &Ints) -> usize {
+        (0..ints.len())
+            .map(|before| self.amounts(before, ints).count())
+            .sum()
+    }
+
+    /// The amounts, by value, that `pred` lists a case for beside `before`, in its order.
+    #[cfg(any(test, feature = "shadow"))]
+    fn amounts<'a>(&'a self, before: usize, ints: &'a Ints) -> impl Iterator<Item = usize> + 'a {
+        (0..ints.len()).filter(move |amount| {
+            let by = ints.at(*amount);
+            let after = ints.at(before) + if self.minus { -by } else { by };
+            ints.index(after).is_some()
+        })
     }
 
     /// Where `pred` lists the case of `before` and `amount`; `None` where the range does not hold
     /// their sum.
     #[cfg(any(test, feature = "shadow"))]
-    pub(crate) fn case(&self, before: u8, amount: u8, bounds: &Bounds) -> Option<usize> {
+    pub(crate) fn case(&self, before: u8, amount: u8, ints: &Ints) -> Option<usize> {
         let (before, amount) = (usize::from(before), usize::from(amount));
-        let top = usize::from(bounds.int_max);
-        // The amounts each `before` has a case for: 0 to what is taken from, or to the room left.
-        let amounts = |before: usize| {
-            if self.minus {
-                before + 1
-            } else {
-                top - before + 1
-            }
-        };
-        (before <= top && amount < amounts(before))
-            .then(|| (0..before).map(amounts).sum::<usize>() + amount)
+        let at = self.amounts(before, ints).position(|a| a == amount)?;
+        let earlier = (0..before).map(|b| self.amounts(b, ints).count());
+        (before < ints.len()).then(|| earlier.sum::<usize>() + at)
     }
 }
 
@@ -1640,16 +1750,16 @@ mod proofs {
         let int_max: u8 = kani::any();
         let n: i64 = kani::any();
         let nullable: bool = kani::any();
-        let bounds = Bounds::uniform(NonZeroU8::MIN, int_max);
+        let ints = Ints::up_to(int_max);
         let d = if nullable {
-            Domain::NullableInt
+            Domain::NullableInt(ints)
         } else {
-            Domain::Int
+            Domain::Int(ints)
         };
-        let values = d.column_values(&bounds).unwrap();
+        let values = d.column_values().unwrap();
         let in_range = (0..=i64::from(int_max)).contains(&n);
         kani::cover!(nullable && int_max == 254 && n == 254 && Domain::admits(values));
-        match d.of_number(n, &bounds) {
+        match d.of_number(n) {
             Some(v) => {
                 assert!(usize::from(v.0) < values);
                 assert_eq!(d.number(v), Some(n));
@@ -1657,7 +1767,7 @@ mod proofs {
             None => assert!(!in_range || !Domain::admits(values)),
         }
         let m: i64 = kani::any();
-        if let (Some(a), Some(b)) = (d.of_number(n, &bounds), d.of_number(m, &bounds)) {
+        if let (Some(a), Some(b)) = (d.of_number(n), d.of_number(m)) {
             assert!(a != b || n == m);
         }
         kani::cover!(true, "harness end");
@@ -1673,7 +1783,6 @@ mod proofs {
     fn a_variant_reads_back_and_never_wraps() {
         let kind: u8 = kani::any();
         kani::assume(kind < 4);
-        let bounds = Bounds::uniform(NonZeroU8::MIN, 0);
         let (d, declared) = match kind {
             0 => (Domain::Enum(Vec::new()), usize::from(kani::any::<u16>())),
             1 => (
@@ -1687,7 +1796,7 @@ mod proofs {
             Domain::Enum(_) | Domain::NullableEnum(_) => {
                 Domain::enum_values(declared, d.has_null())
             }
-            _ => d.column_values(&bounds).unwrap(),
+            _ => d.column_values().unwrap(),
         };
         kani::assume(Domain::admits(values));
         let (i, j) = (

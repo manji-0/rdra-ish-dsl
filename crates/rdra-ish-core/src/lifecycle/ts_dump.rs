@@ -21,8 +21,8 @@ fn domain(d: &Domain) -> Json {
         Domain::Bool => json!("bool"),
         Domain::NullableBool => json!("nbool"),
         Domain::Nullable => json!("nullable"),
-        Domain::Int => json!("int"),
-        Domain::NullableInt => json!("nint"),
+        Domain::Int(_) => json!("int"),
+        Domain::NullableInt(_) => json!("nint"),
         Domain::Instance { parent, optional } => {
             json!({ "inst": { "parent": parent.index(), "optional": optional } })
         }

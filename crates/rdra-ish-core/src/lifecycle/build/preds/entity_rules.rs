@@ -583,7 +583,7 @@ impl Builder<'_> {
                 .filter(|v| {
                     matches!(
                         self.ts.vars[v.index()].domain,
-                        Domain::NullableInt
+                        Domain::NullableInt(_)
                             | Domain::NullableEnum(_)
                             | Domain::NullableBool
                             | Domain::Instance { optional: true, .. }
@@ -770,7 +770,7 @@ impl Builder<'_> {
         (self.model.entities[ek].columns.iter())
             .filter(|c| columns.contains(&c.name) && c.default_val.is_none())
             .filter_map(|c| Some((c, *self.col_var.get(&(e, c.name.clone()))?)))
-            .filter(|(_, v)| self.ts.vars[v.index()].domain == Domain::Int)
+            .filter(|(_, v)| matches!(self.ts.vars[v.index()].domain, Domain::Int(_)))
             .filter(|(c, _)| !self.model.creators_write(ek, &c.name, |_| true))
             .map(|(_, v)| v)
             .collect()

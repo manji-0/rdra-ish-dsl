@@ -427,8 +427,20 @@ transitions(Next, E.status, a -> b)
 fn values_render_as_tlc_prints_them() {
     let enumd = Domain::Enum(vec!["a\"b".to_string()]);
     assert_eq!(render_value(&enumd, Value(0)), "\"a\\\"b\"");
-    assert_eq!(render_value(&Domain::NullableInt, Value(0)), "-1");
-    assert_eq!(render_value(&Domain::NullableInt, Value(4)), "3");
+    assert_eq!(
+        render_value(
+            &Domain::NullableInt(rdra_ish_core::lifecycle::Ints::up_to(5)),
+            Value(0)
+        ),
+        "-1"
+    );
+    assert_eq!(
+        render_value(
+            &Domain::NullableInt(rdra_ish_core::lifecycle::Ints::up_to(5)),
+            Value(4)
+        ),
+        "3"
+    );
     // A nullable Enum or Bool is all strings, null first (#359).
     let nullable = Domain::NullableEnum(vec!["red".to_string(), "blue".to_string()]);
     assert_eq!(render_value(&nullable, Value(0)), "\"<null>\"");

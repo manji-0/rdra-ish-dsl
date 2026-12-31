@@ -156,20 +156,20 @@ impl Builder<'_> {
             | ColumnType::DateTime
                 if self.named.numeric.contains(&key) =>
             {
-                let domain = if col.is_nullable {
-                    Domain::NullableInt
-                } else {
-                    Domain::Int
+                let ints = self.ts.ints.clone();
+                let domain = match col.is_nullable {
+                    true => Domain::NullableInt(ints),
+                    false => Domain::Int(ints),
                 };
                 let lowest = self.explored_range(e, ek, col).map_or(0, |(min, _)| min);
                 let unset = if col.is_nullable {
                     Value::NULL
                 } else {
-                    domain.of_number(lowest, &self.bounds).unwrap_or(Value(0))
+                    domain.of_number(lowest).unwrap_or(Value(0))
                 };
                 // A default that is no integer (`"9.99"`, a date) is schema text; it starts unset.
                 let base = match col.default_val.as_deref().map(str::parse::<i64>) {
-                    Some(Ok(n)) => domain.of_number(n, &self.bounds).unwrap_or_else(|| {
+                    Some(Ok(n)) => domain.of_number(n).unwrap_or_else(|| {
                         let site = Site::bare(ModelRef::Column {
                             entity: ek,
                             column: col.name.clone(),
@@ -195,7 +195,7 @@ impl Builder<'_> {
         };
         // A value is a `u8`: a column with more than 256 values would wrap its top values
         // onto its first ones (null, for a nullable one) in every literal, default, and choice.
-        let values = domain.column_values(&self.bounds).unwrap_or(0);
+        let values = domain.column_values().unwrap_or(0);
         if !Domain::admits(values) {
             let site = Site::bare(ModelRef::Column {
                 entity: ek,
@@ -396,7 +396,7 @@ impl Builder<'_> {
         if self.named.reads_now || self.starts_at_now() {
             let var = self.push_var(
                 VarKind::Now,
-                Domain::Int,
+                Domain::Int(self.ts.ints.clone()),
                 Value(0),
                 Site::bare(ModelRef::Synthesized),
             );

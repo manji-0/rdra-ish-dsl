@@ -154,7 +154,7 @@ fn value_term(domain: &Domain, v: Value) -> R<Expr> {
             optional: false,
         } if v.0 == 0 => Ok(zero(parent)),
         Domain::Instance { .. } => Err(Unsupported("a fixed slot as a value".to_string())),
-        _ => Ok(Expr::int(i64::from(v.0))),
+        _ => Ok(Expr::int(domain.code(v))),
     }
 }
 
@@ -882,8 +882,8 @@ impl<'a> Enc<'a> {
         let num = |o: &Op| match o {
             Op::Num(n) => Ok((None, n.clone())),
             Op::NullNum(null, n) => Ok((Some(null.clone()), n.clone())),
-            Op::Var(v, Domain::Int) => Ok((None, v.clone())),
-            Op::Var(v, Domain::NullableInt) => Ok((
+            Op::Var(v, Domain::Int(_)) => Ok((None, v.clone())),
+            Op::Var(v, Domain::NullableInt(_)) => Ok((
                 Some(eq(v.clone(), Expr::int(0))),
                 smt::sub(v.clone(), Expr::int(1)),
             )),
@@ -966,16 +966,18 @@ impl<'a> Enc<'a> {
                         return unsupported("a key compared as a number")
                     }
                     Op::Var(v, _) => match numeric(o).or(domain.clone()) {
-                        Some(Domain::NullableInt) => (
+                        Some(Domain::NullableInt(_)) => (
                             eq(v.clone(), Expr::int(0)),
                             smt::sub(v.clone(), Expr::int(1)),
                         ),
                         _ => (no, v.clone()),
                     },
                     Op::Lit(v) => match &domain {
-                        Some(Domain::NullableInt) if v.0 == 0 => (Expr::bool(true), Expr::int(0)),
-                        Some(Domain::NullableInt) => (no, Expr::int(i64::from(v.0) - 1)),
-                        _ => (no, Expr::int(i64::from(v.0))),
+                        Some(d) => match d.number(*v) {
+                            Some(n) => (no, Expr::int(n)),
+                            None => (Expr::bool(true), Expr::int(0)),
+                        },
+                        None => (no, Expr::int(i64::from(v.0))),
                     },
                 })
             };
@@ -1089,7 +1091,10 @@ mod tests {
                 optional: true,
             },
         );
-        let n = Op::Var(Expr::sym("n", Sort::Int), Domain::NullableInt);
+        let n = Op::Var(
+            Expr::sym("n", Sort::Int),
+            Domain::NullableInt(crate::lifecycle::types::Ints::up_to(5)),
+        );
         for (l, r) in [(&key, &n), (&n, &key)] {
             assert!(enc.compare(l, CmpOp::Eq, r).is_err());
         }

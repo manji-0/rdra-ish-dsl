@@ -3,8 +3,8 @@
 //! four items the lemma lists. The comparator is written from the lemma's statement, not
 //! from the builder:
 //!
-//! 1. the sizes of the `Int`/`NullableInt` domains and of the key domains, which a `Domain`
-//!    does not hold (it is sized by the system's bounds), so the domains compare equal;
+//! 1. the sizes of the key domains, which a `Domain` does not hold (it is sized by the system's
+//!    bounds), and the numbers of the `Int`/`NullableInt` domains (`Ints`);
 //! 2. a `Choose` that lists every value of an Int-typed domain from `Numbers::from`: below
 //!    `from` the two lists are the same, and from it each holds exactly the values up to its
 //!    own top, the values both hold alike and each value only one holds as the numbers' own
@@ -24,7 +24,8 @@
 use std::collections::BTreeMap;
 
 use crate::lifecycle::types::{
-    Action, Arm, At, Bounds, Choice, CmpOp, Effect, Guard, GuardWhy, Pred, Term, Value, VarId,
+    Action, Arm, At, Bounds, Choice, CmpOp, Domain, Effect, Guard, GuardWhy, Ints, Pred, Term,
+    Value, VarDecl, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -44,8 +45,21 @@ pub fn same_up_to_bound(a: &TransitionSystem, b: &TransitionSystem) -> Result<()
     if a.vars.len() != b.vars.len() {
         return Err("the number of vars differs".to_string());
     }
+    // Item 1: the numbers of an Int-typed domain are each side's own.
+    let at_no_bound = |v: &VarDecl| {
+        let none = Ints::up_to(0);
+        let domain = match &v.domain {
+            Domain::Int(_) => Domain::Int(none),
+            Domain::NullableInt(_) => Domain::NullableInt(none),
+            other => other.clone(),
+        };
+        VarDecl {
+            domain,
+            ..v.clone()
+        }
+    };
     for (i, (x, y)) in a.vars.iter().zip(&b.vars).enumerate() {
-        if x != y {
+        if at_no_bound(x) != at_no_bound(y) {
             return Err(format!(
                 "var {} differs: {x:?} and {y:?}",
                 a.var_name(crate::lifecycle::types::VarId::at(i))
@@ -101,8 +115,7 @@ fn same_action(
                 let sum = g.sum();
                 g.site == h.site
                     && sum == h.sum()
-                    && sum
-                        .is_some_and(|s| g.pred == s.pred(&a.bounds) && h.pred == s.pred(&b.bounds))
+                    && sum.is_some_and(|s| g.pred == s.pred(&a.ints) && h.pred == s.pred(&b.ints))
             }
             _ => g == h,
         };
@@ -129,8 +142,8 @@ fn same_action(
                     numbers: Some(n2),
                 },
             ) if (var, param, n) == (var2, param2, n2) => {
-                let domain = &a.var(*var).domain;
-                same_numbers(values, domain.size(a), values2, domain.size(b), n)
+                let size = |ts: &TransitionSystem| ts.var(*var).domain.size(ts);
+                same_numbers(values, size(a), values2, size(b), n)
             }
             (
                 Effect::Transition {
@@ -204,7 +217,7 @@ fn is_addition(ts: &TransitionSystem, var: VarId, arms: &[Arm], k: i64) -> bool 
     let domain = &ts.var(var).domain;
     let expected = (0..domain.size(ts)).map(Value::at).filter_map(|from| {
         let sum = domain.number(from)?.checked_add(k)?;
-        Some((from, domain.of_number(sum, &ts.bounds)?))
+        Some((from, domain.of_number(sum)?))
     });
     let site = arms.first().map(|x| &x.site);
     arms.iter().map(|x| (x.from, x.to)).eq(expected)

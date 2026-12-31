@@ -88,15 +88,16 @@ impl<'m> Builder<'m> {
             self.var_slot(ek, column, at)
                 .ok_or_else(|| Unheld::NoVar(column.clone()))
         };
+        let ints = self.ts.ints.clone();
         let mut operand = |o: &ArithOperand| match o {
-            ArithOperand::Int(n) => Ok((Term::Int(*n), Domain::Int)),
+            ArithOperand::Int(n) => Ok((Term::Int(*n), Domain::Int(ints.clone()))),
             ArithOperand::Column(c) => read(c),
         };
         let ((lhs, ld), op, (rhs, rd)) = match expr {
             DerivedExpr::Arith(e) => (operand(&e.lhs)?, e.op, operand(&e.rhs)?),
             DerivedExpr::Moved(date) => {
                 let marks = self.marks(&date.shift);
-                let by = (Term::Int(marks.abs()), Domain::Int);
+                let by = (Term::Int(marks.abs()), Domain::Int(ints.clone()));
                 (read(&date.column)?, added(marks), by)
             }
             DerivedExpr::Logical(_) => unreachable!("a condition is no number"),
@@ -114,8 +115,8 @@ impl<'m> Builder<'m> {
         Ok((
             term,
             match null {
-                true => Domain::NullableInt,
-                false => Domain::Int,
+                true => Domain::NullableInt(ints),
+                false => Domain::Int(ints),
             },
         ))
     }
@@ -263,7 +264,7 @@ impl<'m> Builder<'m> {
             }
             (Domain::Nullable, EffectValue::Null) => lit(Value::NULL),
             (Domain::Nullable, EffectValue::Present | EffectValue::Int(_)) => lit(Value::PRESENT),
-            (Domain::Int | Domain::NullableInt, EffectValue::Int(n)) => {
+            (Domain::Int(_) | Domain::NullableInt(_), EffectValue::Int(n)) => {
                 let n = match calculated {
                     true => self.int_term(*n, &term, ek, site),
                     false => Term::Int(*n),
@@ -271,9 +272,9 @@ impl<'m> Builder<'m> {
                 Pred::Cmp(term, CmpOp::Eq, n)
             }
             // A non-null column is always present (language reference, "Null").
-            (Domain::Int | Domain::Enum(_) | Domain::Bool, EffectValue::Present) => Pred::True,
-            (Domain::NullableInt, EffectValue::Null) => self.is_null(&term),
-            (Domain::NullableInt, EffectValue::Present) => match present(&self.ts, &term) {
+            (Domain::Int(_) | Domain::Enum(_) | Domain::Bool, EffectValue::Present) => Pred::True,
+            (Domain::NullableInt(_), EffectValue::Null) => self.is_null(&term),
+            (Domain::NullableInt(_), EffectValue::Present) => match present(&self.ts, &term) {
                 mut one if one.len() == 1 => one.remove(0),
                 all => Pred::And(all),
             },
@@ -568,13 +569,13 @@ impl<'m> Builder<'m> {
             | Domain::Bool
             | Domain::NullableBool
             | Domain::Nullable => {}
-            Domain::Int | Domain::NullableInt | Domain::Instance { .. } => return false,
+            Domain::Int(_) | Domain::NullableInt(_) | Domain::Instance { .. } => return false,
         }
         let listed: BTreeSet<Value> = values
             .iter()
             .filter_map(|v| match v {
                 Term::Lit(v) => Some(*v),
-                Term::Int(n) => domain.of_number(*n, &self.bounds),
+                Term::Int(n) => domain.of_number(*n),
                 _ => None,
             })
             .collect();

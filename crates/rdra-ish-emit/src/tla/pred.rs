@@ -276,7 +276,7 @@ impl Ctx<'_> {
                 },
                 Term::Slot { .. } => {
                     let (s, d) = self.slot(t).expect("slot");
-                    (s, *d == Domain::NullableInt)
+                    (s, matches!(d, Domain::NullableInt(_)))
                 }
                 Term::Arith(_) => unreachable!("`calculated` compares arithmetic"),
             }

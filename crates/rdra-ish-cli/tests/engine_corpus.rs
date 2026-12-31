@@ -1728,7 +1728,7 @@ fn rule_8_fails_a_check_the_unreduced_run_leaves_undecided() {
 /// symbolic engine decides guarded16's cone of 9,663,774,721 states, which the explicit BFS
 /// its readers' twin compares with cannot end on, so the twin skips it, and the process names
 /// the twin and the count (claim T14). The corpus harness fails a case on such a
-/// line. Only a `shadow` build has twins.
+/// line that `EXPECTED_SKIPS` does not name. Only a `shadow` build has twins.
 #[cfg(feature = "shadow")]
 #[test]
 fn a_twin_that_skips_a_call_says_so() {

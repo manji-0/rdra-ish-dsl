@@ -1064,7 +1064,7 @@ impl<'t> Bfs<'t, '_> {
                 let (name, range) = match &decl.kind {
                     VarKind::Now => ("now".to_string(), Some("clock".to_string())),
                     VarKind::Column { entity, .. } | VarKind::Prop { entity, .. } => {
-                        let range = matches!(decl.domain, Domain::Int | Domain::NullableInt)
+                        let range = matches!(decl.domain, Domain::Int(_) | Domain::NullableInt(_))
                             .then(|| format!("Int 0..{}", ts.bounds.int_max));
                         let name = format!("{}.{}", ts.entity(*entity).id, ts.var_name(v));
                         (name, range)

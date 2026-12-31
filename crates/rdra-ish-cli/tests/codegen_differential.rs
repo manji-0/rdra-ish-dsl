@@ -353,7 +353,7 @@ impl Conc<'_> {
             d @ (Domain::Bool | Domain::NullableBool) => {
                 (json!(d.truth(value).expect("a truth value")), Known::Exact)
             }
-            Domain::Int | Domain::NullableInt if is_time(&field.ty) => {
+            Domain::Int(_) | Domain::NullableInt(_) if is_time(&field.ty) => {
                 match ts.var(var).domain.number(value) {
                     Some(mark) => (
                         json!(date_of(self.domain, &field.ty, mark, false)),
@@ -362,7 +362,7 @@ impl Conc<'_> {
                     None => (Json::Null, Known::Exact),
                 }
             }
-            Domain::Int | Domain::NullableInt => match ts.var(var).domain.number(value) {
+            Domain::Int(_) | Domain::NullableInt(_) => match ts.var(var).domain.number(value) {
                 Some(n) => (number_of(&field.ty, n), Known::Exact),
                 None => (Json::Null, Known::Exact),
             },

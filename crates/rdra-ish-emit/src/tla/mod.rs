@@ -195,11 +195,9 @@ pub fn render_value(domain: &Domain, value: Value) -> String {
         } else {
             "present"
         }),
-        Domain::Int => i.to_string(),
-        Domain::NullableInt => match i {
-            0 => NULL_INT.to_string(),
-            n => (n - 1).to_string(),
-        },
+        Domain::Int(_) | Domain::NullableInt(_) => {
+            (domain.number(value)).map_or_else(|| NULL_INT.to_string(), |n| n.to_string())
+        }
         // A parent slot `s` is TLA index `s + 1`; an unlinked optional owner is `0`.
         Domain::Instance { optional: true, .. } => i.to_string(),
         Domain::Instance {
@@ -233,8 +231,8 @@ fn domain_set(ts: &TransitionSystem, names: &TlaNames, domain: &Domain) -> Strin
         | Domain::NullableBool
         | Domain::Nullable => values(domain.size(ts)),
         Domain::Bool => "BOOLEAN".to_string(),
-        Domain::Int => "IntRange".to_string(),
-        Domain::NullableInt => format!("IntRange \\cup {{{NULL_INT}}}"),
+        Domain::Int(_) => "IntRange".to_string(),
+        Domain::NullableInt(_) => format!("IntRange \\cup {{{NULL_INT}}}"),
         Domain::Instance { parent, optional } => {
             let ids = names.ids(*parent);
             if *optional {

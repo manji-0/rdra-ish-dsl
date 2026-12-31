@@ -131,8 +131,8 @@ pub(super) fn diagram(
                     }
                 }
                 _ => {
-                    if let Some(n) = x.int().and_then(|n| u8::try_from(n).ok()) {
-                        lits.push(Pred::Cmp(slot(*v, i), CmpOp::Eq, Term::Lit(Value(n))));
+                    if let Some(value) = x.int().and_then(|n| ts.var(*v).domain.of_code(n)) {
+                        lits.push(Pred::Cmp(slot(*v, i), CmpOp::Eq, Term::Lit(value)));
                     }
                 }
             }
@@ -314,7 +314,7 @@ pub(super) fn text(ts: &TransitionSystem, f: &Formula) -> String {
                 match (&decl.kind, rhs) {
                     (VarKind::Column { column, .. }, Term::Lit(Value(x))) => conds.push(format!(
                         "{prefix}{column} == {}",
-                        super::value_name(&decl.domain, i64::from(*x))
+                        super::value_name(&decl.domain, decl.domain.code(Value(*x)))
                     )),
                     (VarKind::Owner { parent, .. }, Term::Index(At::Bound(_))) => {
                         along.push(format!("{e}, {}", ts.entity(*parent).id));
