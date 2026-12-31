@@ -340,6 +340,11 @@
 
 ### Changed
 
+- `verify`, `check` and the generators explore one number for each class of numbers that the guards and checks treat alike:
+  with `fee < 4` as the one condition on a fee, two fees and not six. A copy such as
+  `sets(Ask, Ride.fee == Zone.fee)` joins the two columns, for enums too. The verdicts are the same; the counts `verify` prints
+  are smaller, and a counterexample can show another number of the class
+  ([value classes](docs/cli-reference.md#value-classes)).
 - `check`, and so `codegen`, decides each entity's cone as `verify` does: reduced, and with the symbolic engine where it
   can. A model whose rows or states were too many for `check` passes or fails on its own merits: one with a column
   per deadline went from six cap errors to a pass in 1 s. A counterexample may take another path of the same kind.

@@ -1233,13 +1233,14 @@ rule Q1) rests on. A safety cone that no other route decides is rewritten so tha
 choice of a column only literal atoms read keeps one value per class of values no atom tells
 apart. The file models a state as a value per cell, a predicate as literal atoms and any other
 two-cell relation under negation, conjunction and disjunction, and an action as a guard and
-one effect per cell (keep, set a literal, choose, or any write the pre-state decides). It
+one effect per cell (keep, set a literal, choose, copy another cell, or any write the pre-state decides). It
 imports only `LTS.lean`.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
 | `Lump.atom_congr`, `Lump.eval_congr` | `Lump.lean` | A31 | Two states that agree outside the lumpable cells and hold equivalent values in them (`Classes.Rel`) satisfy the same predicates, when a lumpable cell is read only by its own literal atoms (`Classes.Reads`, condition R). |
-| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | A31 | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals and choices (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
+| `Lump.copy_rel` | `Lump.lean` | A31 | A copy between two lumpable cells, the source read by each atom of the target, takes equivalent values to equivalent values. |
+| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | A31 | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals, choices and such copies (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
 | `Lump.sub` | `Lump.lean` | A31 | A step of the cut system is a step of the original: its counterexamples are runs of the cone. |
 | `Lump.bisim` | `Lump.lean` | A31 | `Classes.Rel` is a strong bisimulation between the two systems that keeps each step's action and relates each initial state to itself. |
 | `Lump.reach_sub`, `Lump.reach_rel`, `Lump.holds_iff` | `Lump.lean` | A31 | The cut system reaches only states the original reaches, every state the original reaches is related to one it reaches, and an invariant read as condition R asks holds in one exactly when it holds in the other. |
@@ -1248,13 +1249,14 @@ imports only `LTS.lean`.
 
 - **`Classes.Reads`** is what `classes.rs` checks as condition (R): every read of a lumpable
   column, in each guard, rule body and premise, and after-assert post, is a literal atom on one
-  slot, and the column is read by no property or `can_reach` goal and by nothing a step reads
+  slot (or a copy, below), and the column is read by no property or `can_reach` goal and by nothing a step reads
   outside its guards (`step_reads`). A quantifier ranges over the existence cells of its
   entity, which are never lumpable, so it is a finite conjunction or disjunction the model
   covers.
 - **`Eff.Lumps`** is condition (W): the column starts at base, and every write of it is a
-  `Choose` with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base (a
-  `set`). A creation leaves the slot's columns at base. Any other write is a `read`, which
+  `Choose` with no `.when`, a literal `Assign`, or a delete's reset to base (a
+  `set`). A copy is a `Choose` of every value that a guard pins to the source
+  (`classes.rs::pin`); the columns copies join share their atoms. A creation leaves the slot's columns at base. Any other write is a `read`, which
   the model allows only on a cell outside the lumping and only when it depends on what
   related states agree on.
 - **`Cut`** is the rewrite: a subset of each choice that meets every class the choice offers.

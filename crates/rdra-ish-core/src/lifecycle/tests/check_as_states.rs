@@ -13,7 +13,7 @@ use crate::parallel::{in_parallel, jobs};
 const STATES: usize = 60_000;
 
 /// Each finding by the name it is reported under and the values it is about, and per entity the
-/// values its rows hold.
+/// values its rows hold, each number as `Int`: `check` keeps one of each class.
 fn said(model: &SemanticModel, rows: Rows, bounds: Bounds) -> Option<(BTreeSet<String>, String)> {
     let caps = Caps::new(usize::MAX, STATES);
     let (report, _) = derive_states_built(model, &Scope::ALL, bounds, caps, rows);
@@ -32,9 +32,19 @@ fn said(model: &SemanticModel, rows: Rows, bounds: Bounds) -> Option<(BTreeSet<S
         .chain(on_views)
         .collect();
     let held = (report.views.iter())
-        .map(|v| format!("{} {:?}\n", v.entity_id, v.held))
+        .map(|v| numbers_as_one(format!("{} {:?}\n", v.entity_id, v.held)))
         .collect();
     Some((findings, held))
+}
+
+fn numbers_as_one(mut held: String) -> String {
+    for n in 0..=u8::MAX {
+        held = held.replace(&format!("Int({n})"), "Int");
+    }
+    while held.contains("Int, Int") {
+        held = held.replace("Int, Int", "Int");
+    }
+    held
 }
 
 #[test]

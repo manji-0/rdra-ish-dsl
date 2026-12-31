@@ -642,8 +642,8 @@ jobs:
         if: matrix.part == 'twins'
         # How many calls each twin compared and skipped on the runs below. `verify` of patent-ops
         # reaches every twin but `Fold::holds`, which quantifier_guard reaches, a shared run
-        # of S, which `verify` of clinic-ops reaches, the two that read entity views, which no
-        # run of `verify` gathers (#251): `check` does, and the ends of an after-assert step on
+        # of S, which `verify` of clinic-ops reaches, the two that read lists of rows, which no
+        # run of `verify` or `check` gathers: `states` does, and the ends of an after-assert step on
         # a run without an edge list, which safety_edge_free_cone reaches (#296). The step fails
         # when a line is missing (a build without the feature) or a twin compared none in all
         # of them. The sixth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
@@ -653,7 +653,7 @@ jobs:
         # `expected_skips` does not name. The third run is the explicit BFS path a release
         # build takes (workers that do not probe): the twins of that path must compare calls
         # there, and the probe twins (`hit`, `recent`) none but in the sixth (claim N4). The first six
-        # runs but `check` pass `--no-prove`, so their counts are those of BFS's runs alone; the
+        # runs but `states` pass `--no-prove`, so their counts are those of BFS's runs alone; the
         # seventh proves quantifier_guard, for the miner's merge (`mined_seen`), which only a
         # proof reaches. The sample step below runs the proof, as a default `verify` does.
         # These seven runs turn the symbolic engine off (`RDRA_ISH_SYMBOLIC=0`): they hold
@@ -664,7 +664,7 @@ jobs:
           for run in "verify --no-prove samples/patent-ops" \
                      "verify --no-prove samples/formal-verification/quantifier_guard.rdra" \
                      "verify --no-prove samples/clinic-ops" \
-                     "check samples/patent-ops" \
+                     "states samples/patent-ops" \
                      "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra"; do
             RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 \
               target/release/rdra-ish $run 2>&1 >/dev/null \
@@ -740,11 +740,11 @@ jobs:
           # Within this budget the engine learns no set of a sub-lifecycle two reductions of
           # unlearned_twice share: the second takes that answer (`unlearned`), and the first order
           # is not begun again after the search for one (`first_rounds`).
-          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 5000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/unlearned_twice.rdra 2>&1 >/dev/null \
+          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 3000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/unlearned_twice.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # The engine decides a safety cone of kept_safety unreduced within this budget, and the
           # answer the cone's run takes is held to a second run (`kept_safety`).
-          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 10000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/kept_safety.rdra 2>&1 >/dev/null \
+          RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --work 8000 --instance-count 2 crates/rdra-ish-cli/tests/fixtures/symbolic/kept_safety.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # safety_at_most_bound holds entities nothing joins, so its proof runs in parts, whose
           # kept sets are held to one search over the whole model (`proof_parts`).

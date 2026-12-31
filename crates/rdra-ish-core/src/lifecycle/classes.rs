@@ -1,16 +1,19 @@
 //! Value classes of create-chosen columns (rule Q1 of the reduction plan, 2026-12-07). A
 //! column `c` is lumpable when
 //!
-//! - (W) every write of it is a `Choose` without `.when` and without numbers, a literal
-//!   `Assign`, or a delete's reset, and it starts at base;
+//! - (W) every write of it is a `Choose` without `.when`, a literal `Assign`, or a delete's
+//!   reset, and it starts at base;
 //! - (R) every read of it, in every guard, rule, premise, after-assert and goal of the system,
-//!   is a literal atom on one slot: `c = lit`, `c != lit` or `c in (lits)`; and
+//!   is a literal atom on one slot, `c = lit`, `c != lit`, `c in (lits)` or a number's order
+//!   against a literal, or a copy into another lumpable column; and
 //! - (S) no step checked by an after-assert writes it.
 //!
-//! Two values of a lumpable column are equivalent when every atom on it gives them the same
-//! truth value. The rewritten system keeps, in each `Choose` of the column, one value per class
-//! the choice offers, base when it offers base. Relating two states that agree outside the
-//! lumpable columns and hold equivalent values in them is a strong bisimulation that keeps
+//! The columns that copies join are one group, lumpable together or not at all. Two values are
+//! equivalent when every atom on any column of the group gives them the same truth value; a
+//! copy's target takes every value its source holds. The rewritten system keeps, in each `Choose` of the column, one value per class
+//! the choice offers, base when it offers base. The choice a copy pins keeps every value. Relating two states that agree outside the
+//! lumpable columns and hold equivalent values in them is a strong bisimulation (a copy takes
+//! equivalent values to equivalent values) that keeps
 //! each step's action and binding, and the rewritten system is a sub-system of the original
 //! with the same initial states (`Lump.bisim` and `Lump.sub` in
 //! proofs/lean/RdraIsh/Lump.lean). By (S), matching final steps of an after-assert either
@@ -31,15 +34,20 @@
 //! (`cut_to_classes`, asked by `Caps::class_cut`), and the cone's line says so, since the count
 //! it prints is the cut one's (decision of 2026-12-23, which replaced decision A1). A `verify`
 //! that writes TLA+ modules runs the cones whole and tries the rewrite last, on a safety cone
-//! no other route decides (`value_classes_cone`; docs/cli-reference.md, "Value classes"). A
-//! column read by anything that is not such an atom, slot against slot (`@unique`, a copy,
-//! `sets(UC, E.c == F.src)`), an order, or a property, is left alone.
+//! no other route decides (`value_classes_cone`; docs/cli-reference.md, "Value classes").
+//! `check` cuts the numbers alone (`ClassCut::Numbers`), whose nulls its readers tell apart. A
+//! column read by anything else, slot against slot (`@unique`, an order of two columns), a sum,
+//! the clock, or a property, is left alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cone::{Cone, Seed};
 use super::explore::{Caps, ClassCut};
-use super::types::{CmpOp, Domain, Effect, EntId, Pred, Rhs, Start, Term, VarId, VarKind};
+use super::expr::compare_numbers;
+use super::types::{
+    Action, At, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, Pred, Rhs, Start, Term, Value,
+    VarId, VarKind,
+};
 use super::{EngineStop, OverWork};
 use super::{QuotientCache, TransitionSystem};
 
@@ -62,26 +70,54 @@ pub struct ValueClasses {
     pub lumped: Vec<Lumped>,
 }
 
-/// For one atom on one slot of `var`: the values under which it holds, by value index.
-type Truth = Vec<bool>;
+/// What a value says to an atom: the number of an Int column's, `None` for null; of any other
+/// column its index. Two columns a copy joins hold one of these.
+type Key = Option<i64>;
 
-/// What the reads of a system say of each var: the atoms that read it, or that something
-/// other than a literal atom reads it.
+fn key(domain: &Domain, value: usize) -> Key {
+    match domain.is_numeric() {
+        true => domain.number(Value::at(value)),
+        false => Some(value as i64),
+    }
+}
+
+/// An atom on one slot: the slot compares so with one of `lits`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Atom {
+    op: CmpOp,
+    lits: Vec<Key>,
+}
+
+impl Atom {
+    fn holds(&self, key: Key) -> bool {
+        self.lits.iter().any(|l| compare_numbers(key, self.op, *l))
+    }
+}
+
+/// What the reads of a system say of each var: the atoms that read it, the copies that carry its
+/// value into another column, or that something else reads it.
 #[derive(Default)]
 struct Reads {
-    atoms: BTreeMap<VarId, BTreeSet<Truth>>,
+    atoms: BTreeMap<VarId, Vec<Atom>>,
+    /// `(target, source)`.
+    copies: BTreeSet<(VarId, VarId)>,
     opaque: BTreeSet<VarId>,
 }
 
 impl Reads {
-    /// Every read `pred` makes: an atom's truth per value, or the var as opaque.
+    fn atom(&mut self, var: VarId, atom: Atom) {
+        let atoms = self.atoms.entry(var).or_default();
+        if !atoms.contains(&atom) {
+            atoms.push(atom);
+        }
+    }
+
+    /// Every read `pred` makes: an atom, or the var as opaque.
     fn walk(&mut self, ts: &TransitionSystem, pred: &Pred) {
         match pred {
             Pred::True | Pred::False => {}
             Pred::Cmp(..) | Pred::In(..) => match atom(ts, pred) {
-                Some((var, truth)) => {
-                    self.atoms.entry(var).or_default().insert(truth);
-                }
+                Some((var, atom)) => self.atom(var, atom),
                 None => pred.each_term(&mut |t| {
                     if let Term::Slot { var, .. } = t {
                         self.opaque.insert(*var);
@@ -98,50 +134,102 @@ impl Reads {
 
     /// Whether `walk` saw a read of `var`, through an atom or otherwise.
     fn seen(&self, var: VarId) -> bool {
-        self.atoms.contains_key(&var) || self.opaque.contains(&var)
+        self.atoms.contains_key(&var)
+            || self.opaque.contains(&var)
+            || (self.copies.iter()).any(|(to, from)| [*to, *from].contains(&var))
     }
 }
 
-/// The one slot a literal atom reads and the values of it under which it holds: `slot = lit`,
-/// `slot != lit` (either side), or `slot in (lits)`. `None` for any other comparison.
-fn atom(ts: &TransitionSystem, pred: &Pred) -> Option<(VarId, Truth)> {
-    let n = ts.var_domain_size(pred_slot(pred)?);
-    match pred {
-        Pred::Cmp(a, op @ (CmpOp::Eq | CmpOp::Ne), b) => {
-            let (var, lit) = match (a, b) {
-                (Term::Slot { var, .. }, Term::Lit(v)) | (Term::Lit(v), Term::Slot { var, .. }) => {
-                    (*var, usize::from(v.0))
-                }
-                _ => return None,
-            };
-            let eq = *op == CmpOp::Eq;
-            Some((var, (0..n).map(|x| (x == lit) == eq).collect()))
-        }
-        Pred::In(Term::Slot { var, .. }, values) => {
-            let lits: Option<Vec<usize>> = (values.iter())
-                .map(|t| match t {
-                    Term::Lit(v) => Some(usize::from(v.0)),
-                    _ => None,
-                })
-                .collect();
-            let lits = lits?;
-            Some((*var, (0..n).map(|x| lits.contains(&x)).collect()))
-        }
-        _ => None,
-    }
-}
-
-/// The var of the first slot a comparison names.
-fn pred_slot(pred: &Pred) -> Option<VarId> {
-    pred.terms().find_map(|t| match t {
+/// The one slot a literal atom reads, and the atom: `slot = lit`, `slot != lit`, an order of a
+/// number against a literal (either side), or `slot in (lits)`. `None` for any other comparison.
+fn atom(ts: &TransitionSystem, pred: &Pred) -> Option<(VarId, Atom)> {
+    let slot = |t: &Term| match t {
         Term::Slot { var, .. } => Some(*var),
         _ => None,
-    })
+    };
+    let lit = |var: VarId, t: &Term| match (&ts.var(var).domain, t) {
+        (domain, Term::Lit(v)) => Some(key(domain, usize::from(v.0))),
+        (domain, Term::Int(n)) if domain.is_numeric() => Some(Some(*n)),
+        _ => None,
+    };
+    let (var, op, lits) = match pred {
+        Pred::Cmp(a, op, b) => {
+            let (var, op, other) = match (slot(a), slot(b)) {
+                (Some(var), None) => (var, *op, b),
+                (None, Some(var)) => (var, op.mirrored(), a),
+                _ => return None,
+            };
+            (var, op, vec![lit(var, other)?])
+        }
+        Pred::In(a, values) => {
+            let var = slot(a)?;
+            let lits: Option<Vec<Key>> = values.iter().map(|t| lit(var, t)).collect();
+            (var, CmpOp::Eq, lits?)
+        }
+        _ => return None,
+    };
+    let ordered = !matches!(op, CmpOp::Eq | CmpOp::Ne);
+    (!ordered || ts.var(var).domain.is_numeric()).then_some((var, Atom { op, lits }))
+}
+
+/// `target' = source`, for a slot `(var, param)` of the successor that a copy gives the value of
+/// `source`.
+struct Pin {
+    to: (VarId, u8),
+    from: VarId,
+}
+
+/// Columns the copies join, whose values one set of atoms tells apart: `atoms` are those of
+/// every one of them.
+struct Group {
+    vars: Vec<VarId>,
+    atoms: Vec<Atom>,
+}
+
+impl Group {
+    /// The truth of every atom at `key`: two keys with the same are one class.
+    fn class(&self, key: Key) -> Vec<bool> {
+        self.atoms.iter().map(|a| a.holds(key)).collect()
+    }
 }
 
 impl TransitionSystem {
     fn var_domain_size(&self, var: VarId) -> usize {
         self.var(var).domain.size(self)
+    }
+
+    /// The copy that `guard` of `a` is, when a step can follow the source from one value to any
+    /// other: the target takes each value the source holds, and nothing else pins the one or the
+    /// other in this step.
+    fn pin(&self, a: &Action, guard: &Guard) -> Option<Pin> {
+        let slots = |g: &Guard| match (&g.why, &g.pred) {
+            (
+                GuardWhy::Copy,
+                Pred::Cmp(
+                    Term::Slot {
+                        var,
+                        at: At::Next(p),
+                    },
+                    CmpOp::Eq,
+                    Term::Slot { var: from, at },
+                ),
+            ) => Some(((*var, *p), (*from, *at))),
+            _ => None,
+        };
+        let (to, (from, at)) = slots(guard)?;
+        let pinned = |slot: (VarId, At)| {
+            let same = |g: &&Guard| slots(g).is_some_and(|((v, p), _)| (v, At::Next(p)) == slot);
+            a.guards.iter().filter(same).count()
+        };
+        let [target, source] = [to.0, from].map(|v| &self.var(v).domain);
+        let null = |d: &Domain| matches!(d, Domain::NullableInt);
+        let numbers = target.is_numeric() && source.is_numeric() && (null(target) || !null(source));
+        let any = a.effects.iter().any(|e| {
+            matches!(e, Effect::Choose { var, param, values, .. }
+                if (*var, *param) == to && values.len() == target.size(self))
+        });
+        let free = pinned((to.0, At::Next(to.1))) == 1 && pinned((from, at)) == 0;
+        (any && free && (numbers || target == source)).then_some(Pin { to, from })
     }
 
     /// Every read of the system: each action's guards and what else a step of it reads
@@ -153,7 +241,12 @@ impl TransitionSystem {
         for a in &self.actions {
             let mut own = Reads::default();
             for g in &a.guards {
-                own.walk(self, &g.pred);
+                match self.pin(a, g) {
+                    Some(pin) => {
+                        own.copies.insert((pin.to.0, pin.from));
+                    }
+                    None => own.walk(self, &g.pred),
+                }
             }
             // A var a step reads but no guard term of the action names (an existence that
             // selects a slot, a transition's source, the clock) is read by no atom.
@@ -168,8 +261,9 @@ impl TransitionSystem {
                 }
             }
             reads.opaque.extend(own.opaque);
+            reads.copies.extend(own.copies);
             for (v, atoms) in own.atoms {
-                reads.atoms.entry(v).or_default().extend(atoms);
+                atoms.into_iter().for_each(|a| reads.atom(v, a));
             }
         }
         for inv in &self.invariants {
@@ -199,9 +293,9 @@ impl TransitionSystem {
         reads
     }
 
-    /// Whether (W) holds of `c`: a column of a finite non-Int domain that starts at base,
-    /// written only by choices without `.when` or numbers, literal assignments, and the reset
-    /// of a delete.
+    /// Whether (W) holds of `c`: a column that starts at base, written only by choices without
+    /// `.when`, literal assignments, and the reset of a delete. A copy into it is such a choice,
+    /// which a guard pins.
     fn freely_written(&self, c: VarId) -> bool {
         let decl = self.var(c);
         let domain = matches!(
@@ -211,6 +305,8 @@ impl TransitionSystem {
                 | Domain::Bool
                 | Domain::NullableBool
                 | Domain::Nullable
+                | Domain::Int
+                | Domain::NullableInt
         );
         if !matches!(decl.kind, VarKind::Column { .. }) || !domain || decl.start != Start::Base {
             return false;
@@ -222,7 +318,10 @@ impl TransitionSystem {
                 values,
                 numbers,
                 ..
-            } => *var != c || (numbers.is_none() && values.iter().all(|v| v.conds.is_empty())),
+            } => {
+                let asked = numbers.iter().any(|n| !n.conds.is_empty());
+                *var != c || (!asked && values.iter().all(|v| v.conds.is_empty()))
+            }
             Effect::Assign { var, rhs, .. } => *var != c || matches!(rhs, Rhs::Lit(_)),
             Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => true,
         })
@@ -247,67 +346,121 @@ impl TransitionSystem {
         })
     }
 
-    /// The lumpable columns `cut` takes, each with the atoms that read it.
-    fn lumpable(&self, cut: ClassCut) -> BTreeMap<VarId, BTreeSet<Truth>> {
+    /// The groups of lumpable columns `cut` takes: the columns that copies join, all of them
+    /// lumpable, or none is.
+    fn lumpable(&self, cut: ClassCut) -> Vec<Group> {
         if cut == ClassCut::Off {
-            return BTreeMap::new();
+            return Vec::new();
         }
-        let mut reads = self.class_reads();
+        let reads = self.class_reads();
         // `chooses` takes no inline Enum (`ChoosesNotVariation`), so no choice writes a state
         // model's column, but a `sets` may. The findings read the values of a state model's column.
         let modelled: BTreeSet<VarId> = (0..self.entities.len())
             .flat_map(|e| self.state_model_values(EntId::at(e)))
             .map(|(var, _)| var)
             .collect();
-        self.var_ids()
-            .filter(|c| !reads.opaque.contains(c) && self.freely_written(*c))
-            .filter(|c| !modelled.contains(c))
-            .filter(|c| cut == ClassCut::Every || self.written_with_its_row(*c))
-            .map(|c| (c, reads.atoms.remove(&c).unwrap_or_default()))
+        let takes = |c: VarId| {
+            !reads.opaque.contains(&c)
+                && self.freely_written(c)
+                && !modelled.contains(&c)
+                && match cut {
+                    ClassCut::Off => false,
+                    ClassCut::KeepingSteps => self.written_with_its_row(c),
+                    ClassCut::Numbers => self.var(c).domain.is_numeric(),
+                    ClassCut::Every => true,
+                }
+        };
+        let mut groups: Vec<BTreeSet<VarId>> =
+            self.var_ids().map(|c| BTreeSet::from([c])).collect();
+        for (to, from) in &reads.copies {
+            let (joined, rest): (Vec<_>, Vec<_>) =
+                (groups.into_iter()).partition(|g| g.contains(to) || g.contains(from));
+            groups = rest;
+            groups.push(joined.into_iter().flatten().collect());
+        }
+        groups.retain(|g| g.iter().all(|c| takes(*c)));
+        groups.sort();
+        (groups.into_iter())
+            .map(|vars| {
+                let mut atoms: Vec<Atom> = (vars.iter())
+                    .filter_map(|c| reads.atoms.get(c))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                if cut == ClassCut::Numbers {
+                    // Whether a row holds null is read off the states too (`HeldValues`).
+                    atoms.push(Atom {
+                        op: CmpOp::Eq,
+                        lits: vec![None],
+                    });
+                }
+                Group {
+                    vars: vars.into_iter().collect(),
+                    atoms,
+                }
+            })
             .collect()
     }
 
     /// This system with the choices of each lumpable column `cut` takes cut to one value per
     /// class of values no atom tells apart, base standing for its class where a choice offers
-    /// it. `None` when the cut drops no choice value, so that the rewritten system would be
-    /// this one.
+    /// it. A choice that a copy pins keeps every value: the source decides. `None` when the cut
+    /// drops no choice value, so that the rewritten system would be this one.
     pub fn value_classes(&self, cut: ClassCut) -> Option<ValueClasses> {
         let mut out = self.clone();
         let mut lumped = Vec::new();
-        for (c, atoms) in self.lumpable(cut) {
-            let n = self.var_domain_size(c);
-            let sig = |v: usize| -> Vec<bool> { atoms.iter().map(|t| t[v]).collect() };
-            let classes = (0..n).map(sig).collect::<BTreeSet<_>>().len();
-            if classes == n {
-                continue;
-            }
-            let base = usize::from(self.var(c).base.0);
-            let mut dropped = 0;
-            for e in out.actions.iter_mut().flat_map(|a| &mut a.effects) {
-                let Effect::Choose { var, values, .. } = e else {
-                    continue;
-                };
-                if *var != c {
+        let pins: Vec<BTreeSet<(VarId, u8)>> = (self.actions.iter())
+            .map(|a| (a.guards.iter().filter_map(|g| self.pin(a, g)).map(|p| p.to)).collect())
+            .collect();
+        for group in self.lumpable(cut) {
+            for &c in &group.vars {
+                let decl = self.var(c);
+                let class = |v: usize| group.class(key(&decl.domain, v));
+                let n = self.var_domain_size(c);
+                let classes = (0..n).map(class).collect::<BTreeSet<_>>().len();
+                if classes == n {
                     continue;
                 }
-                let mut seen: BTreeSet<Vec<bool>> = BTreeSet::new();
-                if values.iter().any(|v| usize::from(v.value.0) == base) {
-                    seen.insert(sig(base));
+                let base = usize::from(decl.base.0);
+                let mut dropped = 0;
+                for (a, pins) in out.actions.iter_mut().zip(&pins) {
+                    for e in &mut a.effects {
+                        let Effect::Choose {
+                            var,
+                            param,
+                            values,
+                            numbers,
+                        } = e
+                        else {
+                            continue;
+                        };
+                        if *var != c || pins.contains(&(c, *param)) {
+                            continue;
+                        }
+                        let mut seen: BTreeSet<Vec<bool>> = BTreeSet::new();
+                        if values.iter().any(|v| usize::from(v.value.0) == base) {
+                            seen.insert(class(base));
+                        }
+                        let before = values.len();
+                        values.retain(|v| {
+                            let x = usize::from(v.value.0);
+                            x == base || seen.insert(class(x))
+                        });
+                        if values.len() < before {
+                            // The choice is these values, and no longer every number.
+                            *numbers = None;
+                            dropped += before - values.len();
+                        }
+                    }
                 }
-                let before = values.len();
-                values.retain(|v| {
-                    let x = usize::from(v.value.0);
-                    x == base || seen.insert(sig(x))
-                });
-                dropped += before - values.len();
-            }
-            if dropped > 0 {
-                lumped.push(Lumped {
-                    var: c,
-                    values: n,
-                    classes,
-                    dropped,
-                });
+                if dropped > 0 {
+                    lumped.push(Lumped {
+                        var: c,
+                        values: n,
+                        classes,
+                        dropped,
+                    });
+                }
             }
         }
         if lumped.is_empty() {
@@ -645,16 +798,119 @@ mod tests {
 
     #[test]
     fn a_column_another_column_or_a_guarded_choice_reads_keeps_every_value() {
-        for case in [
-            "classes_two_columns_differ",
-            "classes_copied_column",
-            "classes_guarded_choice",
-        ] {
+        for case in ["classes_two_columns_differ", "classes_guarded_choice"] {
             assert!(
                 corpus(case).value_classes(ClassCut::Every).is_none(),
                 "{case} lumps a column"
             );
         }
+    }
+
+    /// A zone's `columns`, which `Price` picks, and what a ride asked for in the zone copies of them.
+    fn rides(zone: &str, ride: &str, lines: &str) -> TransitionSystem {
+        let src = format!(
+            r#"
+entity Zone "Zone" {{ id: Int @pk {zone} }}
+entity Ride "Ride" {{ id: Int @pk status: Enum(open, done) @default(open) @end(done) {ride} }}
+relate(Ride, Zone, N:1)
+usecase Open "Open"
+usecase Ask "Ask"
+usecase Close "Close"
+creates(Open, Zone)
+creates(Ask, Ride)
+transitions(Close, Ride.status, open -> done)
+{lines}"#
+        );
+        crate::lifecycle::tests::system_from(&src, Bounds::STATES)
+    }
+
+    /// The columns `cut` lumps, each with its classes and values, once the classes are shown to
+    /// break the rules the whole system breaks, and to have its findings.
+    fn lumped(ts: &TransitionSystem, cut: ClassCut) -> Vec<String> {
+        let Some(classes) = ts.value_classes(cut) else {
+            return Vec::new();
+        };
+        let caps = Caps::new(usize::MAX, usize::MAX).without_views();
+        let (whole, few) = (ts.clone().run(caps), classes.system.run(caps));
+        assert_eq!(violated(&whole), violated(&few));
+        assert!(few.states.len() < whole.states.len());
+        for e in (0..ts.entities.len()).map(crate::lifecycle::types::EntId::at) {
+            let of = |run| super::named_findings(run, e);
+            assert_eq!(of(&whole), of(&few));
+        }
+        (classes.lumped.iter())
+            .map(|l| {
+                let e = ts.var(l.var).kind.entity().expect("a column");
+                let column = ts.var_name(l.var);
+                format!("{}.{column} {}/{}", ts.entity(e).id, l.classes, l.values)
+            })
+            .collect()
+    }
+
+    /// The rules and the guard read the fee where a copy took it, so the zone's keeps one number
+    /// on each side of what they tell apart: 0 to 1, 2 to 3, 4 and 5.
+    #[test]
+    fn a_number_keeps_one_value_per_class_of_the_columns_it_is_copied_to() {
+        let ts = rides(
+            "fee: Int",
+            "fee: Int",
+            "sets(Ask, Ride.fee == Zone.fee)
+chooses(Open, Zone.fee)
+condition Cheap \"Cheap\"
+holds(Cheap, Ride.fee < 4)
+applies_to(Cheap, Close)
+forbidden(Ride, status == done, fee >= 4)
+forbidden(Ride, status == done, fee > 1)
+forbidden(Ride, fee == 5)",
+        );
+        for cut in [ClassCut::Numbers, ClassCut::Every] {
+            assert_eq!(lumped(&ts, cut), ["Zone.fee 4/6"]);
+        }
+    }
+
+    /// Null is a number to no atom but `== null`, and a `@range` is an atom of the copy's target:
+    /// a step that would leave it does not run.
+    #[test]
+    fn a_null_and_a_range_tell_the_numbers_a_copy_reads_apart() {
+        let ts = rides(
+            "cap: Int @null rate: Int",
+            "cap: Int @null rate: Int @range(2..4)",
+            "sets(Ask, Ride.cap == Zone.cap)
+sets(Ask, Ride.rate == Zone.rate)
+chooses(Open, Zone.cap)
+chooses(Open, Zone.rate)
+forbidden(Ride, cap == null)
+forbidden(Ride, rate == 3)",
+        );
+        assert_eq!(
+            lumped(&ts, ClassCut::Every),
+            ["Zone.cap 2/7", "Zone.rate 4/6"]
+        );
+    }
+
+    /// `check` reads off the states where a column is null, and no rule need ask it.
+    #[test]
+    fn the_numbers_of_check_keep_null_apart() {
+        let lines = "chooses(Open, Zone.cap)\nforbidden(Zone, cap == 3)";
+        let ts = rides("cap: Int @null", "", lines);
+        assert_eq!(lumped(&ts, ClassCut::Numbers), ["Zone.cap 3/7"]);
+        assert_eq!(lumped(&ts, ClassCut::Every), ["Zone.cap 2/7"]);
+    }
+
+    /// A sum, an order of two columns and the clock read every number.
+    #[test]
+    fn a_number_a_sum_or_another_column_reads_keeps_every_value() {
+        let ts = rides(
+            "fee: Int cap: Int",
+            "fee: Int owed: Int tip: Int",
+            "sets(Ask, Ride.fee == Zone.fee)
+sets(Close, Ride.owed == Ride.owed + Zone.cap)
+chooses(Open, Zone.fee)
+chooses(Open, Zone.cap)
+chooses(Ask, Ride.tip)
+forbidden(Ride, fee < tip)",
+        );
+        assert!(lumped(&ts, ClassCut::Every).is_empty());
     }
 
     /// Edit moves a request between web and mail, one class, for ever: a step that weak

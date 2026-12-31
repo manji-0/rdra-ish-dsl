@@ -1,0 +1,44 @@
+// trap: value classes on numbers that a copy carries on.
+// Ask copies the zone's fee and its cap onto the ride. The guard of Close reads the fee there, a
+// rule on done rides too, and `@range` keeps the ride's cap in 2..4. No atom reads the zone's
+// columns, so a rewrite that asked only their own atoms would keep one number of each, 0: no
+// Ask runs at all, since a cap of 0 is out of the range. One that took `fee < 4` for an equality
+// would let 0 stand for 2 and 3, the only fees of a done ride that break the rule.
+// flags: --instance-count 1
+// expect Forbidden_Ride_0: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Ride_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Ride_2: native=counterexample tlc=counterexample z3=refuted
+entity Zone "Zone" {
+  id: Int @pk
+  fee: Int
+  cap: Int
+}
+
+entity Ride "Ride" {
+  id: Int @pk
+  status: Enum(open, done) @default(open) @end(open, done)
+  fee: Int
+  cap: Int @range(2..4)
+}
+
+relate(Ride, Zone, N:1)
+
+usecase Open "Open"
+usecase Ask "Ask"
+usecase Close "Close"
+
+creates(Open, Zone)
+chooses(Open, Zone.fee)
+chooses(Open, Zone.cap)
+creates(Ask, Ride)
+sets(Ask, Ride.fee == Zone.fee)
+sets(Ask, Ride.cap == Zone.cap)
+transitions(Close, Ride.status, open -> done)
+
+condition Cheap "Cheap"
+holds(Cheap, Ride.fee < 4)
+applies_to(Cheap, Close)
+
+forbidden(Ride, status == done, fee >= 2)
+forbidden(Ride, fee == 5)
+forbidden(Ride, cap == 3)

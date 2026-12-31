@@ -13,23 +13,26 @@ which bisimulation alone does not preserve. For those steps Rust excludes every 
 from lumping (A31, condition (S)); the argument is in docs/theory/cones.md, not proved here.
 
 The model. A state gives each cell `c : γ` a value `ν`. A predicate reads cells through
-literal atoms `atom c S` (`c = lit`, `c != lit`, `c in (lits)`: `S` is the set of values it
-holds for) and through any other relation of two cells `rel c d R` (`c = d`, an order, a copy),
-under negation, conjunction and disjunction. A quantifier over the present slots of an entity
+literal atoms `atom c S` (`c = lit`, `c != lit`, `c in (lits)`, a number's order against a
+literal: `S` is the set of values it holds for) and through any other relation of two cells
+`rel c d R` (`c = d`, an order), under negation, conjunction and disjunction. A quantifier over the present slots of an entity
 is a finite conjunction or disjunction of implications from the slots' existence cells, which
 the lumping never touches, so these forms cover it. An action has a guard and, per cell, one
-effect: keep the value, set a literal, choose among a set of values, or read the pre-state
-(`read f`, a transition, a copy, a link: any other write).
+effect: keep the value, set a literal, choose among a set of values, copy what another cell holds
+(`copy d`), or read the pre-state (`read f`, a transition, a sum, a link: any other write).
 
 `Classes` names the lumpable cells (`lump`) and the atoms that read each (`atoms`): two values
 of a cell are equivalent (`Equiv`) when every atom on it agrees on them. The side conditions of
 classes.rs are `Reads` (R: a lumpable cell is read by its own atoms only, and never by `rel`)
 and `Eff.Lumps` (W: a lumpable cell is never written by `read`; any other cell's `read` depends
-only on cells outside the lumping). A delete's reset is a `set` of the base value. A `cut`
+only on cells outside the lumping; a copy joins two lumpable cells, the source read by each atom
+of the target, or two others). The Rust copy is a choice of every value that a guard pins to the
+source; that the choice always offers the source's value is read from the code. A delete's reset is a `set` of the base value. A `cut`
 keeps, of each choice on a lumpable cell, a subset that meets every class the choice offers
 (`Cut`); classes.rs keeps one value per class, base when offered.
 
 Theorems: `atom_congr` and `eval_congr` (states related by `Rel` satisfy the same predicates),
+`copy_rel` (a copy takes equivalent values to equivalent values),
 `step_congr` (a step of the original is matched by a step of the cut system with the same
 action, and the other way), `sub` (a step of the cut system is a step of the original),
 `bisim` (`Rel` is a label-preserving strong bisimulation that relates each initial state to
@@ -137,6 +140,8 @@ inductive Eff (γ : Type u) (ν : Type v) : Type (max u v) where
   | set (x : ν) : Eff γ ν
   /-- A choice among the values `vs` holds of. -/
   | choose (vs : ν → Prop) : Eff γ ν
+  /-- The value another cell holds in the pre-state. -/
+  | copy (d : γ) : Eff γ ν
   /-- Any other write: a value the pre-state decides. -/
   | read (f : (γ → ν) → ν → Prop) : Eff γ ν
 
@@ -147,11 +152,14 @@ def ok : Eff γ ν → (γ → ν) → ν → ν → Prop
   | .keep, _, x, y => y = x
   | .set z, _, _, y => y = z
   | .choose vs, _, _, y => vs y
+  | .copy d, s, _, y => y = s d
   | .read f, s, _, y => f s y
 
-/-- (W) for one cell: a lumpable cell is not written by `read`, and another cell's `read`
-depends only on what related states agree on. -/
+/-- (W) for one cell: a lumpable cell is not written by `read`, another cell's `read`
+depends only on what related states agree on, and a copy joins two cells that are both lumpable,
+the source by every atom that reads the target, or neither. -/
 def Lumps (K : Classes γ ν) (c : γ) : Eff γ ν → Prop
+  | .copy d => (K.lump c ↔ K.lump d) ∧ ∀ S, K.atoms c S → K.atoms d S
   | .read f => ¬ K.lump c ∧ ∀ s t, K.Rel s t → ∀ y, (f s y ↔ f t y)
   | _ => True
 
@@ -192,6 +200,11 @@ def Cut (K : Classes γ ν) (cut : γ → (ν → Prop) → ν → Prop) : Prop 
 
 variable {cut : γ → (ν → Prop) → ν → Prop}
 
+/-- A copy takes related sources to related targets. -/
+theorem copy_rel {c d : γ} (h : (Eff.copy d : Eff γ ν).Lumps K c) {x y : ν}
+    (hr : K.CellRel d x y) : K.CellRel c x y :=
+  ⟨fun hc S hS => hr.1 (h.1.1 hc) S (h.2 S hS), fun hn => hr.2 fun hd => hn (h.1.2 hd)⟩
+
 /-- One cell of a step of the original, matched by the cut effect from a related state. -/
 theorem cell_fwd (hK : Cut K cut) {c : γ} {e : Eff γ ν} (he : e.Lumps K c) {s t : γ → ν}
     (hr : K.Rel s t) {y : ν} (hy : e.ok s (s c) y) :
@@ -210,6 +223,9 @@ theorem cell_fwd (hK : Cut K cut) {c : γ} {e : Eff γ ν} (he : e.Lumps K c) {s
     · obtain ⟨y', hc, heq⟩ := hK.2.1 c vs y h hy
       exact ⟨y', hc, fun _ => heq, fun hn => absurd h hn⟩
     · exact ⟨y, hK.2.2 c vs y h hy, CellRel.refl K c y⟩
+  | copy d =>
+    have hy : y = s d := hy
+    exact ⟨t d, rfl, hy ▸ copy_rel he (hr d)⟩
   | read f =>
     have hy : f s y := hy
     exact ⟨y, (he.2 s t hr y).1 hy, CellRel.refl K c y⟩
@@ -230,6 +246,9 @@ theorem cell_bwd (hK : Cut K cut) {c : γ} {e : Eff γ ν} (he : e.Lumps K c) {s
   | choose vs =>
     have hy : cut c vs y' := hy
     exact ⟨y', hK.1 c vs y' hy, CellRel.refl K c y'⟩
+  | copy d =>
+    have hy : y' = t d := hy
+    exact ⟨s d, rfl, hy ▸ copy_rel he (hr d)⟩
   | read f =>
     have hy : f t y' := hy
     exact ⟨y', (he.2 s t hr y').2 hy, CellRel.refl K c y'⟩
@@ -265,6 +284,7 @@ theorem sub (hK : Cut K cut) {a : Act γ ν} {t t' : γ → ν} (h : (a.cut cut)
   | choose vs => exact hK.1 c vs (t' c)
   | keep => exact id
   | set _ => exact id
+  | copy _ => exact id
   | read _ => exact id
 
 variable {α : Type w}

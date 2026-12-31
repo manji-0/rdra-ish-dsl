@@ -4,6 +4,7 @@ cap_states_partway
 cap_temporal_budget_zero
 classes_choice_lumped
 classes_copied_column
+classes_copied_number
 classes_entity_cone
 classes_fair_edit
 classes_guarded_choice

@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::cone::Target;
 use super::diag::{Diag, Severity, StateDiag};
-use super::explore::Caps;
+use super::explore::{Caps, ClassCut};
 use super::select::{NotChecked, Scope, Selection};
 use super::targets::Undecided;
 use super::types::Site;
@@ -360,7 +360,9 @@ pub fn derive_states_checked(
     let targets = &built.selection.targets;
     // A list of rows a cap cut says nothing of the model: it is then decided as without one.
     let listing = (rows == Rows::Listed).then(|| built.ts.explore_targets(targets, reads));
-    let decide = || (built.ts).explore_targets_reduced(targets, reads.without_views());
+    // With no rows to list, a number stands for its class (claim A31).
+    let on_classes = reads.without_views().with_class_cut(ClassCut::Numbers);
+    let decide = || (built.ts).explore_targets_reduced(targets, on_classes);
     let mut decided = match &listing {
         Some(listing) if !listing.rows_cut() => None,
         _ => Some(decide()),
@@ -382,7 +384,9 @@ pub fn derive_states_checked(
     // drops use cases or cones a property may need, so only the whole model is asked.
     let mut undecided = run.undecided().to_vec();
     if scope.is_whole() {
-        let (vacuous, open) = built.ts.vacuous_properties(caps);
+        let (vacuous, open) = built
+            .ts
+            .vacuous_properties(caps.with_class_cut(ClassCut::Numbers));
         diags.extend(vacuous);
         undecided.extend(open);
     }

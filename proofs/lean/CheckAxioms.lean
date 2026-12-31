@@ -567,6 +567,7 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.SymCert.certificate_covers
 #print axioms RdraIsh.Lump.atom_congr
 #print axioms RdraIsh.Lump.eval_congr
+#print axioms RdraIsh.Lump.copy_rel
 #print axioms RdraIsh.Lump.cell_fwd
 #print axioms RdraIsh.Lump.cell_bwd
 #print axioms RdraIsh.Lump.step_congr

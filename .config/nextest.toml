@@ -202,6 +202,7 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::reduce::whole::tests::a_cone_is_decided_unreduced_only_where_reducing_it_costs_too_much))
   | (binary_id(rdra-ish-core) & test(=lifecycle::reduce::whole::tests::an_s_the_engine_gave_up_on_is_partitioned_by_bfs_where_its_states_fit))
   | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_property_reader_decides_what_explicit_bfs_does_shard_1))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::check_as_states::check_says_of_each_model_what_states_says))
   | (binary_id(rdra-ish-syntax::roundtrip_generated) & test(=every_generated_ast_prints_to_text_that_parses_back_to_it))
 )
 """

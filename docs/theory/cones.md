@@ -2099,15 +2099,17 @@ deadlock check of a run's own moves that builds them.
 <!-- constrained-by #safety-cones -->
 
 **Proposition A31.** Let `C` be a safety, entity or property cone. A
-column `c` of `C` is *lumpable* when it is a column of an enumeration, a Bool or a nullable
-marker (`Domain::Enum`, `NullableEnum`, `Bool`, `NullableBool`, `Nullable`: no Int column, key or
-existence variable; `classes.rs::TransitionSystem::freely_written`), (W) it starts at base and every write of it is a `Choose`
-with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base, (R) every
+column `c` of `C` is *lumpable* when it is a column of an enumeration, a Bool, a nullable
+marker or a number (no key, existence variable or clock; `classes.rs::TransitionSystem::freely_written`), (W) it starts at base and every write of it is a `Choose`
+with no `.when`, a literal `Assign`, or a delete's reset to base, (R) every
 read of it, in each guard, rule body and premise, and `after` post, is a literal atom on one
-slot (`c = lit`, `c != lit`, `c in (lits)`), and no property, `can_reach` goal or other read of
+slot (`c = lit`, `c != lit`, `c in (lits)`, and the order of a number against a literal) or a *copy*, and no property, `can_reach` goal or other read of
 a step reads it, and (S) no final step of a use case with an `after` assertion writes it.
-Two values of `c` are equivalent when every atom on `c` gives them the same
-truth value. Let `C'` be `C` with each `Choose` of a lumpable column cut to one value per class
+A copy is a guard `c' = d` of `GuardWhy::Copy` on a slot of `c` that the step gives any value, where `c` can hold
+each value of `d`, and no other copy of the step writes that slot or the one of `d` it reads
+(`classes.rs::TransitionSystem::pin`). The columns that copies join are one group, and a group with a
+column that is not lumpable has none. Two values are equivalent when every atom on every column of the group gives them the same
+truth value. The choice a copy pins keeps every value. Let `C'` be `C` with each other `Choose` of a lumpable column cut to one value per class
 it offers, base when it offers base (`classes.rs::TransitionSystem::value_classes`). `verify` runs `C'`
 reduced by its independent sub-lifecycle (`reduce/mod.rs::TransitionSystem::reduced_cone_in`), whose
 verdicts are those of `C'` by Theorem A8. Then:
@@ -2132,6 +2134,8 @@ of the cut system and the other way, to related successors (`Lump.step_congr`, u
 offered class; Lean's action reads its guard on the pre-state only, and that a guard atom on the
 successor, an arm condition or a condition on a created row, is an (R) atom related successors
 satisfy alike is read from the code); hence (1)
+(a copy takes equivalent sources to equivalent targets: `Lump.copy_rel`; that its choice always offers the
+source's value, and a source on a row the same step creates, are read from the code)
 (`Lump.bisim`), (2) (`Lump.sub`, `Lump.reach_sub`), and, for an invariant read as (R) asks,
 (3) (`Lump.holds_iff`), which Lean states for invariants.
 
@@ -2155,6 +2159,9 @@ step that may change a cut cell only. The findings of an entity `e` read no more
 - `Deadlock` asks whether a path from a state moves a slot off its value or deletes it, which
   bisimilar states answer alike. What blocks an exit is read off guard atoms, which related
   states satisfy alike.
+
+The readers of `check` ask one more thing, where a column is null (`held.rs::HeldValues`), so its cut
+(`ClassCut::Numbers`) takes numbers alone and adds the atom `c = null` to each group.
 
 An `always` reads one state at a time, and no column it reads is lumpable, so (1) gives it. ∎ on
 paper, from (1). The trace of a deadlock is a run of `C` by (2), and may differ from the one `C`

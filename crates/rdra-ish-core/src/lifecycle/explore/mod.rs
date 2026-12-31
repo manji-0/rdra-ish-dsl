@@ -103,6 +103,9 @@ pub enum ClassCut {
     /// Cutting them turns no step into a stutter and no stutter into a step, so the cut keeps
     /// an `eventually` or `leads_to` under any weak fairness.
     KeepingSteps,
+    /// Those of each lumpable column of numbers, with null a class of its own: `check` reads the
+    /// values an enum column holds, and where a column is null, off the states.
+    Numbers,
     /// Those of every lumpable column. The cut keeps each safety verdict and state-model
     /// finding, but an action that changes such a column alone, within one class, takes a
     /// step in the cone and stutters in the cut one, which weak fairness tells apart.

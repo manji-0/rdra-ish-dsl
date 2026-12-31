@@ -11,7 +11,9 @@ use super::view::AbstractValue;
 use super::TransitionSystem;
 
 /// Per enum column of an entity and each of its values that some reachable row holds: the values
-/// each nullable column of those rows holds.
+/// each nullable column of those rows holds. Of a column of numbers it says whether the rows hold
+/// null and whether they hold a number: `check` runs on one number per class
+/// (`ClassCut::Numbers`), so which ones are listed means nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldValues(
     BTreeMap<String, BTreeMap<String, BTreeMap<String, BTreeSet<AbstractValue>>>>,

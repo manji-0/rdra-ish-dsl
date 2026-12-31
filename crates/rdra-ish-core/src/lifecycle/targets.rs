@@ -1848,7 +1848,7 @@ impl TransitionSystem {
     pub fn vacuous_property(&self, i: usize, caps: Caps) -> Result<Option<Diag>, Box<Undecided>> {
         let cone = self.property_cone(i);
         let name = &self.properties[i].name;
-        let system = self.restrict_to(&cone.vars, &cone.keep);
+        let (system, _) = self.cone_on_classes(&cone, caps.class_cut);
         let local = (system.properties.iter()).position(|p| p.name == *name);
         let run = system.run_live(caps.without_views());
         let stopped = run.explicit().filter(|run| !run.complete);

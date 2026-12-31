@@ -2950,11 +2950,17 @@ alike.
 
 Some columns can be lumped. Such a column starts at its
 default, and every write of it is a `chooses` with no `.when`, a literal `sets`, or a delete's
-reset. Every read of it is a literal atom on one slot: `c == v`, `c != v` or `c in (v, ...)`.
+reset. Every read of it is a literal atom on one slot: `c == v`, `c != v`, `c in (v, ...)`, or
+for a number an order such as `fee < 4` or a `@range`.
 That covers every guard, rule body and premise, and after-assert post. Two values of such a column are one class when every atom
 gives them the same truth value, and the cone keeps one value of each class a choice offers,
-the default when the choice offers it. A column a property, a `can_reach` goal, a copy, a
-comparison with another column, a `@unique` key or a guarded choice reads keeps all its values.
+the default when the choice offers it. A copy, `sets(Ask, Ride.fee == Zone.fee)`, joins two columns: they
+are lumped together or not at all, and the atoms on either tell the values of both apart. A
+column a property, a `can_reach` goal, a comparison with another column, a sum, `now`, a
+`@unique` key or a guarded choice reads keeps all its values, and so does each column a copy joins to it.
+
+`check`, `codegen` and the editor cut the numbers in the same way, and no other column. They read where a
+column is null off the states, so null is a class of its own there.
 
 The rewritten cone is a strong bisimulation of the cone that keeps each step's use case
 (`Lump.bisim` in [the Lean proofs](../proofs/lean/README.md#value-classes-of-create-chosen-columns)):

@@ -1,4 +1,4 @@
-// `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 verify --no-prove --work 5000 --instance-count 2` gives up
+// `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0 verify --no-prove --work 3000 --instance-count 2` gives up
 // on one sub-lifecycle for two reductions (the `unlearned` and `first_rounds` twins in ci.yml's
 // shadow job). Generated: scripts/reduction-diff.py gen 5028.
 entity E0 "e0" {

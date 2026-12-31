@@ -492,18 +492,6 @@ mod proofs {
         OPS[k]
     }
 
-    /// The operator that holds exactly when the operands are swapped.
-    fn mirrored(op: CmpOp) -> CmpOp {
-        match op {
-            CmpOp::Eq => CmpOp::Eq,
-            CmpOp::Ne => CmpOp::Ne,
-            CmpOp::Lt => CmpOp::Gt,
-            CmpOp::Le => CmpOp::Ge,
-            CmpOp::Gt => CmpOp::Lt,
-            CmpOp::Ge => CmpOp::Le,
-        }
-    }
-
     /// Any operand: an integer literal, a slot index, a literal value, or a value read from a
     /// var of any domain.
     fn any_operand(domains: &[Domain; 10]) -> Operand<'_> {
@@ -576,7 +564,7 @@ mod proofs {
             compare(&lhs, CmpOp::Ne, &rhs),
             !compare(&lhs, CmpOp::Eq, &rhs)
         );
-        assert_eq!(compare(&lhs, op, &rhs), compare(&rhs, mirrored(op), &lhs));
+        assert_eq!(compare(&lhs, op, &rhs), compare(&rhs, op.mirrored(), &lhs));
         kani::cover!(true, "harness end");
     }
 }
