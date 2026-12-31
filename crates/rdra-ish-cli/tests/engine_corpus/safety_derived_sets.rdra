@@ -1,6 +1,6 @@
 // trap: a `sets` writes the true value of a derived number, and does not run where the Int range
-// does not hold it. A bill of 2 times 2 is never charged at 4, nor cut to 2 (rules 0, 1; rule 1
-// holds at this Int range alone), one of 2 times 1 is (rule 2). A tank of flow 0 has a gain of -1:
+// does not hold it. The run holds 0..4. A bill of 3 times 3 is never charged at 9, nor cut to 4 (rules
+// 0, 1; rule 1 holds at this Int range alone), one of 2 times 1 is (rule 2). A tank of flow 0 has a gain of -1:
 // draining it takes -1 away, so the level rises (rules 3, 4).
 // flags: --int-range-max 2
 // expect Forbidden_Bill_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
@@ -38,7 +38,7 @@ chooses(Build, Tank.flow)
 sets(Drain, Tank.level == Tank.level - Tank.gain)
 
 forbidden(Bill, charged > 0, charged != amount)
-forbidden(Bill, charged > 0, qty == 2, price == 2)
+forbidden(Bill, charged > 0, qty > 2, price > 2)
 forbidden(Bill, charged == 2, qty == 2)
 forbidden(Tank, flow == 0, level == 2)
 forbidden(Tank, flow == 0, level < 1)
