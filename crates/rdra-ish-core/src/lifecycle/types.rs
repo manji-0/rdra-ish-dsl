@@ -297,18 +297,51 @@ pub enum Domain {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ints {
     top: u8,
-    /// `None` where there are none.
+    /// `None` where there are none. Kani's build has no table: this pointer in a `Domain` that a
+    /// proof picks out of several takes CBMC past the memory of CI's runner. What reads the table
+    /// is `number_at` and `place_of`, which are proved over one.
+    #[cfg(not(kani))]
     beyond: Option<std::sync::Arc<[i64]>>,
+}
+
+/// The `i`-th number of `0..=top` and then `beyond`. Past the last, one more than it for each.
+fn number_at(top: u8, beyond: &[i64], i: usize) -> i64 {
+    match i.checked_sub(usize::from(top) + 1) {
+        None => i as i64,
+        Some(j) => match (beyond.get(j), beyond.last()) {
+            (Some(n), _) => *n,
+            (None, Some(last)) => last.saturating_add((j - beyond.len()) as i64 + 1),
+            (None, None) => i as i64,
+        },
+    }
+}
+
+/// Where `n` is in `0..=top` and then `beyond`.
+fn place_of(top: u8, beyond: &[i64], n: i64) -> Option<usize> {
+    match (0..=i64::from(top)).contains(&n) {
+        true => usize::try_from(n).ok(),
+        false => (beyond.binary_search(&n).ok()).map(|j| usize::from(top) + 1 + j),
+    }
 }
 
 impl Ints {
     /// `0..=top`.
     pub const fn up_to(top: u8) -> Ints {
-        Ints { top, beyond: None }
+        Ints {
+            top,
+            #[cfg(not(kani))]
+            beyond: None,
+        }
     }
 
+    #[cfg(not(kani))]
     fn beyond(&self) -> &[i64] {
         self.beyond.as_deref().unwrap_or_default()
+    }
+
+    #[cfg(kani)]
+    fn beyond(&self) -> &[i64] {
+        &[]
     }
 
     /// `0..=top` and those of `more` past it.
@@ -318,8 +351,11 @@ impl Ints {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
+        #[cfg(kani)]
+        assert!(past.is_empty(), "Kani's build has no table");
         Ints {
             top,
+            #[cfg(not(kani))]
             beyond: (!past.is_empty()).then(|| past.into()),
         }
     }
@@ -331,23 +367,20 @@ impl Ints {
     }
 
     /// The `i`-th number. Past the last, one more than it for each: no value of the domain is.
+    #[cfg(not(kani))]
     pub(crate) fn at(&self, i: usize) -> i64 {
-        match i.checked_sub(usize::from(self.top) + 1) {
-            None => i as i64,
-            Some(j) => match (self.beyond().get(j), self.beyond().last()) {
-                (Some(n), _) => *n,
-                (None, Some(last)) => last.saturating_add((j - self.beyond().len()) as i64 + 1),
-                (None, None) => i as i64,
-            },
-        }
+        number_at(self.top, self.beyond(), i)
+    }
+
+    /// `number_at` with no table, by the last assertion of `a_number_past_the_range_reads_back`.
+    #[cfg(kani)]
+    pub(crate) fn at(&self, i: usize) -> i64 {
+        i as i64
     }
 
     /// Where `n` is in them.
     pub(crate) fn index(&self, n: i64) -> Option<usize> {
-        match (0..=i64::from(self.top)).contains(&n) {
-            true => usize::try_from(n).ok(),
-            false => (self.beyond().binary_search(&n).ok()).map(|j| usize::from(self.top) + 1 + j),
-        }
+        place_of(self.top, self.beyond(), n)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
@@ -363,7 +396,7 @@ impl Ints {
 
     /// Whether they are `0..=top` alone, so that a value's place is its number.
     pub fn is_run(&self) -> bool {
-        self.beyond.is_none()
+        self.beyond().is_empty()
     }
 
     /// The greatest.
@@ -405,7 +438,7 @@ impl Domain {
         match self.ints() {
             Some(_) if null == 1 && code == 0 => Some(Value::NULL),
             Some(ints) => self.of_number(code - null).or_else(|| {
-                let past = ints.beyond.is_none() && code > 0;
+                let past = ints.is_run() && code > 0;
                 past.then(|| u8::try_from(code).ok().map(Value))?
             }),
             None => u8::try_from(code).ok().map(Value),
@@ -1840,6 +1873,36 @@ mod proofs {
         if let (Some(a), Some(b)) = (d.of_number(n), d.of_number(m)) {
             assert!(a != b || n == m);
         }
+        kani::cover!(true, "harness end");
+    }
+
+    /// With two numbers past the range, whatever they are: every number of the range and of the
+    /// table has one place, below their count, that reads back as it; places are in the order of
+    /// the numbers; and no other number has one.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_number_past_the_range_reads_back() {
+        let top: u8 = kani::any();
+        let past: [i64; 2] = kani::any();
+        kani::assume(i64::from(top) < past[0] && past[0] < past[1]);
+        let count = usize::from(top) + 1 + past.len();
+        let (n, m): (i64, i64) = (kani::any(), kani::any());
+        let holds = (0..=i64::from(top)).contains(&n) || past.contains(&n);
+        kani::cover!(top == u8::MAX && n == i64::MAX && holds);
+        let place = place_of(top, &past, n);
+        assert_eq!(place.is_some(), holds);
+        if let Some(i) = place {
+            assert!(i < count);
+            assert_eq!(number_at(top, &past, i), n);
+            if let Some(j) = place_of(top, &past, m) {
+                assert_eq!(i < j, n < m);
+            }
+        }
+        let i = usize::from(kani::any::<u16>());
+        if i < count {
+            assert_eq!(place_of(top, &past, number_at(top, &past, i)), Some(i));
+        }
+        assert_eq!(number_at(top, &[], i), i as i64);
         kani::cover!(true, "harness end");
     }
 

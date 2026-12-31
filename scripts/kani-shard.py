@@ -54,6 +54,7 @@ SECONDS = {
     "state_bytes_are_at_most_the_model_before": 1,
     "a_variant_reads_back_and_never_wraps": 1,
     "a_number_reads_back_and_never_wraps": 1,
+    "a_number_past_the_range_reads_back": 1,
     "growth_keeps_room_for_one_more": 1,
     "segments_hold_every_row_and_no_more_than_a_doubling_vec": 1,
     "locate_numbers_rows_in_order": 1,

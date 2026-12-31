@@ -154,7 +154,7 @@ variation column only such lines mention is read by nothing, and has no variable
 
 A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of every column together are more
 than 256 values, a literal `k` gives `k` alone. The two models of a refinement take the constants of the columns the
-block maps from both ([refinement.md](./refinement.md)). `core/build/constants.rs` finds them, and the semantic reference on its own (`semref/interp.rs::constants`).
+block maps from both ([refinement.md](./refinement.md)). `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
