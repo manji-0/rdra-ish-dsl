@@ -10,6 +10,7 @@ use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
 use super::explore::{Caps, Checks, ComponentRun, Ends, StoredRun, MOST_STATES};
 use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
+use super::held::HeldValues;
 use super::trace::Trace;
 use super::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, EntId, GuardWhy, Invariant, Ltl, Pred, Premise,
@@ -145,17 +146,18 @@ impl ConePlan {
 
     /// The cone's run decided from the engine's set, with each entity target's findings.
     fn on_set(self, decided: super::symbolic::Decided) -> Explored {
-        let reads = (decided.entities.into_iter())
-            .map(|(e, findings)| {
-                (
-                    e,
-                    EntityRead {
-                        findings,
-                        why: None,
-                    },
-                )
-            })
-            .collect();
+        let read = |(e, findings, held)| {
+            let why = None;
+            (
+                e,
+                EntityRead {
+                    findings,
+                    held,
+                    why,
+                },
+            )
+        };
+        let reads = decided.entities.into_iter().map(read).collect();
         Explored {
             run: ComponentRun::from_set(
                 self.system,
@@ -629,6 +631,8 @@ pub struct TargetExploration {
     verdicts: Vec<Diag>,
     undecided: Vec<Undecided>,
     tally: Tally,
+    /// Per entity target, the values its rows hold (`Caps::held`).
+    held: HashMap<EntId, HeldValues>,
 }
 
 /// What the entity cones decided, counted for a summary line.
@@ -794,6 +798,8 @@ pub(super) fn undecided_at(run: &ComponentRun) -> Option<UndecidedWhy> {
 #[derive(Clone)]
 struct EntityRead {
     findings: StateModelFindings,
+    /// The values its rows hold, under `Caps::held`, on a cone that did not stop.
+    held: Option<HeldValues>,
     why: Option<UndecidedWhy>,
 }
 
@@ -889,6 +895,7 @@ impl TransitionSystem {
             verdicts: Vec::new(),
             undecided: Vec::new(),
             tally: Tally::default(),
+            held: HashMap::new(),
         };
         let runs = self.answer_targets(&answered, &cones, &reads, caps, &mut out);
         out.cones = cones;
@@ -930,7 +937,10 @@ impl TransitionSystem {
         // other targets gathers none and the pattern cap does not stop it (#251).
         let caps = match shared.iter().any(|t| matches!(t, Target::Entity(_))) {
             true => caps,
-            false => caps.without_views(),
+            false => Caps {
+                held: false,
+                ..caps.without_views()
+            },
         };
         // A reduction keeps what LTL reads, not `AG EF`: a `can_reach` cone stays whole.
         let reach = shared.iter().any(|t| matches!(t, Target::Reach(_)));
@@ -1113,7 +1123,7 @@ impl TransitionSystem {
     /// read before its run is released.
     fn read_and_release(&self, cone: &mut ConeRun, entities: &[EntId]) -> Vec<(EntId, EntityRead)> {
         let read = (entities.iter())
-            .map(|&e| (e, self.read_entity(e, cone)))
+            .map(|&e| (e, self.read_entity(e, cone, false)))
             .collect();
         Arc::get_mut(&mut cone.run)
             .expect("a stopped cone's run is its own")
@@ -1145,7 +1155,7 @@ impl TransitionSystem {
                             .expect("a released cone's findings were read for each of its targets")
                             .1
                             .clone(),
-                        None => self.read_entity(e, &cones[at]),
+                        None => self.read_entity(e, &cones[at], caps.held),
                     };
                     let system = &cones[at].run.system;
                     self.entity_findings(e, read, system, out, &mut runs);
@@ -1413,7 +1423,7 @@ impl TransitionSystem {
     /// each deadlock with its trace, and the cap a stopped run met. Nothing else reads the
     /// graph, so a stopped cone of the entity pass is released once this is read
     /// (`ComponentRun::release`).
-    fn read_entity(&self, e: EntId, cone: &ConeRun) -> EntityRead {
+    fn read_entity(&self, e: EntId, cone: &ConeRun, held: bool) -> EntityRead {
         let run: &ComponentRun = &cone.run;
         debug_assert!(!run.checks_failed, "an entity cone runs to the end");
         let local = run.system.local_entity(self.entity(e).key);
@@ -1437,8 +1447,10 @@ impl TransitionSystem {
                 }
             }
         }
+        let held = (held && run.complete).then(|| run.system.held_values(local, run));
         EntityRead {
             findings,
+            held,
             why: undecided_at(run),
         }
     }
@@ -1455,7 +1467,12 @@ impl TransitionSystem {
         runs: &mut [RunsSoFar],
     ) {
         let decl = self.entity(e);
-        let EntityRead { findings, why } = read;
+        let EntityRead {
+            findings,
+            held,
+            why,
+        } = read;
+        out.held.extend(held.map(|held| (e, held)));
         let capped = || why.expect("an incomplete run stopped at a cap");
         let mut models = Vec::new();
         for w in findings.witnesses {
@@ -2142,7 +2159,7 @@ impl TargetExploration {
     }
 
     /// The views of the explored entity targets, sorted by entity id, each from the entity's
-    /// cone.
+    /// cone. A view has its rows only where the run gathered them (`Caps::views`).
     pub fn entity_views(
         &self,
         ts: &TransitionSystem,
@@ -2171,7 +2188,8 @@ impl TargetExploration {
                         }
                         acc
                     });
-                let mut view = entity_view(model, run, local, build_diags, verdicts);
+                let held = self.held.get(&EntId::at(i)).cloned();
+                let mut view = entity_view(model, run, local, build_diags, verdicts, held);
                 for trace in view.patterns.iter_mut().filter_map(|p| p.witness.as_mut()) {
                     ts.annotate(&cone.cone, trace);
                 }

@@ -27,6 +27,7 @@ fn derive_at_two(src: &str) -> Derived {
         &Scope::ALL,
         Bounds::VERIFY,
         Caps::for_instances(1),
+        super::super::Rows::Listed,
     );
     Derived {
         views: report.views,

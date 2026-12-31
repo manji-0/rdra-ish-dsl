@@ -276,21 +276,27 @@ fn compare(name: &str, model: &SemanticModel, n: u8, tally: &mut Tally) {
     // causes is not one `check` reports: those entities are left out of this comparison.
     let exact = |e: EntId| !ts.cone_frees_slots(&ts.target_cone(Target::Entity(e)));
     let caps = Caps::new(usize::MAX, 1 << 20);
-    let printed: BTreeSet<(String, String, String)> =
-        (super::super::derive_states_built(model, &Scope::ALL, bounds, caps).0)
-            .diags
-            .iter()
-            .filter_map(|d| match &d.diag {
-                StateDiag::Deadlock {
-                    entity,
-                    column,
-                    value,
-                    ..
-                } => Some((entity.clone(), column.clone(), value.clone())),
-                _ => None,
-            })
-            .filter(|(entity, ..)| exact(ent(&ts, entity)))
-            .collect();
+    let printed: BTreeSet<(String, String, String)> = (super::super::derive_states_built(
+        model,
+        &Scope::ALL,
+        bounds,
+        caps,
+        super::super::Rows::Listed,
+    )
+    .0)
+        .diags
+        .iter()
+        .filter_map(|d| match &d.diag {
+            StateDiag::Deadlock {
+                entity,
+                column,
+                value,
+                ..
+            } => Some((entity.clone(), column.clone(), value.clone())),
+            _ => None,
+        })
+        .filter(|(entity, ..)| exact(ent(&ts, entity)))
+        .collect();
     let mut stuck_here = BTreeSet::new();
     for e in ts.entity_ids() {
         let found = ts.state_model_findings(e, &graph);

@@ -5,7 +5,7 @@ use std::fmt;
 
 use rdra_ish_core::lifecycle::{
     derive_states_built, label_prefix, ActionOrigin, Birth, Blocked, Bounds, BoundsLine, Caps,
-    Change, CheckRun, GuardWhy, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site,
+    Change, CheckRun, GuardWhy, InvText, Loop, ModelRef, ParamRole, Rows, Scope, Severity, Site,
     StateDiag, StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
 };
 use rdra_ish_core::model::LinkKind;
@@ -139,7 +139,7 @@ pub(crate) fn state_findings(
     bounds: Bounds,
     caps: Caps,
 ) -> StateFindings {
-    let (report, ts) = derive_states_built(model, scope, bounds, caps);
+    let (report, ts) = derive_states_built(model, scope, bounds, caps, Rows::Unread);
     findings_of(program, model, &report, &ts)
 }
 

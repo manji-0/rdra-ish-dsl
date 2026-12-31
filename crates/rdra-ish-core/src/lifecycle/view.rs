@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::diag::{Diag, StateDiag};
 use super::explore::ComponentRun;
 use super::expr::StateSlice;
+use super::held::HeldValues;
 use super::trace::Trace;
 use super::types::{ActionOrigin, Birth, Domain, EntId, Value, VarKind};
 use super::TransitionSystem;
@@ -114,7 +115,10 @@ pub struct EntityStateResult {
     pub entity_label: String,
     pub axes: Vec<StateAxis>,
     /// Discovery order.
+    /// None from a run that gathers no rows, as `check`'s (`Caps::views`).
     pub patterns: Vec<ReachablePattern>,
+    /// The values its rows hold, from a run that reached every state.
+    pub held: Option<HeldValues>,
     pub truncated: bool,
     pub no_creation_path: bool,
     pub diagnostics: Vec<StateDiag>,
@@ -228,57 +232,20 @@ fn first_states(run: &ComponentRun, e: EntId) -> Vec<Option<u32>> {
     first
 }
 
-/// The view of `e` in `run`, the entity's cone: a cap anywhere in it makes the view
-/// incomplete, and the constraint verdicts (`verdicts`) come from their own cones.
-pub(crate) fn entity_view(
+/// The rows of `e` in `run`, which gathered them; into `faults`, each path to one that is none
+/// of the system.
+fn rows(
     model: &SemanticModel,
     run: &ComponentRun,
     e: EntId,
-    build_diags: &[Diag],
-    verdicts: Vec<StateDiag>,
-) -> EntityStateResult {
+    faults: &mut Vec<StateDiag>,
+) -> Vec<ReachablePattern> {
     let ts = &run.system;
     let decl = ts.entity(e);
-    let axes: Vec<StateAxis> = decl.columns.iter().map(|v| axis(ts, *v)).collect();
-    crate::shadow_assert!(
-        run.gathered_views(),
-        "a view is read off a run that gathered it"
-    );
     let view = &run.views[e.index()];
-    let mut diagnostics: Vec<StateDiag> = build_diags
-        .iter()
-        .filter(|d| d.entities.contains(&decl.key))
-        .map(|d| d.diag.clone())
-        .collect();
-    if axes.is_empty() {
-        // An entity with no state columns has one trivial pattern, as `states` reports it,
-        // and still the verdicts of the constraints it binds.
-        diagnostics.retain(|d| *d != StateDiag::NoCreationPath);
-        diagnostics.extend(verdicts);
-        return EntityStateResult {
-            entity_id: decl.id.clone(),
-            entity_label: decl.label.clone(),
-            axes,
-            patterns: vec![ReachablePattern {
-                pattern: StatePattern {
-                    values: BTreeMap::new(),
-                },
-                is_initial: true,
-                is_terminal: true,
-                provenance: Provenance::default(),
-                witness: None,
-            }],
-            truncated: false,
-            no_creation_path: false,
-            diagnostics,
-        };
-    }
     let via = view.via();
     let first = first_states(run, e);
-    // A witness whose path fails to replay or lift is left out, and the view says why: a
-    // fault of the tool (claim N16 of docs/theory/claims.md).
-    let mut faults = Vec::new();
-    let patterns: Vec<ReachablePattern> = (0..view.patterns.len())
+    (0..view.patterns.len())
         .map(|id| ReachablePattern {
             pattern: pattern(ts, e, &view.patterns[id]),
             is_initial: view.initial[id],
@@ -306,7 +273,58 @@ pub(crate) fn entity_view(
                 }
             }),
         })
+        .collect()
+}
+
+/// The view of `e` in `run`, the entity's cone: a cap anywhere in it makes the view
+/// incomplete, and the constraint verdicts (`verdicts`) come from their own cones.
+pub(crate) fn entity_view(
+    model: &SemanticModel,
+    run: &ComponentRun,
+    e: EntId,
+    build_diags: &[Diag],
+    verdicts: Vec<StateDiag>,
+    held: Option<HeldValues>,
+) -> EntityStateResult {
+    let ts = &run.system;
+    let decl = ts.entity(e);
+    let axes: Vec<StateAxis> = decl.columns.iter().map(|v| axis(ts, *v)).collect();
+    let mut diagnostics: Vec<StateDiag> = build_diags
+        .iter()
+        .filter(|d| d.entities.contains(&decl.key))
+        .map(|d| d.diag.clone())
         .collect();
+    if axes.is_empty() {
+        // An entity with no state columns has one trivial pattern, as `states` reports it,
+        // and still the verdicts of the constraints it binds.
+        diagnostics.retain(|d| *d != StateDiag::NoCreationPath);
+        diagnostics.extend(verdicts);
+        return EntityStateResult {
+            entity_id: decl.id.clone(),
+            entity_label: decl.label.clone(),
+            axes,
+            patterns: vec![ReachablePattern {
+                pattern: StatePattern {
+                    values: BTreeMap::new(),
+                },
+                is_initial: true,
+                is_terminal: true,
+                provenance: Provenance::default(),
+                witness: None,
+            }],
+            held,
+            truncated: false,
+            no_creation_path: false,
+            diagnostics,
+        };
+    }
+    // A witness whose path fails to replay or lift is left out, and the view says why: a
+    // fault of the tool (claim N16 of docs/theory/claims.md).
+    let mut faults = Vec::new();
+    let patterns = match run.gathered_views() {
+        true => rows(model, run, e, &mut faults),
+        false => Vec::new(),
+    };
     diagnostics.extend(faults);
     let caps = run.diags.iter().filter(|d| d.diag.stopped_why().is_some());
     for d in caps {
@@ -332,11 +350,7 @@ pub(crate) fn entity_view(
             if state_model.contains(&(var, domain.of_variant(i))) {
                 continue;
             }
-            let held = AbstractValue::Enum(variant.clone());
-            if !patterns
-                .iter()
-                .any(|p| p.pattern.values.get(&column) == Some(&held))
-            {
+            if held.as_ref().is_some_and(|h| !h.holds(&column, variant)) {
                 diagnostics.push(StateDiag::UnreachableEnumVariant {
                     column: column.clone(),
                     variant: variant.clone(),
@@ -350,7 +364,8 @@ pub(crate) fn entity_view(
         entity_label: decl.label.clone(),
         axes,
         patterns,
-        truncated: view.truncated || !run.complete,
+        held,
+        truncated: !run.complete,
         no_creation_path: decl.birth == Birth::PreExisting,
         diagnostics,
     }

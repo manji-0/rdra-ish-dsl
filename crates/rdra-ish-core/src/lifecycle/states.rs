@@ -263,7 +263,18 @@ impl StatesReport {
 /// cone. A `--buc` that drops use cases leaves the progress findings undecided; `--entity`
 /// does not, because each selected cone is exact.
 pub fn derive_states(model: &SemanticModel, scope: &Scope, caps: Caps) -> StatesReport {
-    derive_states_built(model, scope, Bounds::STATES, caps).0
+    derive_states_built(model, scope, Bounds::STATES, caps, Rows::Listed).0
+}
+
+/// Whether a derivation lists the rows each entity can hold. Listing them runs each entity's
+/// whole cone explicitly; without them it is decided as `verify` decides it, reduced and on the
+/// symbolic engine's set where that decides it, with the same findings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    /// Each view has its rows (`states`).
+    Listed,
+    /// No view has them (`check` and the generators).
+    Unread,
 }
 
 /// What a `check` run explores: the size of the system, and where the search stops.
@@ -280,9 +291,16 @@ impl CheckRun {
         caps: Caps::for_instances(1),
     };
 
-    /// The states of the whole model.
+    /// What the states of the whole model show, with no rows listed.
     pub fn derive(&self, model: &SemanticModel) -> StatesReport {
-        derive_states_built(model, &Scope::ALL, self.bounds.clone(), self.caps).0
+        derive_states_built(
+            model,
+            &Scope::ALL,
+            self.bounds.clone(),
+            self.caps,
+            Rows::Unread,
+        )
+        .0
     }
 }
 
@@ -292,8 +310,9 @@ pub fn derive_states_built(
     scope: &Scope,
     bounds: Bounds,
     caps: Caps,
+    rows: Rows,
 ) -> (StatesReport, TransitionSystem) {
-    let checked = derive_states_checked(model, scope, bounds, caps);
+    let checked = derive_states_checked(model, scope, bounds, caps, rows);
     (checked.report, checked.ts)
 }
 
@@ -333,9 +352,15 @@ pub fn derive_states_checked(
     scope: &Scope,
     bounds: Bounds,
     caps: Caps,
+    rows: Rows,
 ) -> Checked {
     let built = TransitionSystem::build(model, bounds.clone(), scope);
-    let mut run = built.ts.explore_targets(&built.selection.targets, caps);
+    let reads = caps.with_held();
+    let targets = &built.selection.targets;
+    let mut run = match rows {
+        Rows::Listed => built.ts.explore_targets(targets, reads),
+        Rows::Unread => (built.ts).explore_targets_reduced(targets, reads.without_views()),
+    };
     if !scope.bucs.is_empty() {
         run.defer_progress();
     }

@@ -886,7 +886,13 @@ fn a_state_that_lacks_two_bounds_gives_the_reason_only_where_none_lacks_one() {
     let bounds = Bounds::uniform(std::num::NonZeroU8::MIN, 1);
     let model = model_from(TWO_BOUNDS_LATER);
     let caps = Caps::for_instances(1);
-    let (report, _) = super::super::states::derive_states_built(&model, &Scope::ALL, bounds, caps);
+    let (report, _) = super::super::states::derive_states_built(
+        &model,
+        &Scope::ALL,
+        bounds,
+        caps,
+        super::super::Rows::Listed,
+    );
     let found: Vec<String> = (deadlocks(&report.diags).into_iter())
         .map(ToString::to_string)
         .collect();

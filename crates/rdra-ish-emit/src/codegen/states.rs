@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use rdra_ish_core::lifecycle::{AbstractValue, StatesReport};
+use rdra_ish_core::lifecycle::{AbstractValue, EntityStateResult, HeldValues, StatesReport};
 use rdra_ish_core::location::LocatedSpan;
 use rdra_ish_core::model::{
     CmpOpModel, CmpRhs, ColumnType, EffectValue, Entity, EntityCondition, EntityKey, RuleRef,
@@ -23,28 +23,15 @@ use rdra_ish_core::model::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The states an exploration of the whole model reached, per entity, as [`candidates`] reads
-/// them. An entity whose states a cap cut short is left out.
+/// What the rows an exploration of the whole model reached hold, per entity, as [`candidates`]
+/// reads it. An entity whose cone a cap cut short is left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Reached(Vec<ReachedRows>);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ReachedRows {
-    entity: String,
-    /// The values of the state columns of each reached row.
-    patterns: Vec<BTreeMap<String, AbstractValue>>,
-}
+pub struct Reached(Vec<(String, HeldValues)>);
 
 impl Reached {
     pub fn of(report: &StatesReport) -> Self {
-        let views = report.views.iter().filter(|v| !v.truncated);
-        let rows = views.map(|v| ReachedRows {
-            entity: v.entity_id.clone(),
-            patterns: (v.patterns.iter())
-                .map(|p| p.pattern.values.clone())
-                .collect(),
-        });
-        Reached(rows.collect())
+        let held = |v: &EntityStateResult| Some((v.entity_id.clone(), v.held.clone()?));
+        Reached(report.views.iter().filter_map(held).collect())
     }
 }
 
@@ -233,31 +220,22 @@ pub(super) fn tag_column<'m>(
 /// of the business or an accident of the model.
 pub(super) fn candidates(sums: &[super::ir::SumDecl], reached: &Reached) -> Vec<String> {
     let mut out = Vec::new();
-    for view in &reached.0 {
-        let Some(sum) = sums.iter().find(|s| s.entity == view.entity) else {
+    for (entity, held) in &reached.0 {
+        let Some(sum) = sums.iter().find(|s| s.entity == *entity) else {
             continue;
         };
         let tag = &sum.tag.wire;
         let mut found: Vec<(String, String, AbstractValue)> = Vec::new();
         let mut reached = 0usize;
         for variant in &sum.variants {
-            let patterns: Vec<_> = view
-                .patterns
-                .iter()
-                .filter(|p| {
-                    matches!(p.get(tag),
-                        Some(AbstractValue::Enum(v)) if v.eq_ignore_ascii_case(&variant.value.wire))
-                })
-                .collect();
-            if patterns.is_empty() {
+            let Some(rows) = held.rows_at(tag, &variant.value.wire) else {
                 continue;
-            }
+            };
             reached += 1;
             for field in variant.fields.iter().filter(|f| f.nullable) {
-                let values: Vec<_> = patterns.iter().map(|p| p.get(&field.wire)).collect();
-                let all = |want: &AbstractValue| values.iter().all(|v| *v == Some(want));
                 for want in [AbstractValue::Present, AbstractValue::Null] {
-                    if all(&want) {
+                    let mut values = rows.get(&field.wire).into_iter().flatten();
+                    if values.next() == Some(&want) && values.next().is_none() {
                         found.push((variant.value.wire.clone(), field.wire.clone(), want));
                     }
                 }

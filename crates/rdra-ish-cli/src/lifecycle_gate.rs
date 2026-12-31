@@ -16,7 +16,7 @@
 
 use std::sync::OnceLock;
 
-use rdra_ish_core::lifecycle::{derive_states_built, CheckRun, Scope, Severity};
+use rdra_ish_core::lifecycle::{derive_states_built, CheckRun, Rows, Scope, Severity};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::{EmitError, Emitter, Explored, StatesEmitter, View};
 
@@ -93,6 +93,7 @@ impl<'a> Lifecycle<'a> {
                 &Scope::ALL,
                 self.run.bounds.clone(),
                 self.run.caps,
+                Rows::Unread,
             );
             let mut errors = findings_of(self.program, self.model, &report, &ts).findings;
             errors.retain(|f| f.severity == Severity::Error);

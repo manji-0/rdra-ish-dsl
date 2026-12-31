@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::cone::load;
 use super::*;
 use crate::lifecycle::symbolic::COUNT_AFTER;
-use crate::lifecycle::{derive_states_checked, CheckOutcome, UndecidedWhy};
+use crate::lifecycle::{derive_states_checked, CheckOutcome, Rows, UndecidedWhy};
 
 const UNMET: &str = "samples/formal-verification/can_reach_unmet.rdra";
 
@@ -63,7 +63,7 @@ invariant(Order).when(status == draft).then(paid_at == none).label("下書きに
 "#,
     );
     let outcomes = |caps: Caps| -> Vec<CheckOutcome> {
-        derive_states_checked(&model, &Scope::ALL, Bounds::STATES, caps)
+        derive_states_checked(&model, &Scope::ALL, Bounds::STATES, caps, Rows::Listed)
             .checks
             .iter()
             .map(|c| c.outcome)

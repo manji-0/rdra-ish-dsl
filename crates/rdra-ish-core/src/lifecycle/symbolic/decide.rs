@@ -27,6 +27,7 @@ use crate::lifecycle::explore::{Broken, Caps, Checks, PropertyVerdict};
 use crate::lifecycle::findings::{
     ActionRuns, ArmTaken, Progress, StateModelFindings, Taken, ValueWitness, Witness,
 };
+use crate::lifecycle::held::HeldValues;
 use crate::lifecycle::types::{ActId, EntId};
 use crate::lifecycle::TransitionSystem;
 
@@ -36,8 +37,8 @@ use super::learn::{reach_among, Budget, GaveUp, Order, Reached};
 use super::property::PropertyRead;
 use super::reach::{unreached, Unreached};
 use super::read::{
-    afters, arms, invariants, runs, vacuous, witnesses, AssertBroken, Reader, RuleBroken, Stop,
-    View,
+    afters, arms, held, invariants, runs, vacuous, witnesses, AssertBroken, Reader, RuleBroken,
+    Stop, View,
 };
 use super::witness::path_with;
 
@@ -149,7 +150,8 @@ pub(crate) struct Decided {
     /// which in an explicit run is the order found.
     pub(crate) diags: Vec<Diag>,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
-    pub(crate) entities: Vec<(EntId, StateModelFindings)>,
+    /// With the values its rows hold, under `Caps::held`.
+    pub(crate) entities: Vec<(EntId, StateModelFindings, Option<HeldValues>)>,
     /// Each vacuous rule or assert target, an id of `whole`, with its `VacuousRule`.
     pub(crate) vacuous: Vec<(Target, Diag)>,
     /// Each violated `can_reach` target, an id of `whole`, with its violation.
@@ -190,7 +192,7 @@ impl Decided {
     /// The findings the engine traced: violations and deadlocks.
     fn traced(&self) -> usize {
         let stuck = (self.entities.iter())
-            .flat_map(|(_, f)| &f.deadlocks)
+            .flat_map(|(_, f, _)| &f.deadlocks)
             .filter(|d| matches!(d.progress, Progress::Stuck { .. }))
             .count();
         let property = (self.property.iter())
@@ -207,6 +209,8 @@ struct EntityReads {
     runs: Option<Vec<ActionRuns>>,
     arms: Option<Vec<ArmTaken>>,
     deadlocks: Option<Vec<crate::lifecycle::findings::ValueProgress>>,
+    /// Read under `Caps::held` alone.
+    held: Option<HeldValues>,
     /// Per value of `deadlocks`, where the deadlock traced is (`deadlock::deadlocks_at`).
     #[cfg_attr(not(feature = "shadow"), allow(dead_code))]
     stuck_at: Vec<StuckAt>,
@@ -557,7 +561,7 @@ fn decide_in(
                 deadlocks: r.deadlocks.expect("read"),
                 arms: r.arms.expect("read"),
             };
-            (e, findings)
+            (e, findings, r.held)
         })
         .collect();
     Ok(Decided {
@@ -792,6 +796,15 @@ fn read(
             }
             out.entities[i].2.arms = got;
         }
+        for (i, &e) in locals.iter().enumerate().filter(|_| caps.held) {
+            if out.done(all) {
+                break;
+            }
+            match held(&v, e) {
+                Ok(got) => out.entities[i].2.held = Some(got),
+                Err(_) => out.wide = true,
+            }
+        }
         // The vacuity of each rule and assert target, read on its own cells.
         for (k, t) in targets.iter().enumerate() {
             if out.done(all) {
@@ -1007,6 +1020,15 @@ fn twin(
             if found { "a finding" } else { "none" },
             if explicit { "one" } else { "none" },
         );
+    }
+    for (_, local, r) in verdicts.entities.iter().filter(|_| run.complete) {
+        if let Some(held) = &r.held {
+            assert!(
+                *held == sys.held_values(*local, &run),
+                "shadow: symbolic::decide: the values the rows of entity {local:?} hold on the cone over {:?} are not explicit BFS's",
+                names(),
+            );
+        }
     }
     if verdicts.traced && run.complete && !verdicts.wide && !verdicts.lost {
         traced_twin(sys, &run, verdicts, &explicit);

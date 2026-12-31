@@ -135,6 +135,9 @@ pub struct Caps {
     /// `entity_view` reads: `check`, `states` and the emitters, on an entity's cone. A run
     /// that gathers none has no pattern to count, so `patterns` does not stop it (#251).
     pub views: bool,
+    /// Read the values each entity target's rows hold (`HeldValues`) off its cone: `check`,
+    /// `states` and the generators do, `verify` does not.
+    pub held: bool,
     /// A reduction keeps its TLA+ tables (`Reduction::tla_cells`) under `TLA_CELL_BUDGET`,
     /// past which it is built without inputs or not at all: on for every system TLC gets
     /// (`export`, `verify -o` and `--with-tlc`), off for a `verify` that writes no module,
@@ -204,6 +207,7 @@ impl Caps {
             deadline: None,
             stop_when_all_violated: false,
             views: true,
+            held: false,
             cell_budget: true,
             class_cut: ClassCut::Off,
             work: None,
@@ -253,6 +257,11 @@ impl Caps {
             views: false,
             ..self
         }
+    }
+
+    /// These caps, for a run whose caller reads the values of each entity's columns (`held`).
+    pub const fn with_held(self) -> Self {
+        Caps { held: true, ..self }
     }
 
     /// These caps, with a run stopped once every invariant and after-assert has failed.

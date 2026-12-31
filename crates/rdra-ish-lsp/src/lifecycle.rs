@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rdra_ish_core::lifecycle::{
-    derive_states_checked, Bounds, Caps, CheckOutcome, Scope, Site, StateDiag, Subject,
+    derive_states_checked, Bounds, Caps, CheckOutcome, Rows, Scope, Site, StateDiag, Subject,
     TransitionSystem, Undecided,
 };
 use rdra_ish_core::location::LocatedSpan;
@@ -163,8 +163,15 @@ impl RuleLens {
 /// finds.
 pub fn check(analysis: &WorkspaceAnalysis, bounds: &Bounds, settings: &Settings) -> Findings {
     let caps = settings.caps(bounds);
-    let checked =
-        one_at_a_time(|| derive_states_checked(&analysis.model, &Scope::ALL, bounds.clone(), caps));
+    let checked = one_at_a_time(|| {
+        derive_states_checked(
+            &analysis.model,
+            &Scope::ALL,
+            bounds.clone(),
+            caps,
+            Rows::Unread,
+        )
+    });
     let source = format!("rdra-ish check ({})", rows(bounds));
     let place = Placer {
         analysis,

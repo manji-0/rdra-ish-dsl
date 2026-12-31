@@ -24,6 +24,7 @@ use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, TakesArm, ValueWitness};
+use crate::lifecycle::held::{HeldColumns, HeldValues, Seeing};
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
@@ -416,6 +417,34 @@ pub(super) fn witnesses(v: &View, e: EntId) -> Result<Vec<ValueWitness>, Stop> {
         cells_of(ts, var, &mut cells);
     }
     Ok(ts.witnesses(e, &targets, &*v.stored(&cells)?, true))
+}
+
+/// The values the rows of `e` hold on R (`TransitionSystem::held_values`): a projection per
+/// slot, enum column and nullable column.
+pub(super) fn held(v: &View, e: EntId) -> Result<HeldValues, Stop> {
+    let ts = v.ts;
+    let columns = HeldColumns::of(ts, e);
+    let mut seeing = Seeing::new(ts, &columns);
+    for slot in 0..ts.slots(e) {
+        let cell = |var: VarId| ts.offset(var) + slot;
+        let exists = cell(ts.entity(e).exists);
+        for (i, &column) in columns.enums.iter().enumerate() {
+            for s in v.states(&[exists, cell(column)])?.iter() {
+                if s.is_present(ts, e, slot) {
+                    seeing.value(i, s.get(ts, column, slot));
+                }
+            }
+            for (j, &nullable) in columns.nullable.iter().enumerate() {
+                for s in v.states(&[exists, cell(column), cell(nullable)])?.iter() {
+                    if s.is_present(ts, e, slot) {
+                        let at = seeing.value(i, s.get(ts, column, slot));
+                        at[j].insert(s.get(ts, nullable, slot));
+                    }
+                }
+            }
+        }
+    }
+    Ok(seeing.done())
 }
 
 /// `state_model_findings`' runs of `e` on R: an action that never runs is a finding.

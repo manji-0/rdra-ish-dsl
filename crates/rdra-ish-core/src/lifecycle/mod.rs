@@ -20,6 +20,7 @@ mod expr;
 mod findings;
 mod guards;
 mod havoc;
+mod held;
 mod lasso;
 mod live;
 mod narrow;
@@ -73,6 +74,7 @@ pub use findings::{
 };
 pub use guards::{GuardDeps, GuardKind, GuardSubject};
 pub use havoc::{HavocCut, HavocGroup, HavocSplit};
+pub use held::HeldValues;
 pub use lasso::{Fairness, LassoReplay, Loop, Unfair};
 pub use live::{LiveHolds, LiveRun, OnSet};
 pub use patterns::{CallCone, CallCones, CallEdge, CallRules, Walk, WalkFault, WalkStep};
@@ -88,7 +90,7 @@ pub use screen::{
 pub use select::{NotChecked, Scope, Selection, UnknownId, Without};
 pub use states::{
     derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome, CheckRun,
-    CheckVerdict, Checked, FindingTally, StatesReport,
+    CheckVerdict, Checked, FindingTally, Rows, StatesReport,
 };
 pub use targets::{
     guard_capped, Alone, Capped, ConeRun, Recheck, SafetyDecided, Subject, Tally,

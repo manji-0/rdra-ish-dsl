@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use rdra_ish_core::lifecycle::{
-    derive_screen_states, derive_states_built, has_errors, Bounds, BoundsLine, Caps, Scope,
+    derive_screen_states, derive_states_built, has_errors, Bounds, BoundsLine, Caps, Rows, Scope,
     Severity, Site, TransitionSystem, UnknownId,
 };
 use rdra_ish_core::{fingerprint, format_location, ResolvedProgram, SemanticModel};
@@ -43,7 +43,7 @@ pub fn run_states(
     let locate = |site: &Site| format_location(&program, site.span.as_ref()?);
 
     // Exit on structured severity (not string scan) so csv and json also fail-closed.
-    let (report, ts) = derive_states_built(&model, &scope, bounds, caps);
+    let (report, ts) = derive_states_built(&model, &scope, bounds, caps, Rows::Listed);
     eprintln!("{}", report.bounds_line(&model));
     for d in report.unattributed() {
         eprintln!("{}", Finding::new(d, &[], state_diag_message(d)));

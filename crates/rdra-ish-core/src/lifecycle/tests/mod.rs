@@ -33,6 +33,7 @@ mod arm_guards;
 mod bare_values;
 mod budget;
 mod certify;
+mod check_as_states;
 mod checks;
 mod choice;
 mod choice_guards;
@@ -171,7 +172,7 @@ impl Derived {
 
 pub(super) fn derive_scoped(model: &SemanticModel, bounds: Bounds, scope: &Scope) -> Derived {
     let caps = Caps::new(Caps::for_instances(1).patterns, 100_000);
-    let (report, _) = super::derive_states_built(model, scope, bounds, caps);
+    let (report, _) = super::derive_states_built(model, scope, bounds, caps, super::Rows::Listed);
     Derived {
         views: report.views,
         diags: report.diags,

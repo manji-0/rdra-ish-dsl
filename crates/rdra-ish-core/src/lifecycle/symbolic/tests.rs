@@ -908,7 +908,7 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
             let caps = caps.without_views();
             match super::decide(&ts, &run.system, caps, run.checks(), &[*t], true) {
                 Ok(d) => {
-                    let (_, f) = &d.entities[0];
+                    let (_, f, _) = &d.entities[0];
                     let at = |f: &crate::lifecycle::findings::StateModelFindings| {
                         (f.witnesses.iter())
                             .map(|w| (w.var, w.value, matches!(w.witness, Witness::At(_))))
