@@ -2543,9 +2543,8 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
 /// `verify` prints: with the engine on, as by default, a model that passes and models with
 /// findings print what they print with it off (`RDRA_ISH_SYMBOLIC=0`), to the byte, and exit
 /// alike; off, the engine prints no line, so the opt-out leaves every cone to explicit BFS. The
-/// engine decides every cone but deadlock's from its set, with no BFS, one a later pass reads
-/// included; every check of deadlock's cone fails, so it runs explicitly, which stops there. A
-/// finding the engine traces may print another trace (docs/design/symbolic-engine.md, stage 4),
+/// engine decides every cone from its set, with no BFS, one a later pass reads and one with a
+/// use case that never runs included. A finding the engine traces may print another trace (docs/design/symbolic-engine.md, stage 4),
 /// which these models do not reach. The last two models have two plain cones and two reduced
 /// cones, whose class a T step and the class moves move.
 #[test]
@@ -2554,7 +2553,7 @@ fn the_symbolic_engine_changes_nothing_verify_prints() {
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
     for (name, decided) in [
         ("samples/formal-verification/counting_rules.rdra", 2),
-        ("samples/formal-verification/deadlock.rdra", 0),
+        ("samples/formal-verification/deadlock.rdra", 1),
         ("samples/formal-verification/min_card_unmet.rdra", 2),
         (
             "crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra",

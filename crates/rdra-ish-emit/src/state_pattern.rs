@@ -175,6 +175,7 @@ fn diag_message(d: &StateDiag, entity: &str) -> String {
         StateDiag::NoCreationPath => {
             "no creates(...) found; seeded from column defaults".to_string()
         }
+        StateDiag::RowsCut { .. } => d.to_string(),
         StateDiag::PatternCapReached { cap, bound } => {
             format!(
                 "pattern cap reached: {} patterns generated, theoretical bound is {} (constraints on truncated set are not sound)",

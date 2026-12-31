@@ -43,7 +43,8 @@ Terms used below:
 - `idx(s)` is the number of state `s`; **BFS order** is the order of `idx`.
 - A run is **complete** when no cap stopped it (`ComponentRun::complete`), else
   **stopped**. Stops: the state cap, the memory limit, the time budget, the pattern cap
-  (views, and the screen projection of `states --screen`, `TransitionSystem::run_projecting`), and, for a safety cone run with `Caps::until_all_violated`, the point where
+  (the rows `states` lists, whose findings then come from runs that list none,
+  `states.rs::derive_states_checked`; and the screen projection of `states --screen`, `TransitionSystem::run_projecting`), and, for a safety cone run with `Caps::until_all_violated`, the point where
   every check it evaluates has failed.
 - `expanded(G)` is `|S_G|` on a complete graph and, on a stopped one, the source of the last
   recorded edge (`ComponentRun::expanded`). States below it had every move recorded.
@@ -651,7 +652,8 @@ condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 `unchanged`, the second condition of a `precedes`, the one that must be preceded). For `always`, `eventually`
 and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
 `unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
-(`targets.rs::TransitionSystem::vacuous_property`); `verify` makes that run for every `stable`,
+(`targets.rs::TransitionSystem::vacuous_property`), on the symbolic engine's set where it makes
+one; under `check` and `states` a cone that stops leaves the premise undecided, and they say so; `verify` makes that run for every `stable`,
 `unchanged` and `precedes` and prints its warning only when the property holds
 (`cli/src/verify/bfs.rs::explored_properties`). It changes no verdict.
 
@@ -738,12 +740,13 @@ its count to explicit BFS's, in a `shadow` build, on every cone the engine decid
 count passes `MOST_STATES` (4,294,967,295, the most states one explicit run numbers), within
 `--max-states`, is decided from the set and prints its count in full; it has no twin.
 
-**N22 (the readers).** The engine decides `verify`'s entity cones, and the cones of rules and
+**N22 (the readers).** The engine decides the entity cones of `verify` and `check`, and the cones of rules and
 assertions alone of `check`, `states`, the guard mutants and the escalation, at any count, and the cones
 named below only past `MOST_STATES` states or as said there. A cone it decides prints what a complete explicit
 run of it would print: `ok` on each invariant and `after` assertion, no deadlock (N14), none of the
 findings of the readers (the error `NoWitness` and the warnings `NeverRuns`, `ArmNeverTaken`,
-`ValueNeverChosen`, `VacuousRule`), and its count. The engine prints no counterexample and no
+`ValueNeverChosen`, `VacuousRule`), the values the rows of an entity hold where `check` asks for
+them (`HeldValues`), and its count. The engine prints no counterexample and no
 finding.
 
 *Proof sketch.* Each reader runs its own code on the distinct projections of `R` onto the
@@ -762,8 +765,10 @@ writes, so the cells outside that projection change nothing the reader reads. Th
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`), computed
 by saturation and held to the plain iteration by the `symbolic_stuck` twin. A
 state no state holds, an arm never taken and a vacuous check are read whole on the set and
-printed; an action that never runs sends the cone to explicit BFS
-(`symbolic/decide.rs::Fallback`). A
+printed, and so is an action that never runs: why is what the scan of its checks over every
+reachable state gives (`explore/scan.rs::TransitionSystem::scan_guards`), and the scan reads of a
+state only the cells a step of the action reads and collects a union over the states, so it gives
+the same on the distinct projections of `R` onto those cells. A
 violated rule or assert and a deadlock the engine prints with a trace it found on `R`
 (`symbolic/witness.rs`): a path from an initial state built of moves of the move generator,
 which replays through the step relation and lifts before it prints, as an explicit run's does
@@ -787,7 +792,7 @@ with the engine on to the output with it off, byte for byte; `symbolic_traces` h
 traced finding to explicit BFS's (the same check, the same deadlock's exits at the trace's last
 state, and a trace no shorter than explicit BFS's).
 
-The cones the engine leaves to explicit BFS: a run that gathers entity views (the entity cones of `check` and
+The cones the engine leaves to explicit BFS: a run that lists an entity's rows (the entity cones of
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
 projection past the memory pool (or past 2^20 rows, `ROW_CAP`, in a run with no pool) or diagram past the most nodes its
 numbers name, a reduced cone whose

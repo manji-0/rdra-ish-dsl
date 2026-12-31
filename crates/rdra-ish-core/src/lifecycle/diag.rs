@@ -232,7 +232,10 @@ pub enum StateDiag {
         child: String,
         site: Site,
     },
-    /// The entity's view exceeded the pattern cap; the component's exploration stopped.
+    /// The list of an entity's rows ends after `listed` of them, at `--max-patterns` or another
+    /// cap. What the model is found to do does not rest on the list, so nothing else is cut.
+    RowsCut { listed: usize, bound: usize },
+    /// A screen's patterns exceeded the pattern cap; its exploration stopped.
     PatternCapReached { cap: usize, bound: usize },
     /// The component's joint state count exceeded the cap; exploration stopped. `growth`
     /// names what the reached states vary in.
@@ -783,6 +786,7 @@ impl StateDiag {
             StateDiag::MinCardNeedsCreate { usecase, child, .. } => {
                 with("MinCardNeedsCreate", &[usecase, child])
             }
+            StateDiag::RowsCut { .. } => with("RowsCut", &[]),
             StateDiag::PatternCapReached { .. } => with("PatternCapReached", &[]),
             StateDiag::StateCapReached { .. } => with("StateCapReached", &[]),
             StateDiag::MemoryCapReached { .. } => with("MemoryCapReached", &[]),
@@ -978,6 +982,7 @@ impl StateDiag {
             }
             StateDiag::UnreachableEnumVariant { .. }
             | StateDiag::NoCreationPath
+            | StateDiag::RowsCut { .. }
             | StateDiag::PatternCapReached { .. }
             | StateDiag::StateCapReached { .. }
             | StateDiag::MemoryCapReached { .. }
@@ -1042,6 +1047,7 @@ impl StateDiag {
             | StateDiag::ClockTooShort { .. }
             | StateDiag::MovedDateOrderOnly { .. }
             | StateDiag::RangeNotExplored { .. }
+            | StateDiag::RowsCut { .. }
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
             StateDiag::UnsupportedMany { .. }
             | StateDiag::ConflictingEffects { .. }
@@ -1228,6 +1234,10 @@ impl fmt::Display for StateDiag {
             StateDiag::MinCardNeedsCreate { usecase, child, .. } => write!(
                 f,
                 "{usecase} creates this entity without a {child} in the same transaction; its minimum-children invariant fails after {usecase} unless the use case also creates a {child}"
+            ),
+            StateDiag::RowsCut { listed, bound } => write!(
+                f,
+                "the list of rows ends after {listed} of at most {bound}; raise --max-patterns to list more"
             ),
             StateDiag::PatternCapReached { cap, bound } => {
                 write!(

@@ -1526,11 +1526,10 @@ fn actor_scope_decides_the_deadlock_another_actor_hides() {
 
 const GADGET: &str = "crates/rdra-ish-cli/tests/fixtures/caps/gadget.rdra";
 
-/// Two instances of `Gadget` pass the 256 patterns the cap was at one instance; the default
-/// pattern cap follows `--instance-count`, so the run completes, and a cap given on the command
-/// line still decides. `check` has no state cap unless `--max-states` gives one.
+/// Two instances of `Gadget` have more than 256 rows. `check` lists none, so a pattern cap stops
+/// nothing of it, and `states` says the same of the model with its list cut. `check` has no state cap unless `--max-states` gives one.
 #[test]
-fn check_defaults_to_a_pattern_cap_that_follows_the_instance_count_and_no_state_cap() {
+fn a_pattern_cap_cuts_the_list_of_rows_and_check_has_no_state_cap() {
     let run_at = |extra: &[&str]| {
         let mut args = vec!["check", GADGET, "--instance-count", "2"];
         args.extend_from_slice(extra);
@@ -1549,11 +1548,30 @@ fn check_defaults_to_a_pattern_cap_that_follows_the_instance_count_and_no_state_
     );
     assert!(!stderr.contains("CapReached"), "{stderr}");
 
-    let (code, stderr) = run_at(&["--max-patterns", "256"]);
-    assert_eq!(code, Some(1), "{stderr}");
+    let (code, capped) = run_at(&["--max-patterns", "256"]);
+    assert_eq!(code, Some(0), "{capped}");
+    assert_eq!(capped, stderr);
+
+    // `states` lists the rows: past the cap the list ends, with a warning, and the rest is said.
+    let listed = run(&[
+        "states",
+        GADGET,
+        "--instance-count",
+        "2",
+        "--max-patterns",
+        "256",
+    ]);
+    let stderr = String::from_utf8_lossy(&listed.stderr);
+    let stdout = String::from_utf8_lossy(&listed.stdout);
+    assert_eq!(listed.status.code(), Some(0), "{stderr}");
     assert!(
-        stderr.contains("error[PatternCapReached_Gadget]"),
-        "{stderr}"
+        stdout.contains("the list of rows ends after 256 of at most "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("(truncated)"), "{stdout}");
+    assert!(
+        stdout.contains("Gadget_e") || stdout.contains("'e"),
+        "{stdout}"
     );
 
     let (code, stderr) = run_at(&["--max-states", "1000"]);

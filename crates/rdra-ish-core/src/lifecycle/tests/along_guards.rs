@@ -237,7 +237,7 @@ fn verify_diags(model: &SemanticModel) -> Vec<StateDiag> {
         &built.selection.targets,
         Caps::new(Caps::for_instances(1).patterns, 1_000_000),
     );
-    let views = run.entity_views(&built.ts, model, &built.diags);
+    let views = run.entity_views(&built.ts, model, &built.diags, Some(&run));
     built
         .diags
         .iter()

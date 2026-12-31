@@ -157,7 +157,7 @@ sets(Use, Ticket.used == true)
     // (a,a) + (f,a) (t,a) + (f,f) (t,f) (f,t) (t,t) = 7
     assert_eq!(run.states.len(), 7);
     let cones = built.ts.explore_targets(&built.selection.targets, caps);
-    let views = cones.entity_views(&built.ts, &model, &built.diags);
+    let views = cones.entity_views(&built.ts, &model, &built.diags, Some(&cones));
     assert_eq!(views[0].patterns.len(), 2);
 }
 

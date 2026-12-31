@@ -115,7 +115,7 @@ pub struct EntityStateResult {
     pub entity_label: String,
     pub axes: Vec<StateAxis>,
     /// Discovery order.
-    /// None from a run that gathers no rows, as `check`'s (`Caps::views`).
+    /// None where they were not asked for, as by `check` (`Rows::Unread`).
     pub patterns: Vec<ReachablePattern>,
     /// The values its rows hold, from a run that reached every state.
     pub held: Option<HeldValues>,
@@ -276,7 +276,8 @@ fn rows(
         .collect()
 }
 
-/// The view of `e` in `run`, the entity's cone: a cap anywhere in it makes the view
+/// The view of `e` in `run`, the entity's cone, with the rows of `listed`, a run of the same
+/// cone that gathered them: a cap anywhere in it makes the view
 /// incomplete, and the constraint verdicts (`verdicts`) come from their own cones.
 pub(crate) fn entity_view(
     model: &SemanticModel,
@@ -285,6 +286,7 @@ pub(crate) fn entity_view(
     build_diags: &[Diag],
     verdicts: Vec<StateDiag>,
     held: Option<HeldValues>,
+    listed: Option<&ComponentRun>,
 ) -> EntityStateResult {
     let ts = &run.system;
     let decl = ts.entity(e);
@@ -321,11 +323,19 @@ pub(crate) fn entity_view(
     // A witness whose path fails to replay or lift is left out, and the view says why: a
     // fault of the tool (claim N16 of docs/theory/claims.md).
     let mut faults = Vec::new();
-    let patterns = match run.gathered_views() {
-        true => rows(model, run, e, &mut faults),
-        false => Vec::new(),
-    };
+    let patterns = listed.map_or(Vec::new(), |listed| {
+        let own = listed.system.local_entity(decl.key);
+        rows(model, listed, own, &mut faults)
+    });
     diagnostics.extend(faults);
+    // The run that decided the findings may have reached every state where the list stopped.
+    let cut = listed.is_some_and(|listed| !listed.complete);
+    if cut && run.complete {
+        diagnostics.push(StateDiag::RowsCut {
+            listed: patterns.len(),
+            bound: pattern_bound(ts, e),
+        });
+    }
     let caps = run.diags.iter().filter(|d| d.diag.stopped_why().is_some());
     for d in caps {
         if !diagnostics.contains(&d.diag) {
@@ -365,7 +375,7 @@ pub(crate) fn entity_view(
         axes,
         patterns,
         held,
-        truncated: !run.complete,
+        truncated: cut || !run.complete,
         no_creation_path: decl.birth == Birth::PreExisting,
         diagnostics,
     }

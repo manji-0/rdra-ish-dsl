@@ -54,7 +54,7 @@ Leave out `## Refutation` when no second agent ran ([refute.md](./refute.md)).
 - Give the `bounds:` line a lifecycle result holds under. If `check` printed no
   `Witness_*`, `Deadlock_*`, or `Runs_*`, say so.
 - Report everything under `not checked:` as not checked, never as passed.
-- When a cap stopped a cone (`PatternCapReached`, `StateCapReached`), say so, name the
+- When a cap stopped a cone (`StateCapReached`), say so, name the
   columns and use cases the message lists as growing the cone, and narrow (`--entity`,
   `--buc`) before raising the cap. A run that ends with `memory limit <size> reached`
   decided nothing: narrow it, or raise or drop `--memory`.

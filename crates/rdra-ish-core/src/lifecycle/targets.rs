@@ -692,6 +692,8 @@ pub enum Subject {
     },
     /// Whether a `can_reach` property holds.
     Reach { name: String },
+    /// Whether some reachable state meets the premise of a temporal property.
+    Premise { name: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -749,6 +751,10 @@ impl fmt::Display for Undecided {
                 "whether some {entity} can get stuck at {column} = {value} is not decided: "
             )?,
             Subject::Reach { name } => write!(f, "can_reach {name} is not decided: ")?,
+            Subject::Premise { name } => write!(
+                f,
+                "whether the premise of {name} is ever met is not decided: "
+            )?,
         }
         let cone = self.cone.as_deref().unwrap_or("its");
         match self.why {
@@ -1820,21 +1826,41 @@ impl TransitionSystem {
         })
     }
 
-    /// The `VacuousRule` of each temporal property, each on its own cone explored under
-    /// `caps`: no reachable state has the rows the property ranges over, or the trigger of
-    /// its `leads_to` holds for none. A cone a cap stops reports nothing. BFS evaluates no
-    /// temporal formula, so a property that is violated may be reported too.
-    pub fn vacuous_properties(&self, caps: Caps) -> Vec<Diag> {
+    /// The `VacuousRule` of each temporal property, each on its own cone under `caps`: no
+    /// reachable state has the rows the property ranges over, or the trigger of its `leads_to`
+    /// holds for none; and each property whose cone stopped first. No temporal formula is
+    /// evaluated, so a property that is violated may be reported too.
+    pub fn vacuous_properties(&self, caps: Caps) -> (Vec<Diag>, Vec<Undecided>) {
         let all = (0..self.properties.len()).collect();
         let found = in_parallel(all, jobs(), |i| self.vacuous_property(i, caps));
-        found.into_iter().flatten().collect()
+        let (mut vacuous, mut undecided) = (Vec::new(), Vec::new());
+        for found in found {
+            match found {
+                Ok(diag) => vacuous.extend(diag),
+                Err(open) => undecided.push(*open),
+            }
+        }
+        (vacuous, undecided)
     }
 
-    /// The `VacuousRule` of property `i` on its own cone, explored under `caps`.
-    pub fn vacuous_property(&self, i: usize, caps: Caps) -> Option<Diag> {
+    /// The `VacuousRule` of property `i` on its own cone under `caps`, or why a stopped run of
+    /// the cone does not say.
+    pub fn vacuous_property(&self, i: usize, caps: Caps) -> Result<Option<Diag>, Box<Undecided>> {
         let cone = self.property_cone(i);
-        let run = self.restrict_to(&cone.vars, &cone.keep).run(caps);
-        self.property_vacuity(i, &run)
+        let name = &self.properties[i].name;
+        let system = self.restrict_to(&cone.vars, &cone.keep);
+        let local = (system.properties.iter()).position(|p| p.name == *name);
+        let run = system.run_live(caps.without_views());
+        let stopped = run.explicit().filter(|run| !run.complete);
+        if let Some(why) = stopped.and_then(undecided_at) {
+            return Err(Box::new(Undecided {
+                subject: Subject::Premise { name: name.clone() },
+                cone: Some(name.clone()),
+                why,
+            }));
+        }
+        let local = local.expect("a property is in its own cone");
+        Ok(run.property_vacuity(self, i, local))
     }
 
     /// The premise of `p`, a property of this system, that no state of `run`, its run, meets;
@@ -2059,6 +2085,12 @@ impl TransitionSystem {
 }
 
 impl TargetExploration {
+    /// Whether the pattern cap stopped a cone, so that lists of rows end early.
+    pub(super) fn rows_cut(&self) -> bool {
+        let mut diags = self.cones.iter().flat_map(|c| &c.run.diags);
+        diags.any(|d| matches!(d.diag, StateDiag::PatternCapReached { .. }))
+    }
+
     pub fn cone_of(&self, target: Target) -> &ConeRun {
         let at = self
             .targets
@@ -2159,12 +2191,14 @@ impl TargetExploration {
     }
 
     /// The views of the explored entity targets, sorted by entity id, each from the entity's
-    /// cone. A view has its rows only where the run gathered them (`Caps::views`).
+    /// cone. `listing`, whose run gathered them (`Caps::views`), gives each its rows: this
+    /// exploration itself, or another of the same targets where a cap cut the lists.
     pub fn entity_views(
         &self,
         ts: &TransitionSystem,
         model: &SemanticModel,
         build_diags: &[Diag],
+        listing: Option<&TargetExploration>,
     ) -> Vec<EntityStateResult> {
         let mut out: Vec<EntityStateResult> = (0..ts.entities().len())
             .filter(|i| {
@@ -2189,7 +2223,9 @@ impl TargetExploration {
                         acc
                     });
                 let held = self.held.get(&EntId::at(i)).cloned();
-                let mut view = entity_view(model, run, local, build_diags, verdicts, held);
+                let listed = listing.map(|l| l.cone_of(Target::Entity(EntId::at(i))));
+                let listed = listed.map(|cone| &*cone.run);
+                let mut view = entity_view(model, run, local, build_diags, verdicts, held, listed);
                 for trace in view.patterns.iter_mut().filter_map(|p| p.witness.as_mut()) {
                     ts.annotate(&cone.cone, trace);
                 }

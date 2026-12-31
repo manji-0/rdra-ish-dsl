@@ -271,7 +271,8 @@ pub fn derive_states(model: &SemanticModel, scope: &Scope, caps: Caps) -> States
 /// symbolic engine's set where that decides it, with the same findings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rows {
-    /// Each view has its rows (`states`).
+    /// Each view has its rows (`states`). Where the pattern cap ends a list, the findings are
+    /// those of `Unread`.
     Listed,
     /// No view has them (`check` and the generators).
     Unread,
@@ -357,14 +358,20 @@ pub fn derive_states_checked(
     let built = TransitionSystem::build(model, bounds.clone(), scope);
     let reads = caps.with_held();
     let targets = &built.selection.targets;
-    let mut run = match rows {
-        Rows::Listed => built.ts.explore_targets(targets, reads),
-        Rows::Unread => (built.ts).explore_targets_reduced(targets, reads.without_views()),
+    // A list of rows a cap cut says nothing of the model: it is then decided as without one.
+    let listing = (rows == Rows::Listed).then(|| built.ts.explore_targets(targets, reads));
+    let decide = || (built.ts).explore_targets_reduced(targets, reads.without_views());
+    let mut decided = match &listing {
+        Some(listing) if !listing.rows_cut() => None,
+        _ => Some(decide()),
     };
+    let mut listing = listing;
+    let run = (decided.as_mut().or(listing.as_mut())).expect("listed or decided");
     if !scope.bucs.is_empty() {
         run.defer_progress();
     }
-    let views = run.entity_views(&built.ts, model, &built.diags);
+    let run = (decided.as_ref().or(listing.as_ref())).expect("listed or decided");
+    let views = run.entity_views(&built.ts, model, &built.diags, listing.as_ref());
     let mut diags = built.diags;
     for d in run.verdicts() {
         if !diags.contains(d) {
@@ -373,8 +380,11 @@ pub fn derive_states_checked(
     }
     // BFS evaluates no temporal formula, but it can say that one holds vacuously. A scope
     // drops use cases or cones a property may need, so only the whole model is asked.
+    let mut undecided = run.undecided().to_vec();
     if scope.is_whole() {
-        diags.extend(built.ts.vacuous_properties(caps));
+        let (vacuous, open) = built.ts.vacuous_properties(caps);
+        diags.extend(vacuous);
+        undecided.extend(open);
     }
     let checks = run
         .targets
@@ -412,7 +422,7 @@ pub fn derive_states_checked(
         selection: built.selection,
         views,
         diags,
-        undecided: run.undecided().to_vec(),
+        undecided,
     };
     Checked {
         report,

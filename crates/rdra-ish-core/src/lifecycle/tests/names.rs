@@ -60,6 +60,10 @@ fn one_of_each() -> Vec<StateDiag> {
             child: "Line".into(),
             site: site(),
         },
+        StateDiag::RowsCut {
+            listed: 1,
+            bound: 4,
+        },
         StateDiag::PatternCapReached { cap: 1, bound: 4 },
         StateDiag::StateCapReached {
             cap: 1,
@@ -364,6 +368,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::CountAboveBound { .. }
             | StateDiag::MinCardOfPreExistingParent { .. }
             | StateDiag::MinCardNeedsCreate { .. }
+            | StateDiag::RowsCut { .. }
             | StateDiag::PatternCapReached { .. }
             | StateDiag::StateCapReached { .. }
             | StateDiag::MemoryCapReached { .. }

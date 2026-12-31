@@ -1071,6 +1071,7 @@ pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
         StateDiag::NoCreationPath => {
             "no creates path; state derivation is seeded from defaults only".to_string()
         }
+        StateDiag::RowsCut { .. } => diag.to_string(),
         StateDiag::PatternCapReached { cap, bound } => format!(
             "pattern cap reached at {} while the theoretical state-space bound is {} (constraints on truncated set are not sound; raise --max-patterns or narrow --buc)",
             cap, bound

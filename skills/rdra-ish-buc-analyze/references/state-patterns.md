@@ -117,8 +117,8 @@ details listed above. The top-level `model.hash` matches `verify --format json`'
 `model.hash` and `codegen --format json`'s `model_hash`.
 
 The exit code is 1 when an error finding is present, in every format. A capped run still
-prints its partial report, marked `truncated`, with `PatternCapReached` or
-`StateCapReached`.
+prints its partial report, marked `truncated`, with `StateCapReached`. A list of rows past
+`--max-patterns` ends there with the warning `RowsCut`; the findings are whole.
 
 ## Reading findings
 
@@ -164,7 +164,8 @@ line per use case step with the rows it binds, and the values it changed.
 | `MinCardNeedsCreate` (info), `MinCardOfPreExistingParent` | A `1..*` parent is created, or starts, without a child | Create the child in the same transaction, or relax the card |
 | `PreExistingChildOfCreatedParent` | A pre-existing child under a parent a use case creates | Add `creates` for the child, or `.optional()` |
 | `lint` `multi-rule-unscoped`, `end-redundant` | A multi-entity rule with neither `.along` nor `.global()`; an `@end` value no arm leaves | Add the scope; drop the `@end` value |
-| `PatternCapReached` or `StateCapReached` | The run stopped at a cap; no verdict on that cone is sound | Narrow with `--entity` or `--buc`, or raise `--max-patterns` or `--max-states`. The message names the growing columns and use cases |
+| `RowsCut` | The list of rows ends early; the findings do not rest on it | Raise `--max-patterns` to list more |
+| `StateCapReached` | The run stopped at a cap; no verdict on that cone is sound | Narrow with `--entity` or `--buc`, or raise `--max-states`. The message names the growing columns and use cases |
 | `not checked:` | A scope or cap left findings undecided | Report them as not checked |
 
 `check` evaluates no `property` and holds every rule at one instance: for both, use skill

@@ -528,12 +528,16 @@ the end, and so does a safety cone whose system is also an entity or property co
 explored once for all of them; its line then counts the whole cone. A cone evaluates only the checks something reads from it; a check is always
 reported from its own cone, so this changes no finding.
 
-Two caps stop a cone:
+`check`, the generators and the language server decide each entity's cone as `verify` does:
+reduced, and on the [symbolic engine](./design/symbolic-engine.md)'s set where that decides it.
+They list no rows. `states` lists the rows each entity can hold, which takes an explicit run of
+the whole cone, and says the same of the model.
 
-- `--max-patterns` caps the distinct patterns of one entity view. Default:
-  2^(10 + 8 * (n - 1)) for `n` = `--instance-count`: 1,024 at one instance, 2^18 at two. Only a
-  run that builds an entity view gathers patterns, so it stops no `verify` run.
-- `--max-states` caps the joint states of one cone. Default: none.
+- `--max-states` caps the joint states of one cone, and stops it. Default: none.
+- `--max-patterns` caps the rows `states` lists of one entity. Default: 2^(10 + 8 * (n - 1)) for
+  `n` = `--instance-count`: 1,024 at one instance, 2^18 at two. It cuts the list alone, with the
+  warning `RowsCut`: the findings are then those of `check`. When one entity of a cone passes it,
+  the list of each entity of that cone ends there.
 
 `--memory` stops no cone: a run whose process holds more ends as a whole, with an error and no
 result. There is no limit by default ([Memory limit](./cli-reference.md#memory-limit)).
@@ -542,8 +546,9 @@ The generators (`codegen`, `next`, and the lifecycle gate of `diagram`, `export`
 `csv`) explore at `check`'s default caps and `memory` under `[check]` in `rdra.toml`, with no
 `--memory` flag. A model `check` passes at its defaults explores the same in them.
 
-At a cap the view is marked `truncated`, and `PatternCapReached` or `StateCapReached` is an
-error, since a rule checked on part of a cone is not sound. The
+A cut list and a stopped cone mark the view `truncated`. `StateCapReached` is an
+error, since a rule checked on part of a cone is not sound. A screen of `states --screen` past
+`--max-patterns` is the error `PatternCapReached`. The
 `StateCapReached` message names what the reached states vary in, with the
 values reached out of each domain, and the use cases that first reached the most states. A
 variable of another entity in that list was pulled into the cone by a guard or a transition
@@ -833,7 +838,8 @@ headers of the samples list these names
 | `AssertOnInertUseCase { anchor }` | `AssertOnInertUseCase_<E>_<anchor>` | error | `after(UC).assert` names a use case with no action. |
 | `FairOnInertUseCase { property, usecase }` | `FairOnInertUseCase_<E>_<property>_<usecase>` | error | A property's `.fair(...)` names a use case with no action. |
 | `GoalMetByDelete { property, entity }` | `GoalMetByDelete_<E>_<property>_<entity>` | info | An `eventually` / `leads_to` goal holds on the base values of a bound row some use case deletes, so the delete meets it; `.present()` asks for a present row. |
-| `PatternCapReached { cap, bound }` | `PatternCapReached_<E>` | error | An entity view exceeded `--max-patterns`. |
+| `RowsCut { listed, bound }` | `RowsCut_<E>` | warning | `states` ended the list of the entity's rows at a cap. The other findings do not rest on the list. |
+| `PatternCapReached { cap, bound }` | `PatternCapReached_<S>` | error | A screen of `states --screen` exceeded `--max-patterns`. |
 | `StateCapReached { cap, growth }` | `StateCapReached_<E>` | error | A cone exceeded `--max-states`, or reached 4294967295 states (`u32::MAX`), the most one run numbers, which `--max-states` cannot raise; the message then says so and suggests `--instances` instead. `verify`'s symbolic engine decides an entity cone past that count from its reachable set, up to `--max-states`, without this error (docs/design/symbolic-engine.md). The message names what the states vary in. |
 | `MemoryCapReached { limit, states, growth, held, .. }` | `MemoryCapReached_<E>` | error | A cone outgrew the memory limit of the language server (`lifecycleCheck.memory`). No command reports it: past `--memory` a run ends as a whole. |
 | `TimeBudgetReached { states }` | `TimeBudgetReached` | error | The whole-model run of a property in `verify` passed `--temporal-budget`. It prints no line of its own: the property is `not decided`. |

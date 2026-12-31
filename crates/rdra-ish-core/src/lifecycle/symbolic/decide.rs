@@ -25,7 +25,7 @@ use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::explore::{Broken, Caps, Checks, PropertyVerdict};
 use crate::lifecycle::findings::{
-    ActionRuns, ArmTaken, Progress, StateModelFindings, Taken, ValueWitness, Witness,
+    ActionRuns, ArmTaken, Progress, Runs, StateModelFindings, Taken, ValueWitness, Witness,
 };
 use crate::lifecycle::held::HeldValues;
 use crate::lifecycle::types::{ActId, EntId};
@@ -59,8 +59,7 @@ pub(crate) enum Fallback {
     StateCap,
     /// A reader's projection was too wide.
     Wide,
-    /// A reader found a finding the engine does not report: an action that never runs, or
-    /// every check of a run that stops once all fail, where explicit BFS stops early and
+    /// A reader found a finding the engine does not report: every check of a run that stops once all fail, where explicit BFS stops early and
     /// prints the states it reached.
     Found(Reader),
     /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
@@ -244,14 +243,11 @@ impl Verdicts {
         self.found.iter().find(|(.., f)| *f).map(|(r, ..)| *r)
     }
 
-    /// The first finding the engine does not report. An action that never runs it never does:
-    /// `NeverRuns` tells why from every reachable state (`never_runs`), which the set does not
-    /// list.
+    /// The first finding the engine does not report.
     fn untraced(&self) -> Option<Reader> {
         let reported = |r: Reader| match r {
             Reader::Invariant | Reader::After | Reader::Deadlock => self.traced,
-            Reader::Witness | Reader::Arm | Reader::Vacuity | Reader::Reach => true,
-            Reader::Runs => false,
+            Reader::Witness | Reader::Runs | Reader::Arm | Reader::Vacuity | Reader::Reach => true,
             Reader::Property => unreachable!("`property.rs` reads a property"),
         };
         (self.found.iter())
@@ -703,7 +699,7 @@ pub(crate) fn check_targets<'a>(
 /// Each reader's verdict, in the gate's order, stopping at the first finding the engine does
 /// not report (`Verdicts::untraced`) unless `all`. A violated rule or assert and a deadlock
 /// are findings with a trace (`witness.rs`), which stop no reader, nor does a finding they read
-/// whole: a state no state holds, an arm never taken, a vacuous check. A run
+/// whole: a state no state holds, an action that never runs, an arm never taken, a vacuous check. A run
 /// that `stops` once every check fails, with every check broken, traces none: explicit BFS
 /// stops it at its first violation of the last check, and prints the states it reached by
 /// then, which the set does not tell.
@@ -752,7 +748,12 @@ fn read(
             if out.done(all) {
                 break;
             }
-            out.entities[i].2.runs = out.note(Reader::Runs, Some(i), runs(&v, e));
+            let got = out.note(Reader::Runs, Some(i), runs(&v, e));
+            if let Some(got) = &got {
+                let never = |a: &ActionRuns| matches!(a.runs, Runs::Never(_));
+                out.found.last_mut().expect("noted").2 = got.iter().any(never);
+            }
+            out.entities[i].2.runs = got;
         }
         if !out.done(all) {
             let got = invariants(&v, checks, true);
@@ -943,7 +944,6 @@ fn twin(
     verdicts: &Verdicts,
 ) {
     use crate::lifecycle::diag::StateDiag;
-    use crate::lifecycle::findings::Runs;
 
     let run = sys.clone().run_checking(
         Caps {
@@ -1021,7 +1021,17 @@ fn twin(
             if explicit { "one" } else { "none" },
         );
     }
-    for (_, local, r) in verdicts.entities.iter().filter(|_| run.complete) {
+    for (i, (_, local, r)) in verdicts.entities.iter().enumerate() {
+        if !run.complete {
+            break;
+        }
+        if let Some(runs) = &r.runs {
+            assert!(
+                *runs == findings(i).runs,
+                "shadow: symbolic::decide: why an action never runs on the cone over {:?} is not explicit BFS's",
+                names(),
+            );
+        }
         if let Some(held) = &r.held {
             assert!(
                 *held == sys.held_values(*local, &run),

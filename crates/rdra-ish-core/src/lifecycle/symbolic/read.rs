@@ -447,20 +447,21 @@ pub(super) fn held(v: &View, e: EntId) -> Result<HeldValues, Stop> {
     Ok(seeing.done())
 }
 
-/// `state_model_findings`' runs of `e` on R: an action that never runs is a finding.
+/// `state_model_findings`' runs of `e` on R. Why an action never runs is read on R's projection
+/// onto the cells a step of it reads, which is all the scan of its guards reads of a state.
 pub(super) fn runs(v: &View, e: EntId) -> Result<Vec<ActionRuns>, Stop> {
     let ts = v.ts;
-    let acts: Vec<ActId> = ts.kept_actions(e).collect();
-    match acts.iter().all(|&act| v.runs(act)) {
-        true => Ok(acts
-            .into_iter()
-            .map(|act| ActionRuns {
-                act,
-                runs: Runs::Fired,
-            })
-            .collect()),
-        false => Err(Stop::Found(Reader::Runs)),
-    }
+    let read = |act: ActId| {
+        let runs = match v.runs(act) {
+            true => Runs::Fired,
+            false => {
+                let states = v.states(&ts.cells_read([act]))?;
+                Runs::Never(Box::new(ts.never_runs(act, states.iter().map(|s| &**s))))
+            }
+        };
+        Ok(ActionRuns { act, runs })
+    };
+    ts.kept_actions(e).map(read).collect()
 }
 
 /// Whether some state of R has a binding of `binders` whose slots are present and where `pred`

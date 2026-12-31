@@ -100,11 +100,21 @@ pub(super) fn assert_cones_exact(
     let full_run = sub.clone().run(caps);
     assert!(full_run.complete, "{sample}: the system does not finish");
     let full_views: Vec<EntityStateResult> = (0..sub.entities().len())
-        .map(|i| entity_view(model, &full_run, EntId::at(i), &[], Vec::new(), None))
+        .map(|i| {
+            entity_view(
+                model,
+                &full_run,
+                EntId::at(i),
+                &[],
+                Vec::new(),
+                None,
+                Some(&full_run),
+            )
+        })
         .collect();
     let full_diags: Vec<&StateDiag> = full_run.diags.iter().map(|d| &d.diag).collect();
     let cones = sub.explore_targets(&sub.targets(), caps);
-    let cone_views = cones.entity_views(sub, model, &[]);
+    let cone_views = cones.entity_views(sub, model, &[], Some(&cones));
     let cone_diags: Vec<&StateDiag> = cones.verdicts().iter().map(|d| &d.diag).collect();
     for target in sub.targets() {
         let cr = cones.cone_of(target);

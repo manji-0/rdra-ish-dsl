@@ -661,7 +661,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS where it can finish the cone; where it cannot, the engine again, without the guard. See [where explicit BFS can finish](#where-explicit-bfs-can-finish). |
 | A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). Explicit BFS (`fallback=found_<reader>`) when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
 | A reader finds a state no state holds, an arm never taken or a vacuous check | The engine prints it as a complete explicit run would: the readers read each whole on the set (`ValueWitness::Missing`, `Taken::Never`, `VacuousRule`), and none needs a trace. A cone of 9,663,774,721 states with a vacuous rule, which explicit BFS had not ended after 2 h 44 min, is decided in under 1 s. |
-| A reader finds an action that never runs | Explicit BFS (`fallback=found_runs`). `NeverRuns` tells why from every reachable state (`never_runs`), which the set does not list. |
+| A reader finds an action that never runs | The engine prints it as a complete explicit run would. `NeverRuns` tells why from every reachable state (`never_runs`), and reads of each only the cells a step of the action reads, so the reader scans the set's projection onto them. |
 | The engine finds no path to a finding's state (`fallback=no_trace`) | Explicit BFS. A bug of the engine; the `shadow` twin `symbolic_traces` holds every trace it finds. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
 | The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
@@ -1059,9 +1059,8 @@ a set past that spends nothing on them.
 
 **Where the count is known.** The engine finished the set, and decides the cone from it
 (decision 11): the readers read the findings no trace shows whole on the set, and a later pass
-reads the run decided from the set. Two shapes still run explicitly: a cone with an action that
-never runs (`fallback=found_runs`), and a run that stops once every check fails, when every
-check is broken (`fallback=found_invariant`, `found_after`). Until 2026-12-23 explicit BFS also
+reads the run decided from the set. One shape still runs explicitly: a run that stops once every
+check fails, when every check is broken (`fallback=found_invariant`, `found_after`). Until 2026-12-23 explicit BFS also
 ran a cone it could finish when a later pass read it or a finding had no trace. The engine had
 already computed the set of such a cone, so the explicit run was the whole cost: `verify
 --no-prove` of patent-ops took 3.9 s with it and 0.4 s without. The refinement of an S is held to its
@@ -1371,7 +1370,6 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
 - **When not.** A run that stops once every check fails, when every check it evaluates is
   broken, runs explicitly, since explicit BFS prints its count at its stop (decision 1).
   The readers decide that before any trace is searched, so such a run spends nothing on one.
-  A cone with an action that never runs (`NeverRuns`) runs explicitly too.
 - **Twin.** Not a speed-up of a function with a reference, so no `reference.rs`: the `shadow`
   twin `symbolic_traces` holds each traced violation to explicit BFS's run (the same check
   reported, a trace no shorter than explicit BFS's, no fault), the broken names both ways

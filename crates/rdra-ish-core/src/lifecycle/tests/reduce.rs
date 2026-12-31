@@ -512,8 +512,8 @@ fn assert_reduction_exact(sample: &str, model: &SemanticModel, bounds: Bounds) -
     let targets = ts.targets();
     let plain = ts.explore_targets(&targets, caps);
     let reduced = ts.explore_targets_reduced(&targets, caps);
-    let plain_views = plain.entity_views(&ts, model, &[]);
-    let reduced_views = reduced.entity_views(&ts, model, &[]);
+    let plain_views = plain.entity_views(&ts, model, &[], Some(&plain));
+    let reduced_views = reduced.entity_views(&ts, model, &[], Some(&reduced));
     let mut reductions = 0;
     for target in &targets {
         let (p, r) = (plain.cone_of(*target), reduced.cone_of(*target));

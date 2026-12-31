@@ -34,6 +34,7 @@ pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
         | StateDiag::CountAboveBound { .. }
         | StateDiag::MinCardOfPreExistingParent { .. }
         | StateDiag::MinCardNeedsCreate { .. }
+        | StateDiag::RowsCut { .. }
         | StateDiag::PatternCapReached { .. }
         | StateDiag::StateCapReached { .. }
         | StateDiag::MemoryCapReached { .. }

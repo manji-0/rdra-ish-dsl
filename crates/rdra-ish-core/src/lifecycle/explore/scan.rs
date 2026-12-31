@@ -619,7 +619,7 @@ impl TransitionSystem {
     }
 
     /// The cells a step of any of `acts` reads (`Plan::reads`), ascending.
-    fn cells_read(&self, acts: impl IntoIterator<Item = ActId>) -> Vec<usize> {
+    pub(crate) fn cells_read(&self, acts: impl IntoIterator<Item = ActId>) -> Vec<usize> {
         let mut cells: Vec<usize> = (acts.into_iter())
             .flat_map(|act| self.plans()[act.index()].reads.iter())
             .flat_map(|&(at, len)| at..at + len)

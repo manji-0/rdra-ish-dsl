@@ -391,8 +391,8 @@ printed bounds is a breaking change, unless it fixes a bug that the changelog na
 To keep a result reproducible across releases, pass the bounds a command takes as flags
 instead of relying on the defaults: `--instance-count`, `--int-range-max`,
 `--max-patterns`, and `--max-states` for `check`, `states`, and `verify`. The default of
-`--max-patterns` follows `--instance-count` in `check` and `states`; it caps only a run that
-builds an entity view, and no run of `verify` builds one. `--max-states` has no default. The [Bounds](./state-derivation.md#bounds) table lists each
+`--max-patterns` follows `--instance-count` in `states`; it cuts the list of rows `states` prints
+and changes no finding, and `check` and `verify`, which list none, accept it and read nothing of it. `--max-states` has no default. The [Bounds](./state-derivation.md#bounds) table lists each
 command's defaults. The [work budget](./cli-reference.md#work-budget) (`--work`) can leave a cone
 undecided as `--max-states` does. The [memory limit](./cli-reference.md#memory-limit)
 (`--memory`, none by default) changes no result: a run that passes it ends with an error. How

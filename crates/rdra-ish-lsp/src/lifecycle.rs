@@ -377,7 +377,7 @@ impl Placer<'_> {
     }
 
     /// Where an undecided finding goes: the entity whose state model it reads, the use case
-    /// that may not run, or the `can_reach` property.
+    /// that may not run, or the property.
     fn undecided(&self, undecided: &Undecided) -> Option<(PathBuf, Range)> {
         let at = match &undecided.subject {
             Subject::State { entity, .. } | Subject::Deadlock { entity, .. } => self.entity(entity),
@@ -387,6 +387,9 @@ impl Placer<'_> {
             Subject::Reach { name } => (self.ts.reach_properties().iter())
                 .find(|r| r.name == *name)
                 .and_then(|r| self.site(&r.site)),
+            Subject::Premise { name } => (self.ts.properties().iter())
+                .find(|p| p.name == *name)
+                .and_then(|p| self.site(&p.site)),
         };
         at.or_else(|| self.first_line())
     }

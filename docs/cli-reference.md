@@ -171,10 +171,10 @@ The consistency checks cover:
 | `--no-pbt` | off | With `--code=run` only (else exit 1), not with `--pbt` or `--pbt-seed` (exit 2): run no property test; the traces and the self-check run as without a `pbt` key. |
 | `--pbt-seed <SEED>` | `pbt_seed` of the table, else `0` | With `--code=run` only (else exit 1): the seed of the generated cases, `0` to `4294967295`. The same model and seed generate the same cases. |
 | `--deny-incomplete` | off | With `--code=run` only (else exit 1; without `--code`, exit 2): fail when a table's traces are not complete: their BFS stopped at `conformance_states`, they leave refusals of the model untried, or they never run a use case of the port; when calls reached the unimplemented port or the run did not say (`CodeUnimplemented`); and when the HTTP check can call no API (`CodeHttpUncalled`) or no call ran of one (`CodeHttpNeverRan`). See [What a run covers](#what-a-run-covers). |
-| `--max-patterns <N>` | 2^(10 + 8·(n − 1)) for n = `--instance-count` (`1024`, `262144`, ...) | Cap on each entity's distinct patterns in its view's cone. Past it: the `PatternCapReached` error. A cone of a rule gathers no pattern, so the cap does not stop it. |
+| `--max-patterns <N>` | 2^(10 + 8·(n − 1)) for n = `--instance-count` (`1024`, `262144`, ...) | Accepted for scripts; `check` lists no rows, so it stops nothing. See [`states`](#states). |
 | `--max-states <N>` | none | Cap on the joint states of one cone. Past it: the `StateCapReached` error, which names what the states vary in. |
 | `--memory <SIZE>` | `memory` under `[check]`, else none | The most the process may hold. Past it the run ends at once with an error. See [Memory limit](#memory-limit). |
-| `--instance-count <N>` | `1` | Slots per entity, `1..=255`. A violation that needs two rows of an entity shows only from `2`. A larger value raises the default `--max-patterns`. |
+| `--instance-count <N>` | `1` | Slots per entity, `1..=255`. A violation that needs two rows of an entity shows only from `2`. In `states`, a larger value raises the default `--max-patterns`. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | One entity's slots, `1..=255`; repeatable. See [Per-entity instance counts](#per-entity-instance-counts). |
 | `--int-range-max <N>` | `5` | The Int domain is `0..=N`, `1..=255`; at most `254` when the model has a nullable Int column (`DomainTooLarge`). |
 | `--buc`, `--entity`, `--without-usecase`, `--without-buc`, `--actor` `<ID>` | whole model | Check part of the model; each repeatable. See [Partial runs](#partial-runs). |
@@ -3450,7 +3450,7 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | `--format` | `table` | `table`, `csv`, or `json` ([Output formats](./state-derivation.md#output-formats)). `typescript` / `type-script` were removed: exit 2, naming [`codegen --lang ts`](#codegen). |
 | `--screen <ID>` | none | Project the lifecycle onto this screen. Repeat for more screens. An unknown ID is an error. |
 | `--screens` | off | Project the lifecycle onto every declared screen. A model without screens is an error. |
-| `--max-patterns <N>` | as `check` | As [`check`](#check) for entity views, or a cap per screen in screen mode. Past it, the result is `truncated` and `PatternCapReached` is an error. |
+| `--max-patterns <N>` | 2^(10 + 8·(n − 1)) for n = `--instance-count` (`1024`, `262144`, ...) | The most rows listed of one entity. Past it the list ends, marked `truncated`, with the warning `RowsCut`; the findings are those of `check`. In screen mode, a cap per screen: past it, the result is `truncated` and `PatternCapReached` is an error. |
 | `--max-states <N>` | none | As `check`. Past it, `truncated` and `StateCapReached`, which names what the states vary in ([example](./state-derivation.md#exploration-by-cone-of-influence)). |
 | `--memory <SIZE>` | `memory` under `[check]`, else none | As `check`. |
 | `--instance-count <N>` | `1` | As `check`. |

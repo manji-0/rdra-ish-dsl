@@ -636,7 +636,7 @@ impl TransitionSystem {
                 runs: if fired[act.index()] {
                     Runs::Fired
                 } else if g.complete {
-                    Runs::Never(Box::new(self.never_runs(act, g)))
+                    Runs::Never(Box::new(self.never_runs(act, g.states.iter())))
                 } else {
                     Runs::NotDecided
                 },
@@ -799,10 +799,15 @@ impl TransitionSystem {
         out
     }
 
-    /// The `NeverRuns` of `act`: only the checks of `moves` that hold in no state of `g`.
-    fn never_runs(&self, act: ActId, g: &Graph) -> StateDiag {
+    /// The `NeverRuns` of `act`: only the checks of `moves` that hold in no state of `states`,
+    /// every reachable one, or each of their projections onto what a step of `act` reads.
+    pub(crate) fn never_runs(
+        &self,
+        act: ActId,
+        states: impl IntoIterator<Item = impl std::borrow::Borrow<StateSlice>>,
+    ) -> StateDiag {
         let action = &self.actions[act.index()];
-        let why = self.blocked(act, self.scan_guards(act, g.states.iter(), None));
+        let why = self.blocked(act, self.scan_guards(act, states, None));
         let unlinked = match why {
             Blocked::Guards(_) => self.unlinked_parents(act),
             _ => Vec::new(),

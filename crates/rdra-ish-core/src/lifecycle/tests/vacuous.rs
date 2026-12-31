@@ -273,7 +273,7 @@ fn a_leads_to_whose_trigger_never_holds_holds_vacuously() {
          property DeskStays \"窓口は残る\"\n  always(Desk.id == 1)\n"
     );
     let ts = system_from(&src, Bounds::STATES);
-    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)));
+    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)).0);
     assert_eq!(
         found,
         BTreeMap::from([
@@ -284,9 +284,14 @@ fn a_leads_to_whose_trigger_never_holds_holds_vacuously() {
             ("DeskStays".to_string(), vec![String::new()]),
         ])
     );
+    // A cone that stopped does not say.
+    let (vacuous, open) = ts.vacuous_properties(Caps::new(256, 1));
+    assert!(vacuous.is_empty(), "{vacuous:?}");
+    assert_eq!(open.len(), ts.properties().len());
     assert_eq!(
-        texts(&ts.vacuous_properties(Caps::new(256, 1))),
-        BTreeMap::new()
+        open[0].to_string(),
+        "whether the premise of VoidShips is ever met is not decided: the VoidShips cone \
+         stopped at the state cap (1 states)"
     );
 }
 
@@ -311,7 +316,7 @@ property TwoLead "両方"
   leads_to(Order.status == open, Desk.busy == true)
 "#;
     let ts = system_from(src, Bounds::STATES);
-    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)));
+    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)).0);
     assert_eq!(
         found.get("TwoLead"),
         Some(&vec![
@@ -333,7 +338,7 @@ fn a_stable_or_precedes_over_a_state_no_row_reaches_holds_vacuously() {
          property OpenFirst \"未払が先\"\n  precedes(Order.status == open, Order.status == paid)\n"
     );
     let ts = system_from(&src, Bounds::STATES);
-    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)));
+    let found = texts(&ts.vacuous_properties(Caps::for_instances(1)).0);
     assert_eq!(
         found,
         BTreeMap::from([
@@ -428,7 +433,7 @@ fn a_property_cone_with_a_violated_rule_still_reports_vacuity() {
     );
     let ts = system_from(&src, Bounds::STATES);
     assert_eq!(
-        texts(&ts.vacuous_properties(Caps::for_instances(1))),
+        texts(&ts.vacuous_properties(Caps::for_instances(1)).0),
         BTreeMap::from([(
             "VoidShips".to_string(),
             vec!["its leads_to trigger holds in no reachable state".to_string()]

@@ -13,7 +13,7 @@ in the background after each analysis, and shows its findings where they are dec
 
 - **The entry `check` uses.** `derive_states_checked` builds the system at
   `Bounds::STATES` (one instance per entity, `Int 0..5`) under `Scope::ALL` and explores each
-  target's cone with `Caps::for_instances(1)`, the pattern cap `check` uses. It is
+  target's cone with `Caps::for_instances(1)` and lists no rows (`Rows::Unread`), as `check` does. It is
   `derive_states_built` with the outcome of each invariant and `after(..).assert` added, so
   the findings are the ones `check` prints.
 - **One cone at a time, on one core.** The run goes inside `rdra_ish_core::one_at_a_time`,

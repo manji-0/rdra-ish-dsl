@@ -132,7 +132,7 @@ sets(usecase::SetD, Multi.d == present)
     let run = built
         .ts
         .explore_targets(&built.selection.targets, Caps::new(5, 1000));
-    let views = run.entity_views(&built.ts, &model, &built.diags);
+    let views = run.entity_views(&built.ts, &model, &built.diags, Some(&run));
     assert!(views[0].truncated);
     assert!(views[0].patterns.len() <= 5);
     assert!(views[0]
@@ -158,7 +158,7 @@ sets(usecase::SetB, Multi.n == 3)
     let run = built
         .ts
         .explore_targets(&built.selection.targets, Caps::new(usize::MAX, 3));
-    let views = run.entity_views(&built.ts, &model, &built.diags);
+    let views = run.entity_views(&built.ts, &model, &built.diags, Some(&run));
     let growth = views
         .iter()
         .flat_map(|v| &v.diagnostics)

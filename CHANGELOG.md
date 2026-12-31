@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- `check`, the generators and the language server no longer stop at `--max-patterns`: they list no rows, so the error
+  `PatternCapReached` of an entity is gone, and `check --max-patterns` is accepted and does nothing. `states` ends the list
+  there with the warning `RowsCut`, marks it `truncated` as before, and says of the model what `check` says; it exits 0
+  where only the list was cut.
 - `check --code=run` fails on a store written by hand that refuses a key over several columns for good once its row was deleted. It asked
   for that refusal. Drop the check for deleted ids from `insert` of such an entity, unless it has a `@soft_delete` column.
 - A use case that updates or deletes one entity through two APIs works on one row: the later API goes on with
@@ -335,6 +339,10 @@
 
 ### Changed
 
+- `check`, and so `codegen`, decides each entity's cone as `verify` does: reduced, and with the symbolic engine where it
+  can. A model whose rows or states were too many for `check` passes or fails on its own merits: one with a column
+  per deadline went from six cap errors to a pass in 1 s. A counterexample may take another path of the same kind.
+- The symbolic engine tells why a use case never runs, so a cone with one no longer needs an explicit run.
 - `verify` prints a kept result also after an edit was undone, and for a model named by another path or from another
   directory (not under `--format json`, whose report names the inputs). Each model had one kept result. The 200 results used
   last are kept, not the 200 newest.
@@ -442,6 +450,8 @@
 
 ### Fixed
 
+- `check` and `states` say under `not checked:` when the cone of a temporal property stopped before they knew whether its premise
+  is ever met. They said nothing, and printed `OK`.
 - A `@version` column counts the updates of its row, as the language reference says: the generated functions start it at
   1, or its `@default`, and add 1 on each update. They asked the caller for its first value and never changed it.
   The function that creates such a row, and its values function, have one argument less: drop it, and generate the code

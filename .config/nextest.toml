@@ -124,7 +124,7 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_property_reader_decides_what_explicit_bfs_does_on_the_whole_corpus))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::a_triggered_param_on_a_stub_binds_in_the_extended_sub_lifecycle))
   | (binary_id(rdra-ish-cli::guards_cli) & test(=oidc_auth_readme_rules_table_is_what_the_report_finds))
-  | (binary_id(rdra-ish-cli::check_cli) & test(=check_defaults_to_a_pattern_cap_that_follows_the_instance_count_and_no_state_cap))
+  | (binary_id(rdra-ish-cli::check_cli) & test(=a_pattern_cap_cuts_the_list_of_rows_and_check_has_no_state_cap))
   | (binary_id(rdra-ish-cli::verify_cli) & (
         test(=a_safety_cone_stops_once_every_check_on_it_has_failed)
       | test(=a_safety_cone_shared_with_an_entity_cone_counts_the_whole_cone)
