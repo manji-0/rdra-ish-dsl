@@ -92,8 +92,9 @@ fn a_run_past_the_memory_limit_ends_as_a_failure() {
     }
 }
 
-/// A limit the run passes only while it explores: the process starts under 128MiB, and the
-/// cones of `insurance-claim-ops` hold more with the symbolic engine off.
+/// A limit the run passes only while it explores: the process starts under 64MiB, and the
+/// cones of `insurance-claim-ops` hold more with the symbolic engine off. Under 128MiB a run on
+/// one thread, which holds less near its limit, stays within it and ends with its result.
 #[test]
 fn a_run_that_grows_past_the_memory_limit_ends_there() {
     let model = "samples/insurance-claim-ops";
@@ -103,11 +104,11 @@ fn a_run_that_grows_past_the_memory_limit_ends_there() {
         "--instance-count",
         "2",
         "--memory",
-        "128MiB",
+        "64MiB",
         model,
     ];
     let out = run_env(&repo(), &explicit, &args);
-    assert_ended_at(&out, "128MiB", VERIFY_RAISE, "verify");
+    assert_ended_at(&out, "64MiB", VERIFY_RAISE, "verify");
 }
 
 /// Nothing in a run reads the limit: under one it stays within, the output is the output
