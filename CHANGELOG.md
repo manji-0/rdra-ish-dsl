@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+## v7.0.0 - 2027-01-01
+
+This is a major release. A run explores the numbers a model names, so a rule about 500 is checked at 499, 500
+and 501, and it warns where it may have missed one. Conditions and `sets` read calculated numbers and dates, and a `@version`
+column can refuse an update made from an old screen. `codegen` also writes the DTO readers and the routes of the APIs,
+stores over `sqlx`, `sqlc` and `reylo`, and a test that sends the model's traces through the HTTP handlers of a service
+(all experimental). Some models that loaded or passed now fail; the upgrade guide lists what to change.
+
+### Upgrading from v6.0.0
+
+Of the 49 v6.0.0 samples, 47 keep the verdict of their `// expect` headers. clinic-ops has two use cases that create and
+update one entity, and partial_scope expected an error that is gone.
+
+**Models that no longer load**
+
+| Model | Now | Fix |
+|---|---|---|
+| A use case, or an API, that `creates` and `updates` one entity, or `updates` and `deletes` it | `ConflictingEffects` (the update was dropped) | Drop the `updates` where the lines mean one row; split the use case where they mean two |
+| A comparison of a column with itself on one row: `holds(Same, OrgUnit.structure_id == OrgUnit.structure_id)` | `UnsupportedComparison` (it guarded nothing) | Compare two rows by their roles |
+
+**Verdicts that can change**
+
+| Change | Affects | Migrate |
+|---|---|---|
+| The numbers a model names, their neighbours and what the steps make of them are explored | A rule that passed because no run held a number past `0..5` can fail, with the steps that break it | Guard the use case, or correct the rule |
+| A rule that holds where the run lacks a number that may break it is the warning `AtBound_<name>` | `verify --deny-undecided` fails; the exit code is 0 without it | Put a number below 5 in place of the constant to see what the rule does. A rule `verify` proves gets no warning ([Constants of the model](docs/state-derivation.md#constants-of-the-model)) |
+| A use case that writes one entity through two APIs works on one row | A model that means two rows, such as a transfer | One use case for each row |
+| A created row is no longer linked back from the parent it updates | A model that relied on the link | `links(Place, Listing, Bid).role(top)` |
+| `deletes` of an entity with a `@soft_delete` column marks the row; it removes it where the use case writes the mark itself | `DanglingKey_*` can be new | [Deleting a parent](docs/language-reference.md#deleting-a-parent) |
+
+**Exports and databases**
+
+| Change | Migrate |
+|---|---|
+| PostgreSQL has `BIGINT` for an `Int` | `ALTER TABLE "<Table>" ALTER COLUMN "<column>" TYPE BIGINT`, together with the new `sqlx` stores |
+| A `Money` or `Decimal` is a `string` in OpenAPI and JSON Schema | Generate the clients again |
+| Among the rows of an entity with `@soft_delete`, keys and `.at_most(1, ..)` hold for the live ones | Replace the constraints in a database you have |
+
+**Generated code**
+
+Run `codegen --code` again. `check --code=build` then names each use case of the service still to change.
+
+| Language | Change | Migrate |
+|---|---|---|
+| All | A function calculates the `@derived` columns it took from its caller | Drop the argument, or the field of the values function |
+| All | `Date` and `DateTime` refuse the year 0000, times outside the years 1 to 9999 in UTC, and offsets of 16 hours or more | None, unless a service passes one |
+| All | A lookup of a row's children leaves out those no condition can depend on | Count past rows with a statement of your own |
+| Rust | `NotEnabled` has a field `conditions` | `NotEnabled::new("Place")` |
+| Rust | `source()` of `StoreFailed` is `None` in a model with a `@personal` or `@secret` column | Read the `cause` field |
+| All | A store may not refuse a key over several columns for good once its row was deleted | Drop that check from `insert`, unless the entity has a `@soft_delete` column |
+
 ### Breaking
 
 - A run explores the numbers the model names beside `0..5`. `fee >= 500` or `sets(UC, E.fee == 500)`, which was the error
