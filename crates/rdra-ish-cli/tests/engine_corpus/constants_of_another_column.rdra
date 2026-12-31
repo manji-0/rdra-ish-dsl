@@ -4,10 +4,10 @@
 // 1000 and 1001 all the same.
 // - Forbidden_Box_0 (weight > 1000): 1001 alone breaks it.
 // - Forbidden_Box_1 (`sealed`, weight < 1000): `Seal` runs at 1000 or more alone.
-// - Forbidden_Lot_0 (`closed`, size == 2890): the greatest constant is held.
+// - Forbidden_Lot_2 (`closed`, size == 2890): the greatest constant is held.
 // expect Forbidden_Box_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
 // expect Forbidden_Box_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
-// expect Forbidden_Lot_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Lot_2: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
 entity Box "Box" {
   id: Int @pk
   weight: Int
