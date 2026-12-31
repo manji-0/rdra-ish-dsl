@@ -43,8 +43,8 @@ slow-timeout = "10s"
 # codegen_stores' two tests over the real drivers take a minute or
 # more, and only the `sql-stores` job has the drivers and the server.
 #
-# Five more codegen tests build no service, but generate code many times over: 6 to 9 s on a fast
-# runner and 12 to 19 s on a slow one (codegen_conformance's `traces_keep_the_numbers_*`,
+# Six more codegen tests build no service, but generate code many times over: 6 to 9 s on a fast
+# runner and 12 to 19 s on a slow one (codegen_conformance's `traces_*_numbers_*`,
 # codegen_skeletons' `comments_say_*` and `a_list_read_*`, codegen_http's `a_table_that_*`).
 #
 # The short Go tests are off the list because CI's check job builds Go's standard library before
@@ -63,6 +63,8 @@ not (
       | test(=printed_code_adds_to_a_column)
       | test(=printed_code_adds_one_column_to_another)
       | test(=printed_code_compares_keys)
+      | test(=printed_code_copies_calculated_numbers)
+      | test(=printed_code_moves_dates)
       | test(=printed_code_writes_the_values_the_caller_gives)))
   | (binary_id(rdra-ish-cli::codegen_builds) & (test(=go_builds) | test(=rust_builds) | test(=typescript_builds) | test(=rust_probes_name_every_contract) | test(=typescript_probes_name_every_contract)))
   | (binary_id(rdra-ish-cli::codegen_behaviour) & (test(=go_behaves) | test(=go_states_are_not_built_outside) | test(=rust_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=typescript_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=go_visitor_fails_to_compile_on_a_new_state) | test(=go_a_use_case_takes_the_capability_of_an_actor_that_performs_it)))
@@ -76,10 +78,10 @@ not (
   | (binary_id(rdra-ish-cli::codegen_stores) & (test(=sqlite_stores_pass_as_written) | test(=typescript_sqlite_stores_pass_as_written) | test(=postgres_stores_pass_as_written) | test(=a_store_that_swaps_columns_or_cuts_values_fails) | test(=every_store_rounds_alike)))
   | (binary_id(rdra-ish-cli::codegen_dto) & (test(=rust_reads_the_dtos_of_an_api) | test(=go_reads_the_dtos_of_an_api) | test(=rust_dtos_beside_the_skeletons_are_compiled)))
   | (binary_id(rdra-ish-cli::codegen_http) & (test(=a_mistake_in_a_handler_fails_the_run) | test(=a_mistake_in_a_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_request_fails_the_run) | test(=a_mistake_in_a_typescript_handler_fails_the_run) | test(=a_mistake_in_a_typescript_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_typescript_request_fails_the_run) | test(=a_use_case_may_have_a_name_of_the_typescript_check) | test(=a_mistake_in_a_go_handler_fails_the_run) | test(=a_mistake_in_a_go_list_fails_the_run) | test(=the_go_check_compiles_beside_any_package) | test(=a_mistake_in_the_lines_of_a_go_request_fails_the_run) | test(=a_run_says_that_send_is_not_written)))
-  | (binary_id(rdra-ish-cli::codegen_validators) & test(=rust_takes_a_validator_later))
+  | (binary_id(rdra-ish-cli::codegen_validators) & (test(=rust_takes_a_validator_later) | test(=go_takes_a_validator_later)))
   | (binary_id(rdra-ish-cli::codegen_async_rust) & (test(=the_property_test_runs_on_an_async_service) | test(=an_async_service_passes_the_traces_without_an_adapter)))
   | (binary_id(rdra-ish-cli::codegen_replay) & test(=the_generators_own_traces_replay_to_the_service))
-  | (binary_id(rdra-ish-cli::codegen_conformance) & (test(=traces_keep_the_numbers_the_model_writes) | test(=traces_keep_the_numbers_a_condition_compares_with)))
+  | (binary_id(rdra-ish-cli::codegen_conformance) & (test(=traces_keep_the_numbers_the_model_writes) | test(=traces_keep_the_numbers_a_condition_compares_with) | test(=traces_take_fewer_numbers_before_they_stop_at_the_cap)))
   | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=comments_say_what_a_hand_written_function_has_to_keep_to) | test(=a_list_read_with_no_lock_on_it_is_a_warning)))
   | (binary_id(rdra-ish-cli::codegen_http) & test(=a_table_that_cannot_hold_the_check_is_refused))
   | (binary_id(rdra-ish-cli::codegen_code_check_go) & (
