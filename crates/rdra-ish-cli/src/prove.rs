@@ -9,6 +9,7 @@ use rdra_ish_core::lifecycle::prove::{self, ProveOptions, RuleProof, Unproved, V
 use rdra_ish_core::lifecycle::{
     has_errors, label_prefix, Bounds, Diag, Scope, Selection, StateDiag, Target, TransitionSystem,
 };
+use rdra_ish_core::model::ValueRange;
 use rdra_ish_core::SemanticModel;
 
 use crate::state_findings::Instances;
@@ -151,9 +152,9 @@ fn int_range(
         let columns = model.entities.values().flat_map(|e| &e.columns);
         columns.filter_map(|c| c.range.as_ref())
     };
-    let same_ranges = |int_max: u8| {
-        ranges().all(|r| r.explored(int_max).is_some() == r.explored(ts.bounds.int_max).is_some())
-    };
+    let within = |r: &ValueRange, top: u8| r.explored(0..=i64::from(top)).is_some();
+    let same_ranges =
+        |int_max: u8| ranges().all(|r| within(r, int_max) == within(r, ts.bounds.int_max));
     let faults = std::cell::RefCell::new(faults);
     let build = |int_max: u8| {
         let bounds = Bounds {

@@ -272,6 +272,22 @@ fn transfer(stdout: &str) -> (Vec<&str>, Vec<&str>) {
     (names("transferred: "), names("not transferred: "))
 }
 
+/// A run holds the constants a model names (docs/state-derivation.md). Where one of the two models
+/// alone names one, both hold it: the mapped columns take the same numbers.
+#[test]
+fn both_models_hold_the_constants_either_names() {
+    let (code, stdout, stderr) = refines(&fixture("constants"), &[]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("Int 0..5, 39..41, 499..501, for both models"),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains("refinement: established by the search"),
+        "{stdout}"
+    );
+}
+
 /// A rule or property the refined model breaks transfers nothing: its counterexample in the
 /// refined model is printed and the run still passes, since the refinement holds. An
 /// `unchanged` it holds transfers to every step of this model (R3); its `leads_to` without a

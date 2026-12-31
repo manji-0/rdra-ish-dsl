@@ -465,9 +465,9 @@ The bounds are inputs of the system, and every result states them.
 
 | Command | Instances per entity | Int range |
 |---|---|---|
-| `states`, `check` | `--instance-count` (default 1) | `0..--int-range-max` (default 5) |
-| the generators | 1 | `0..5` |
-| `export --kind tla`, `verify` | `--instance-count` (default 2) | `0..--int-range-max` (default 5) |
+| `states`, `check` | `--instance-count` (default 1) | `0..--int-range-max` (default 5) and the [constants](#constants-of-the-model) |
+| the generators | 1 | `0..5` and the constants |
+| `export --kind tla`, `verify` | `--instance-count` (default 2) | `0..--int-range-max` (default 5) and the constants |
 
 `--instances <Entity>=<n>` gives one entity its own count
 ([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)). `states` and
@@ -479,8 +479,42 @@ bounds: 1 instance per entity, Int 0..5; no state cap per cone; entities a check
 
 With one slot, an entity is created once, and deleting it does not free the slot. An entity a
 target does not read has no slot limit ([Exploration by cone of influence](#exploration-by-cone-of-influence)).
-An Int literal outside the range, in a `sets`, a rule, a condition, or the `@default` of a column
-a rule reads, is `IntLiteralOutOfBounds`.
+
+### Constants of the model
+
+A run holds the numbers of the model too. Where a rule, a condition or a property compares a number
+column with a literal past the range, or a `sets` writes one, the column also takes that number and the
+one on each side of it; a `@default` past the range gives the number itself, and a `@range` with
+nothing in `0..5` its two lowest numbers and its highest:
+
+```rdra
+entity Order "Order" { id: Int @pk  fee: Int  status: Enum(open, free) @default(open) @end(open, free) }
+usecase Place "Place"
+usecase Free "Free"
+creates(Place, Order)
+chooses(Place, Order.fee)
+transitions(Free, Order.status, open -> free)
+condition Large "Large"
+holds(Large, Order.fee >= 500)
+applies_to(Large, Free)
+forbidden(Order, status == free, fee < 500)
+```
+
+```
+bounds: 1 instance per entity, Int 0..5, 499..501; no state cap per cone; entities a check does not read are unbounded
+```
+
+- A literal at the top counts too: `fee > 5` gives the column a 6.
+- Columns that a copy, a comparison or a sum joins share their constants, so a total passes 50,000 by one amount
+  of 50,001. No other column takes more values.
+- A state holds 256 values of a column. Where the constants and their neighbours do not fit, the
+  neighbours are left out; where the constants alone do not, the column is `DomainTooLarge`.
+- A run holds no number between. A count that goes up by one stops at 5, before its 20. A state it
+  would reach there, a use case it would let run, a deadlock it would end, a rule it would give something to say and a `can_reach` it would meet are then
+  warnings that say `at the bound`, with the `--int-range-max` that decides them. An `eventually` or a `leads_to` that
+  waits for such a count still fails with a counterexample that stops at the bound: raise the range for it.
+- A literal no run holds is `IntLiteralOutOfBounds`: one below 0, one past 2147483647 (TLC reads no
+  greater one), and one that an arithmetic `@derived` column cannot be.
 
 ---
 
@@ -811,7 +845,7 @@ headers of the samples list these names
 | `DoubleModeledEnum { column, usecase }` | `DoubleModeledEnum_<E>_<usecase>_<column>` | error | A use case that does not create the entity `sets` a lifecycle column that `transitions` drive. |
 | `ContradictoryDrivenComparison { usecase, proposition, driven }` | `ContradictoryDrivenComparison_<E>_<usecase>_<proposition>` | error | A use case drives a comparison to one truth while its own Int `sets` make it the other. |
 | `DrivenComparisonColumnWritten { usecase, column, proposition, drivers }` | `DrivenComparisonColumnWritten_<E>_<usecase>_<column>` | warning | A use case `sets` a column a driven comparison reads without driving the comparison. |
-| `IntLiteralOutOfBounds { value, min, max }` | `IntLiteralOutOfBounds_<E>_<value>` | error | An Int literal or integer `@default` lies outside `min..max`: the Int range, or the numbers the arithmetic `@derived` column it is compared with can be. |
+| `IntLiteralOutOfBounds { value, min, max }` | `IntLiteralOutOfBounds_<E>_<value>` | error | An Int literal or integer `@default` is one [no run holds](#constants-of-the-model): below 0 or past 2147483647. Or it lies outside `min..max`, the numbers the arithmetic `@derived` column it is compared with can be. |
 | `DomainTooLarge { column, values }` | `DomainTooLarge_<E>_<column>` | error | A column has more than the 256 values a state holds: a nullable Int at `--int-range-max 255`, a nullable Enum of 256 values, or an Enum of 257. |
 | `StateTooWide { bits, most }` | `StateTooWide` | error | A state of the system packs into more bits than a packed state addresses (`u32::MAX`, the width of a cell's bit offset): fewer instances or a smaller Int range. |
 | `UnsupportedComparison { comparison }` | `UnsupportedComparison_<E>_<comparison>` | error | An order comparison has a non-numeric operand, `==` / `!=` compares columns of different domains, both sides are one column of one row, a property compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names in `unchanged` such a column that a `drives` comparison reads, a rule, condition or property compares a key column with anything but `null` or `present` (its owner holds only whether it is linked), or a key column's parent has no lifecycle state. |

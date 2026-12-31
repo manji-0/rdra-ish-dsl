@@ -157,23 +157,29 @@ impl ValueRange {
     }
 
     /// The integers from 0 up that the range holds, as the lowest and, where there is one, the
-    /// highest: what `check` and `verify` keep the column in. `None` where none is in
-    /// `0..=int_max`, the numbers they explore.
-    pub fn explored(&self, int_max: u8) -> Option<(i64, Option<i64>)> {
+    /// highest: what `check` and `verify` keep the column in. `None` where none is one of
+    /// `numbers`, those they explore.
+    pub fn explored(&self, numbers: impl IntoIterator<Item = i64>) -> Option<(i64, Option<i64>)> {
         let zero = Number::from(0);
-        let lowest = match &self.min {
-            Some(min) if *min > zero => min.whole()?.checked_add(i64::from(!min.is_integer()))?,
-            _ => 0,
-        };
+        let lowest = self.lowest()?;
         let highest = match &self.max {
             Some(max) if *max < zero => return None,
-            // Past every `--int-range-max`, it bounds no number a run holds, and TLC reads none
-            // past 32 bits.
-            Some(max) => max.whole().filter(|n| *n <= i64::from(u8::MAX)),
+            // TLC reads no number past 32 bits, and a run holds none.
+            Some(max) => max.whole().filter(|n| *n <= i64::from(i32::MAX)),
             None => None,
         };
-        let held = lowest <= i64::from(int_max) && highest.is_none_or(|max| lowest <= max);
-        held.then_some((lowest, highest))
+        let holds = |n: i64| lowest <= n && highest.is_none_or(|max| n <= max);
+        (numbers.into_iter().any(holds)).then_some((lowest, highest))
+    }
+
+    /// The lowest integer from 0 up that the lower bound admits, when an `i64` holds it.
+    pub fn lowest(&self) -> Option<i64> {
+        match &self.min {
+            Some(min) if *min > Number::from(0) => {
+                min.whole()?.checked_add(i64::from(!min.is_integer()))
+            }
+            _ => Some(0),
+        }
     }
 
     /// Whether the range holds a number below 0, which `check` and `verify` do not explore.
@@ -294,14 +300,15 @@ mod tests {
             (Some("6"), None, None),
             (None, Some("-1"), None),
             (None, Some("255"), Some((0, Some(255)))),
-            (None, Some("256"), Some((0, None))),
+            (None, Some("256"), Some((0, Some(256)))),
+            (None, Some("2147483648"), Some((0, None))),
             (None, Some("99999999999999999999"), Some((0, None))),
         ] {
             let range = ValueRange {
                 min: min.map(n),
                 max: max.map(n),
             };
-            assert_eq!(range.explored(5), held, "{range}");
+            assert_eq!(range.explored(0..=5), held, "{range}");
         }
     }
 

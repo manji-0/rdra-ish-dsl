@@ -119,6 +119,7 @@ fn run_screens(
     let built = TransitionSystem::build(model, bounds.clone(), scope);
     let bounds_line = BoundsLine {
         bounds,
+        ints: built.ts.ints().clone(),
         caps: Some(caps),
         tla: false,
         scope: scope.line(model, &built.selection),

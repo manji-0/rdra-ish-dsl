@@ -17,7 +17,9 @@ use std::io::Write;
 
 use serde_json::json;
 
-use super::{bounds, corpus, gen, try_model, Bounds, Scope, TransitionSystem, MOST_STATES};
+use super::{
+    bounds, corpus, gen, holding_constants, try_model, Bounds, Scope, TransitionSystem, MOST_STATES,
+};
 use crate::lifecycle::diag::Severity;
 use crate::lifecycle::{Caps, Fairness, PropertyVerdict};
 use crate::model::SemanticModel;
@@ -27,7 +29,7 @@ use crate::semref::RefModel;
 fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Value, String> {
     let slots = |id: &str| usize::from(b.of(id).get());
     let r = RefModel::read(model, slots, i64::from(b.int_max))?;
-    let deep = r.to_deep_json(model)?;
+    let deep = r.to_deep_json(model, i64::from(b.int_max))?;
     let built = TransitionSystem::build(model, b.clone(), &Scope::ALL);
     if let Some(d) = (built.diags.iter()).find(|d| d.diag.severity() == Severity::Error) {
         return Err(format!("the build refuses it: {}", d.diag.name(&[])));
@@ -211,6 +213,7 @@ fn dump_deep_models() {
             continue;
         };
         for b in [bounds(1, 5), bounds(2, 5), bounds(2, 2)] {
+            let b = holding_constants(&b, &[&model]);
             let at = format!("{name} at {} instances, int max {}", b.instances, b.int_max);
             take(&at, &model, &b);
         }
@@ -237,6 +240,7 @@ fn dump_deep_models() {
         for seed in 0..seeds * times {
             let (src, b) = gen(seed);
             if let Some(model) = try_model(&src) {
+                let b = holding_constants(&b, &[&model]);
                 take(&format!("{what} {seed}"), &model, &b);
             }
         }

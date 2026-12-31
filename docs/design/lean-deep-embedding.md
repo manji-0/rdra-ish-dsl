@@ -65,7 +65,9 @@ violated, and breaks the paths' readings (below). It reads the dump once and wri
 plant, only the lines it changed. CI runs it after `check-lean-syntax.sh`.
 
 The models are every corpus case and formal-verification sample in the reference's subset,
-at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
+at one and two slots and `Int 0..5` and two slots and `Int 0..2` (up to three numbers more
+where the model has a constant past those, since a column of the Lean model holds `0..intMax`
+alone; a model with one further out is left out), and 100 seeds each of the
 reference harness's random models: plain, keyed (keys and quantifiers), variant (variation
 columns and `chooses`), copy (copies from the row, its parent or the other row), split (a
 use case split into two steps, D10), keyed split (a keyed model whose guards read the parent,
@@ -77,7 +79,7 @@ ending in a brace of two or three siblings, at times comparing an entity off the
 with an `after` read along it; at times a use case that creates `D` and creates or updates its
 parent `A` beside it, on a path through `A`'s parent; at times a write whose `.when` reads
 along a walk, at times with no guard of the use case), and 100 seeds of property models
-(`gen::prop_model`, below): 1,678 models, 397,502 states and 2,445,517 edges on 2026-12-03,
+(`gen::prop_model`, below): 1,700 models, 430,866 states and 2,750,126 edges on 2026-12-31,
 263 of them with an `after` read along a guard's path and 21 of
 those broken, 213 with a guard path of two hops or more and 83 with a branching one, 55 with a
 path through the other row's parent (29 of them on an `.optional()` key of a created other

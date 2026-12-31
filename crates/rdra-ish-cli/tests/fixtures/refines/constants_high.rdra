@@ -1,0 +1,8 @@
+// Refined by constants.rdra; each model names a constant of the fee that the other does not.
+entity Order "Order" { id: Int @pk  fee: Int @default(0) }
+usecase Place "place"
+usecase Price "price"
+creates(Place, Order)
+updates(Price, Order)
+chooses(Price, Order.fee)
+forbidden(Order, fee == 40)

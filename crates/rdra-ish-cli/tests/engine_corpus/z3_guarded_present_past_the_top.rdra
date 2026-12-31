@@ -1,13 +1,13 @@
 // trap: a `.when`-guarded `present` write past the run's Int top (claim B1).
-// `Fill` writes any non-null number to `n` while the row is open. At `--int-range-max 5` no
-// state has `n > 5`, so BFS and TLC say `ok`; but the write reaches 6 at a range of 7, so the
-// rule holds at no range above 5 and z3 must not prove it "for any Int value". The `.when`
+// `Fill` writes any non-null number to `n` while the row is open. No two of 0..5 multiply to 7, so
+// BFS and TLC say `ok`; but the write reaches 7 at a range of 7, so the rule holds at no range
+// above 6 and z3 must not prove it "for any Int value". The `.when`
 // guard goes on the choice of every number, not on one arm per value up to the run's top, so z3
 // does not read the write as capped there; the rule is `unproved`, as for the same write
 // without `.when`.
 // flags: --int-range-max 5 --instance-count 1
 // expect Forbidden_Item_0: native=ok tlc=ok z3=unproved
-entity Item "商品" { id: Int @pk  open: Bool @default(true)  n: Int @null }
+entity Item "商品" { id: Int @pk  open: Bool @default(true)  n: Int @null  m: Int @default(1)  area: Int @null @derived(n * m) }
 usecase Add "追加"
 usecase Fill "記入"
 creates(Add, Item)
@@ -15,4 +15,4 @@ updates(Fill, Item)
 condition IsOpen "開いている"
 holds(IsOpen, Item.open == true)
 sets(Fill, Item.n == present).when(IsOpen)
-forbidden(Item, n > 5)
+forbidden(Item, area == 7)

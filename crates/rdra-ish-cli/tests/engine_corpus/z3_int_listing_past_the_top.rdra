@@ -1,4 +1,4 @@
-// trap: the rule of z3_int_listing_whole_range with two more values of range.
+// trap: the rule of z3_int_listing_whole_range with two more values of range, where 6 is no constant.
 // At 0..7 BumpItem writes 6, which the listing leaves out: every engine finds the violation,
 // and the proof leaves the refuted rule out. The default run must not prove it (#425).
 // flags: --int-range-max 7

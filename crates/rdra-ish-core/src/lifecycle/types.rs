@@ -136,6 +136,54 @@ pub struct VarDecl {
     pub site: Site,
     /// `@end(..)` values of a column: a slot may stay at one for good.
     pub ends: Vec<Value>,
+    /// The numbers of an Int-typed column, in order and without null: `0..=int_max` and the
+    /// constants the model compares it with or writes to it (`build/constants.rs`). A choice of
+    /// any number offers these, and a sum ends in one of them. Its domain, which every such
+    /// column shares, holds the constants of the others too.
+    pub numbers: Vec<Value>,
+}
+
+impl VarDecl {
+    /// The values a choice of any value offers: of an Int-typed column its own numbers and null,
+    /// not the constants of other columns.
+    pub fn offered<'a>(&'a self, ts: &super::TransitionSystem) -> impl Iterator<Item = Value> + 'a {
+        let own = |v: &Value| self.domain.number(*v).is_none() || self.numbers.contains(v);
+        (0..self.domain.size(ts)).map(Value::at).filter(own)
+    }
+
+    /// The numbers of an Int-typed column.
+    pub fn ints(&self) -> Option<Ints> {
+        let numbers = self.numbers.iter().filter_map(|v| self.domain.number(*v));
+        Some(Ints::with(self.domain.ints()?.top, numbers))
+    }
+
+    /// The number `k` more than `from`, where the column has it.
+    pub fn plus(&self, from: Value, k: i64) -> Option<Value> {
+        let sum = self.domain.number(from)?.checked_add(k)?;
+        let to = self.domain.of_number(sum)?;
+        self.numbers.contains(&to).then_some(to)
+    }
+
+    /// The guard that the column in `slot` has a number `k` more than its own: `col <= int_max -
+    /// k` over `0..=int_max`, and the numbers past it one by one. `None` where every number it has
+    /// from `-k` up does.
+    pub fn room(&self, k: i64, slot: &Term, int_max: u8) -> Option<Pred> {
+        let numbers = || self.numbers.iter().filter_map(|v| self.domain.number(*v));
+        let top = i64::from(int_max);
+        let past: Vec<i64> = numbers().filter(|n| *n > top).collect();
+        if k == 0 || (k < 0 && past.is_empty()) {
+            return None;
+        }
+        // Of `0..=int_max`, those whose sum is in it too: for `k < 0` all that `Floor` lets by.
+        let within = Pred::Cmp(slot.clone(), CmpOp::Le, Term::Int(top - k.max(0)));
+        let more =
+            numbers().filter(|n| (*n > top || n + k > top) && numbers().any(|to| to == n + k));
+        let more: Vec<Term> = more.map(Term::Int).collect();
+        Some(match more.is_empty() {
+            true => within,
+            false => Pred::Or(vec![within, Pred::In(slot.clone(), more)]),
+        })
+    }
 }
 
 /// The value a var holds in the initial states.
@@ -263,6 +311,19 @@ impl Ints {
         self.beyond.as_deref().unwrap_or_default()
     }
 
+    /// `0..=top` and those of `more` past it.
+    pub fn with(top: u8, more: impl IntoIterator<Item = i64>) -> Ints {
+        let past = more.into_iter().filter(|n| *n > i64::from(top));
+        let past: Vec<i64> = past
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        Ints {
+            top,
+            beyond: (!past.is_empty()).then(|| past.into()),
+        }
+    }
+
     /// How many numbers.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
@@ -270,7 +331,7 @@ impl Ints {
     }
 
     /// The `i`-th number. Past the last, one more than it for each: no value of the domain is.
-    fn at(&self, i: usize) -> i64 {
+    pub(crate) fn at(&self, i: usize) -> i64 {
         match i.checked_sub(usize::from(self.top) + 1) {
             None => i as i64,
             Some(j) => match (self.beyond().get(j), self.beyond().last()) {
@@ -282,7 +343,7 @@ impl Ints {
     }
 
     /// Where `n` is in them.
-    fn index(&self, n: i64) -> Option<usize> {
+    pub(crate) fn index(&self, n: i64) -> Option<usize> {
         match (0..=i64::from(self.top)).contains(&n) {
             true => usize::try_from(n).ok(),
             false => (self.beyond().binary_search(&n).ok()).map(|j| usize::from(self.top) + 1 + j),
@@ -382,6 +443,14 @@ impl Domain {
             Domain::Int(ints) => u8::try_from(ints.index(n)?).ok().map(Value),
             Domain::NullableInt(ints) => u8::try_from(ints.index(n)? + 1).ok().map(Value),
             _ => None,
+        }
+    }
+
+    /// What `value` is in `other`, a domain of this kind with every number of this one.
+    pub(crate) fn value_in(&self, value: Value, other: &Domain) -> Value {
+        match self.number(value) {
+            Some(n) => other.of_number(n).unwrap_or(value),
+            None => value,
         }
     }
 
@@ -1230,12 +1299,13 @@ impl Term {
     /// The least and the greatest number it can be when each column and `now` is in
     /// `0..=int_max`; `None` for a term that is no number, or when a step on the way can pass
     /// `ARITH_MOST`.
-    pub(crate) fn span(&self, int_max: u8) -> Option<(i64, i64)> {
+    pub(crate) fn span(&self, ts: &super::TransitionSystem) -> Option<(i64, i64)> {
         match self {
-            Term::Slot { .. } | Term::Now => Some((0, i64::from(int_max))),
+            Term::Slot { var, .. } => Some((0, ts.most_number(*var))),
+            Term::Now => Some((0, i64::from(ts.bounds.int_max))),
             Term::Int(n) => Some((*n, *n)),
             Term::Arith(a) => {
-                let ((l0, l1), (r0, r1)) = (a.lhs.span(int_max)?, a.rhs.span(int_max)?);
+                let ((l0, l1), (r0, r1)) = (a.lhs.span(ts)?, a.rhs.span(ts)?);
                 let ends = [(l0, r0), (l0, r1), (l1, r0), (l1, r1)].map(|(l, r)| arith(a.op, l, r));
                 Some((*ends.iter().min()?, *ends.iter().max()?))
             }

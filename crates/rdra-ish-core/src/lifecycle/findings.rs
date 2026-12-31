@@ -622,6 +622,7 @@ impl TransitionSystem {
             at: self.inst(e, k),
             exits,
             trace: Trace::default(),
+            short: self.short.clone(),
         }
     }
 
@@ -773,6 +774,7 @@ impl TransitionSystem {
                                 to: to_text.clone(),
                                 conditions,
                                 site: site.clone(),
+                                short: self.short.clone(),
                             },
                             None => StateDiag::ValueNeverChosen {
                                 action: action.name.clone(),
@@ -780,6 +782,7 @@ impl TransitionSystem {
                                 value: to_text.clone(),
                                 conditions,
                                 site: site.clone(),
+                                short: self.short.clone(),
                             },
                         }))
                     } else {
@@ -818,6 +821,7 @@ impl TransitionSystem {
             site: action.site.clone(),
             why,
             unlinked,
+            short: self.short.clone(),
         }
     }
 
@@ -938,6 +942,7 @@ impl TransitionSystem {
             column: column.clone(),
             value: text(value),
             into,
+            short: self.short.clone(),
         }
     }
 }

@@ -36,6 +36,7 @@ use std::num::NonZeroU8;
 
 use crate::model::{RefinesHigh, RefinesMap};
 
+use super::build::constants::{Column, Constants};
 use super::diag::has_errors;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
@@ -43,8 +44,8 @@ use super::narrow::id32;
 use super::select::Scope;
 use super::trace::{Change, Trace};
 use super::types::{
-    ActId, ActionOrigin, Bounds, Domain, EntId, InvText, Invariant, Ltl, LtlKind, Pred, Premise,
-    Value, VarId, VarKind,
+    ActId, ActionOrigin, Bounds, Domain, EntId, Ints, InvText, Invariant, Ltl, LtlKind, Pred,
+    Premise, Value, VarId, VarKind,
 };
 use super::{prove, Checks, ComponentRun, Fairness, PropertyVerdict, TransitionSystem};
 use crate::location::LocatedSpan;
@@ -625,7 +626,27 @@ fn high_bounds(low: &SemanticModel, decl: &RefinesDecl, bounds: &Bounds) -> Boun
     }
 }
 
+/// The columns the block maps, each of `low` with the one of `high` it stands for.
+fn same_columns(high: &SemanticModel, decl: &RefinesDecl) -> Vec<(Column, Column)> {
+    let pair = |m: &RefinesMap| {
+        let (RefinesLow::Column(lk, lc), Some(hn)) = (&m.low, &m.high) else {
+            return None;
+        };
+        let [he, hc] = hn.parts.as_slice() else {
+            return None;
+        };
+        let (hk, _) = high.entities.iter().find(|(_, e)| &e.id == he)?;
+        Some(((*lk, lc.clone()), (hk, hc.clone())))
+    };
+    decl.maps.iter().filter_map(pair).collect()
+}
+
 impl Pair {
+    /// The numbers both systems hold.
+    pub fn ints(&self) -> &Ints {
+        self.low.ints()
+    }
+
     /// Builds both systems at `bounds` (the low-level model's) and the mapping between them.
     pub fn build(
         low: &SemanticModel,
@@ -654,12 +675,11 @@ impl Pair {
             true => None,
             false => Some(with_conditions(low, decl)),
         };
-        let built_low = TransitionSystem::build(
-            low_model.as_ref().unwrap_or(low),
-            bounds.clone(),
-            &Scope::ALL,
-        );
-        let built_high = TransitionSystem::build(high, hb, &Scope::ALL);
+        let low_read = low_model.as_ref().unwrap_or(low);
+        let same = same_columns(high, decl);
+        let (of_low, of_high) = Constants::of_both((low_read, high), &same, bounds.int_max);
+        let built_low = TransitionSystem::build_with(low_read, bounds.clone(), of_low.clone());
+        let built_high = TransitionSystem::build_with(high, hb, of_high.clone());
         let mut problems = Vec::new();
         for (built, which) in [
             (&built_low, "this model"),
@@ -700,12 +720,12 @@ impl Pair {
         let (low_twin, high_twin) = match (&low_model, decl.invariant.is_empty()) {
             (Some(m), false) => {
                 let lt = (l.most_slots() > 1).then(|| {
-                    let mut t = TransitionSystem::build(m, one.clone(), &Scope::ALL).ts;
+                    let mut t = TransitionSystem::build_with(m, one.clone(), of_low).ts;
                     conditioned(&mut t, decl);
                     t
                 });
                 let ht = (h.most_slots() > 1)
-                    .then(|| TransitionSystem::build(high, one.clone(), &Scope::ALL).ts);
+                    .then(|| TransitionSystem::build_with(high, one.clone(), of_high).ts);
                 (lt, ht)
             }
             _ => (None, None),

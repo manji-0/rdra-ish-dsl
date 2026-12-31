@@ -108,7 +108,7 @@ impl<'m> Builder<'m> {
             op,
             rhs,
         }));
-        if term.span(self.bounds.int_max).is_none() {
+        if term.span(&self.ts).is_none() {
             return Err(Unheld::TooLarge);
         }
         let null = ld.has_null() || rd.has_null();
@@ -238,7 +238,7 @@ impl<'m> Builder<'m> {
         }
         let calculated = self.derived(ek, column).is_some();
         if let (false, EffectValue::Int(n)) = (calculated, value) {
-            if !(0..=i64::from(self.bounds.int_max)).contains(n) {
+            if self.ts.ints.index(*n).is_none() {
                 self.out_of_bounds(*n, site, ek);
             }
         }
@@ -420,7 +420,7 @@ impl<'m> Builder<'m> {
     /// The literal `n`, compared with `read`: `IntLiteralOutOfBounds` when it is no number `read`
     /// can be in this Int range.
     pub(super) fn int_term(&mut self, n: i64, read: &Term, ek: EntityKey, site: &Site) -> Term {
-        let (least, most) = read.span(self.bounds.int_max).unwrap_or((0, 0));
+        let (least, most) = read.span(&self.ts).unwrap_or((0, 0));
         if !(least..=most).contains(&n) {
             self.past(n, least..=most, site, ek);
         }

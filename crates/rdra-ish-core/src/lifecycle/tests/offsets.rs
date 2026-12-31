@@ -86,11 +86,12 @@ fn an_addition_is_a_transition_of_the_sum_behind_its_room() {
     );
 }
 
-/// Two Visits from 0 reach 4, and the third does not run: the sum, 6, is past the top.
+/// Two Visits from 0 reach 4, and the third does not run: the sum, 6, is past the top, and no rule
+/// names it.
 #[test]
 fn the_step_does_not_run_where_the_sum_leaves_the_range() {
     let d = derive_src(&format!(
-        "{COUNTER}\nforbidden(Counter, n == 4)\nforbidden(Counter, n > 5)\nforbidden(Counter, n == 5)\n"
+        "{COUNTER}\nforbidden(Counter, n == 4)\nforbidden(Counter, n > 9)\nforbidden(Counter, n == 3)\n"
     ));
     let mut violated: Vec<&str> = (d.diags.iter())
         .filter_map(|x| match &x.diag {
@@ -99,7 +100,7 @@ fn the_step_does_not_run_where_the_sum_leaves_the_range() {
         })
         .collect();
     violated.sort();
-    // n == 5: 4, then down one to 3, up two to 5.
+    // n == 3: 4, then down one.
     assert_eq!(
         violated,
         ["Forbidden_Counter_0", "Forbidden_Counter_2"],
@@ -362,7 +363,12 @@ fn a_sum_of_two_columns_goes_to_a_third() {
     let rules = "forbidden(Bill, status == closed, total == 5)\nforbidden(Bill, status == closed, total > 5)\nforbidden(Bill, status == closed, Bill.total < Bill.net)\nforbidden(Receipt, due == 5)\nforbidden(Receipt, due > 5)\n";
     assert_eq!(
         violated(&format!("{BILLS}{rules}")),
-        ["Forbidden_Bill_0", "Forbidden_Receipt_3"]
+        [
+            "Forbidden_Bill_0",
+            "Forbidden_Bill_1",
+            "Forbidden_Receipt_3",
+            "Forbidden_Receipt_4"
+        ]
     );
     let ts = system_from(BILLS, Bounds::VERIFY);
     assert!(ts.reference().is_some());

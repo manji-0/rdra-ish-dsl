@@ -4,6 +4,7 @@ use crate::lifecycle::narrow::id8;
 use rdra_ish_syntax::ast::Kind;
 use std::collections::{HashMap, HashSet};
 
+use super::naming::Named;
 use super::{first_buc, ActionDraft, Builder};
 use crate::analysis::{applied_bodies, AppliedBody};
 use crate::event_flow::collect_event_flows;
@@ -50,7 +51,9 @@ impl<'m> Builder<'m> {
         if wanted.is_empty() {
             return HashMap::new();
         }
-        let mut whole = Builder::new(self.model, self.bounds.clone());
+        let named = Named::collect(self.model);
+        let constants = named.constants(self.model, self.bounds.int_max);
+        let mut whole = Builder::new(self.model, self.bounds.clone(), named, constants);
         whole.entities();
         whole.clock();
         whole.usecase_actions(&Scope::ALL);

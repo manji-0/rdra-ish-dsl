@@ -45,7 +45,8 @@ fn broken(rules: &str) -> bool {
     violated(&derive_src(&format!("{LINE}{rules}\n")))
 }
 
-/// At Int 0..5: `total` runs to 25, `double` to 50, and `net` down to -2.
+/// At Int 0..5: `total` runs to 25, `double` to 50, and `net` down to -2. A rule that names a 5
+/// of a column has the run hold 6 there too.
 #[test]
 fn a_rule_reads_the_true_value() {
     for (rule, want) in [
@@ -56,7 +57,7 @@ fn a_rule_reads_the_true_value() {
         ("forbidden(Line, double == 50)", true),
         ("forbidden(Line, double != 50, total == 25)", false),
         ("forbidden(Line, big == true)", true),
-        ("forbidden(Line, big == true, price != 5)", false),
+        ("forbidden(Line, big == true, price < 5)", false),
         ("forbidden(Line, net < 0)", true),
         ("forbidden(Line, net < 0, total > 1)", false),
         ("forbidden(Line, total < qty, price > 0)", false),
@@ -217,5 +218,10 @@ fn a_value_the_lifecycle_cannot_work_out_is_an_error() {
     assert_eq!(past("forbidden(Line, a2 > 26)"), Some((26, 25)));
     assert_eq!(past("forbidden(Line, a2 == 26)"), Some((26, 25)));
     assert_eq!(past("forbidden(Line, a2 > 25)"), None);
-    assert_eq!(past("forbidden(Line, a > 6)"), Some((6, 5)));
+    // A column holds the constants it is compared with, and what is calculated follows.
+    assert_eq!(past("forbidden(Line, a > 6)"), None);
+    assert_eq!(
+        past("forbidden(Line, a > 6)\nforbidden(Line, a2 > 26)"),
+        None
+    );
 }

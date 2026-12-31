@@ -3,6 +3,7 @@
 
 use crate::lifecycle::narrow::id8;
 mod actions;
+pub(super) mod constants;
 mod events;
 mod links;
 mod many;
@@ -16,7 +17,7 @@ mod syntax_dump;
 mod transitions;
 mod vars;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::diag::{Diag, StateDiag};
 use super::types::{
@@ -25,6 +26,7 @@ use super::types::{
 };
 use super::{Built, Scope, TransitionSystem};
 use crate::model::{ConditionKey, EntityKey, FkId, SemanticModel, UseCaseKey};
+use constants::Constants;
 use naming::Named;
 
 pub(super) fn build(
@@ -32,8 +34,15 @@ pub(super) fn build(
     bounds: Bounds,
     scope: &Scope,
     mark_calls: bool,
+    given: Option<Constants>,
 ) -> Built {
-    let mut b = Builder::new(model, bounds);
+    let named = Named::collect(model);
+    let own = named.constants(model, bounds.int_max);
+    let given = given.filter(|given| *given != own);
+    // The reference reads the constants of the model alone.
+    let refers = given.is_none();
+    let mut b = Builder::new(model, bounds, named, given.unwrap_or(own));
+    b.refers = refers;
     b.mark_calls = mark_calls;
     b.entities();
     b.clock();
@@ -48,10 +57,19 @@ pub(super) fn build(
     b.finish(scope)
 }
 
+/// The integers `model` compares a number column with or writes to it.
+pub(super) fn written_integers(model: &SemanticModel) -> std::collections::BTreeSet<i64> {
+    Named::collect(model).written(model)
+}
+
 struct Builder<'m> {
     model: &'m SemanticModel,
     bounds: Bounds,
     named: Named,
+    /// The numbers past `int_max` that a run explores in each number column.
+    constants: HashMap<(EntityKey, String), BTreeSet<i64>>,
+    /// Whether the semantic reference reads what the builder does.
+    refers: bool,
     ts: TransitionSystem,
     ent_of: HashMap<EntityKey, EntId>,
     col_var: HashMap<(EntId, String), VarId>,
@@ -94,14 +112,16 @@ struct Builder<'m> {
 }
 
 impl<'m> Builder<'m> {
-    fn new(model: &'m SemanticModel, bounds: Bounds) -> Self {
-        let named = Named::collect(model);
+    fn new(model: &'m SemanticModel, bounds: Bounds, named: Named, constants: Constants) -> Self {
         let mut ts = TransitionSystem::empty(bounds.clone());
+        ts.ints = constants.ints;
         ts.clock = named.clock(model);
         Builder {
             model,
             bounds,
             named,
+            constants: constants.columns,
+            refers: true,
             ts,
             ent_of: HashMap::new(),
             col_var: HashMap::new(),
@@ -126,6 +146,7 @@ impl<'m> Builder<'m> {
 
     fn finish(mut self, scope: &Scope) -> Built {
         self.ts.layout();
+        self.ts.short = self.ts.gap();
         #[cfg(test)]
         self.plant_syntax_fault();
         #[cfg(any(test, feature = "shadow"))]
@@ -137,7 +158,7 @@ impl<'m> Builder<'m> {
         if let Some(d) = too_wide(bits, super::explore::MOST_PACKED_BITS) {
             self.diag(Vec::new(), d);
         }
-        let model = self.model;
+        let (model, refers) = (self.model, self.refers);
         let mut inactive: Vec<UseCaseKey> = self
             .active_ucs
             .iter()
@@ -168,7 +189,9 @@ impl<'m> Builder<'m> {
         let mut unchecked = self.unchecked;
         unchecked.sort();
         unchecked.dedup();
-        probe_reference(model, scope, &diags, &mut ts);
+        if refers {
+            probe_reference(model, scope, &diags, &mut ts);
+        }
         Built {
             ts,
             diags,
@@ -441,6 +464,8 @@ impl<'m> Builder<'m> {
 
     fn push_var(&mut self, kind: VarKind, domain: Domain, base: Value, site: Site) -> VarId {
         let id = VarId::at(self.ts.vars.len());
+        let range = (0..=i64::from(self.bounds.int_max)).filter_map(|n| domain.of_number(n));
+        let numbers = range.collect();
         self.ts.vars.push(VarDecl {
             kind,
             domain,
@@ -448,6 +473,7 @@ impl<'m> Builder<'m> {
             start: Start::Base,
             site,
             ends: Vec::new(),
+            numbers,
         });
         id
     }

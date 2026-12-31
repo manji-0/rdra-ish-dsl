@@ -211,6 +211,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         reference: _,
         clock: _,
         s_over_work: _,
+        short,
     } = a;
     let same_action = |(x, y): (&Action, &Action)| {
         let Action {
@@ -231,6 +232,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
     };
     *width == b.width
         && *offsets == b.offsets
+        && *short == b.short
         && *vars == b.vars
         && actions.len() == b.actions.len()
         && actions.iter().zip(&b.actions).all(same_action)

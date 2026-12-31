@@ -703,8 +703,8 @@ fn no_prove_conflicts_with_the_proofs_flags() {
 }
 
 /// A proof covers every bound at which the model builds (z3.md, Definition 3), and each line
-/// that says so names them: any number of rows, and every `--int-range-max` from the least
-/// one every Int literal fits (4 here) to 255, or 254 with a nullable Int column, past which
+/// that says so names them: any number of rows, and every `--int-range-max` from 1,
+/// since a run holds the constants past it too, to 255, or 254 with a nullable Int column, past which
 /// the column has more values than a state holds. The run's own range, 5, is one of them.
 #[test]
 fn a_proved_line_names_the_bounds_the_proof_covers() {
@@ -733,7 +733,7 @@ forbidden(Item, n == 4)
         let out = verify(&["--prove", file.to_str().unwrap()]);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let claim = format!(
-            "for any number of rows and every --int-range-max from 4 to {top}, in the whole model"
+            "for any number of rows and every --int-range-max from 1 to {top}, in the whole model"
         );
         assert!(
             stdout.contains(&format!("proved: Forbidden_Item_0 ({claim})\n")),
@@ -771,9 +771,9 @@ fn deny_unproved_fails_a_run_that_bfs_passes() {
         return;
     }
     // BFS passes the rule at 2 instances and again at 3 and 4, and the proof leaves it
-    // unproved (it fails only past the Int range), so only the proof fails the run. The
+    // unproved (it fails only at a number past the Int range that no line names), so only the proof fails the run. The
     // proof runs by default, so `--deny-unproved` needs no `--prove`.
-    let out = verify(&["--deny-unproved", &corpus("z3_int_listing_whole_range")]);
+    let out = verify(&["--deny-unproved", &corpus("z3_product_past_the_range")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
@@ -1009,7 +1009,7 @@ forbidden(Order, Shipment, Order.status == pending, Shipment.status == shipped).
     assert!(!stderr.contains("deferred"), "{stderr}");
 }
 
-/// An Int literal past the range in an entity `--entity` leaves out is deferred, and the
+/// An Int literal past what a calculated column can be in an entity `--entity` leaves out is deferred, and the
 /// action that holds it loses the effect at the run's bound. The printed range then holds only
 /// the bounds that defer the same errors: below the literal at the default 5, from it at 20.
 /// A bound that defers less is another system, not a fault of the proof.
@@ -1025,7 +1025,7 @@ fn the_int_range_holds_only_bounds_that_defer_the_same_errors() {
     std::fs::write(
         &model,
         r#"entity Door "扉" { id: Int @pk  n: Int @default(0) }
-entity Box "箱" { id: Int @pk  k: Int @default(0) }
+entity Box "箱" { id: Int @pk  k: Int @default(0)  area: Int @derived(k * k) }
 usecase Fit "扉設置"
 usecase Bump "数える"
 usecase Pack "箱作成"
@@ -1035,18 +1035,18 @@ updates(Bump, Door)
 sets(Bump, Door.n == 1)
 creates(Pack, Box)
 updates(Big, Box)
-sets(Big, Box.k == 9)
+sets(Big, Box.k == 1)
 forbidden(Door, n > 1)
-forbidden(Box, k > 9)
+forbidden(Box, area > 64)
 "#,
     )
     .unwrap();
     let model = model.to_str().unwrap();
     for (flags, range) in [
-        (&[][..], "every --int-range-max from 1 to 8"),
+        (&[][..], "every --int-range-max from 1 to 7"),
         (
             &["--int-range-max", "20"][..],
-            "every --int-range-max from 9 to 255",
+            "every --int-range-max from 8 to 255",
         ),
     ] {
         let mut args = vec!["--entity", "Door"];
@@ -1067,10 +1067,10 @@ forbidden(Box, k > 9)
 }
 
 /// A proof holds for any Int value, so no guard of a step may read the run's Int range. A
-/// `present` write guarded by `.when(C)` lists the values it may write, `1..=max` at the run's
-/// range, and the guard that pins the write to `C` named each of them: z3 then read the write
-/// as capped at `max`, and proved `n > 5` at `--int-range-max 5` though `Fill` writes 6 at a
-/// range of 7. The same write without `.when` was unproved, as both are now.
+/// `present` write guarded by `.when(C)` lists the values it may write, up to the greatest the run
+/// holds, and the guard that pins the write to `C` named each of them: z3 then read the write as
+/// capped there, and proved a rule that `Fill` breaks with a 7 (7 = 1 * 7, and a run holds 0..5).
+/// The same write without `.when` was unproved, as both are now.
 #[test]
 fn a_guarded_present_write_reaches_past_the_int_range() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
@@ -1084,7 +1084,7 @@ fn a_guarded_present_write_reaches_past_the_int_range() {
         std::fs::write(
             &file,
             format!(
-                r#"entity Item "i" {{ id: Int @pk  open: Bool @default(true)  n: Int @null }}
+                r#"entity Item "i" {{ id: Int @pk  open: Bool @default(true)  n: Int @null  m: Int @default(1)  area: Int @null @derived(n * m) }}
 usecase Add "a"
 usecase Fill "f"
 creates(Add, Item)
@@ -1092,7 +1092,7 @@ updates(Fill, Item)
 condition IsOpen "o"
 holds(IsOpen, Item.open == true)
 sets(Fill, Item.n == present){when}
-forbidden(Item, n > 5)
+forbidden(Item, area == 7)
 "#
             ),
         )
@@ -1171,7 +1171,7 @@ fn a_rule_that_holds_only_under_the_int_bound_is_unproved() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {
         return;
     }
-    // At Int 0..5 no qty passes 5, so `check` passes; Adjust may write any number.
+    // No two of 0..5 multiply to 7, so `check` passes; Adjust may write any number.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_int_top");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -1181,6 +1181,8 @@ fn a_rule_that_holds_only_under_the_int_bound_is_unproved() {
         r#"entity Item "商品" {
   id: Int @pk
   qty: Int @null
+  price: Int @default(1)
+  total: Int @null @derived(qty * price)
 }
 
 usecase CreateItem "登録"
@@ -1189,7 +1191,7 @@ usecase Adjust "調整"
 creates(CreateItem, Item)
 updates(Adjust, Item)
 sets(Adjust, Item.qty == present)
-forbidden(Item, qty > 5)
+forbidden(Item, total == 7)
 "#,
     )
     .unwrap();
@@ -1583,7 +1585,7 @@ fn an_unproved_rule_that_passes_at_3_is_checked_at_4() {
         "escalated: Quantifier_Member_0: ok at 3 instances, counterexample at 4 instances (BFS on its cone; ok at 2)",
         "{stdout}"
     );
-    let out = verify(&["--prove", &corpus("z3_int_listing_guard")]);
+    let out = verify(&["--prove", &corpus("z3_product_past_the_range")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(

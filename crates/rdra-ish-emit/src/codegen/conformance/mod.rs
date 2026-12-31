@@ -25,10 +25,11 @@ use serde::{Deserialize, Serialize};
 
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Bounds, CallCone, CallCones, CallRules, Domain, EntId, Param, ParamRole,
-    RangeLeftOut, State, StateDiag, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault,
-    WalkStep,
+    State, StateDiag, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault, WalkStep,
 };
-use rdra_ish_core::model::{DerivedExpr, EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey};
+use rdra_ish_core::model::{
+    DerivedExpr, EffectValue, EntityKey, NodeRef, RelKind, UseCaseKey, ValueRange,
+};
 use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
@@ -1282,23 +1283,35 @@ pub fn traces(
 /// leave a column at 0 where the code writes the number. It holds a number of each `@range` too.
 /// What `rows`' own range leaves out counts no more than it did there.
 fn least_range(model: &SemanticModel, rows: &Bounds) -> u8 {
-    // The numbers and the ranges a run up to `int_max` leaves out.
+    let written = TransitionSystem::written_integers(model);
+    let ranges: HashMap<(&str, &str), &ValueRange> = (model.entities.values())
+        .flat_map(|e| e.columns.iter().map(move |c| (e, c)))
+        .filter_map(|(e, c)| Some(((e.id.as_str(), c.name.as_str()), c.range.as_ref()?)))
+        .collect();
+    // The numbers and the ranges that `0..=int_max` leaves out: a run holds constants past it, but
+    // not the numbers between.
     let left_out = |int_max: u8| {
         let bounds = Bounds {
             int_max,
             ..rows.clone()
         };
         let built = TransitionSystem::build_for_code(model, bounds);
-        let mut count = (0, 0);
+        let top = i64::from(int_max);
+        let mut count = (written.iter().filter(|n| **n > top).count(), 0);
+        for v in built.ts.vars() {
+            let VarKind::Column { entity, column, .. } = &v.kind else {
+                continue;
+            };
+            let range = ranges.get(&(built.ts.entity(*entity).id.as_str(), column.as_str()));
+            if v.ints().is_some() && range.is_some_and(|r| r.explored(0..=top).is_none()) {
+                count.1 += 1;
+            }
+        }
         for d in built.diags.iter().chain(&built.selection.deferred) {
             match d.diag {
                 StateDiag::IntLiteralOutOfBounds { .. } | StateDiag::ClockTooShort { .. } => {
                     count.0 += 1;
                 }
-                StateDiag::RangeNotExplored {
-                    left_out: RangeLeftOut::All,
-                    ..
-                } => count.1 += 1,
                 _ => {}
             }
         }
@@ -2528,6 +2541,20 @@ impl<'a> Cx<'a> {
         (self.domain.ranges_where(|(min, _)| min < 0), raised)
     }
 
+    /// Whether no run holds `n`, past `0..=int_max`, in the column `key`: it is none of the
+    /// constants of the model there.
+    fn unexplored(&self, key: &str, n: i64) -> bool {
+        let of = |v: &&rdra_ish_core::lifecycle::VarDecl| match &v.kind {
+            VarKind::Column { entity, column, .. } => {
+                format!("{}.{column}", self.ts.entity(*entity).id) == key
+            }
+            _ => false,
+        };
+        let ints = self.ts.vars().iter().find(of).and_then(|v| v.ints());
+        n > i64::from(self.ts.bounds.int_max)
+            && ints.is_none_or(|ints| ints.iter().all(|held| held != n))
+    }
+
     /// The column a store in the state `lines` holds a number in that the model was not checked
     /// at, and that the code lets it hold: `Entity.column at -1`.
     fn number_past_checked(&self, port: &PortDecl, lines: &[String]) -> Option<String> {
@@ -2542,7 +2569,7 @@ impl<'a> Cx<'a> {
                 let (field, _) = p.tracked.iter().find(|(f, _)| f.wire == name)?;
                 let key = format!("{entity}.{}", field.wire);
                 let past = (n < 0 && lowered.contains(&key))
-                    || (n > i64::from(self.ts.bounds.int_max) && raised.contains(&key));
+                    || (self.unexplored(&key, n) && raised.contains(&key));
                 past.then(|| format!("{key} at {n}"))
             })
         })
@@ -2624,12 +2651,13 @@ impl<'a> Cx<'a> {
                     let VarKind::Column { entity, column, .. } = &ts.var(var).kind else {
                         return false;
                     };
+                    let key = format!("{}.{column}", ts.entity(*entity).id);
                     let further = match wrote {
                         Some(n) if n < 0 => &lowered,
-                        Some(n) if n > i64::from(ts.bounds.int_max) => &raised,
+                        Some(n) if self.unexplored(&key, n) => &raised,
                         _ => return false,
                     };
-                    further.contains(&format!("{}.{column}", ts.entity(*entity).id))
+                    further.contains(&key)
                 }
                 Pred::Cmp(
                     Term::Slot {
@@ -2652,6 +2680,25 @@ impl<'a> Cx<'a> {
                         _ => n > *end && raised.contains(&key),
                     }
                 }
+                // An addition to a column with constants past the range.
+                Pred::Or(_) if g.why == GuardWhy::Room => action.effects.iter().any(|eff| {
+                    let Effect::Transition {
+                        var,
+                        param,
+                        offset: Some(k),
+                        ..
+                    } = eff
+                    else {
+                        return false;
+                    };
+                    let VarKind::Column { entity, column, .. } = &ts.var(*var).kind else {
+                        return false;
+                    };
+                    let key = format!("{}.{column}", ts.entity(*entity).id);
+                    let slot = usize::from(params[usize::from(*param)]);
+                    let held = ts.var(*var).domain.number(state.get(ts, *var, slot));
+                    held.is_some_and(|n| self.unexplored(&key, n + k)) && raised.contains(&key)
+                }),
                 _ => false,
             })
     }
@@ -3275,7 +3322,7 @@ impl<'a> Cx<'a> {
                 let taken = |n: &i64| {
                     (input.limit.as_ref()).is_none_or(|limit| limit.takes(&n.to_string()))
                 };
-                let numbers: Vec<Given> = (0..=i64::from(self.ts.bounds.int_max))
+                let numbers: Vec<Given> = (self.ts.ints().iter())
                     .filter(taken)
                     .map(Given::Number)
                     .collect();

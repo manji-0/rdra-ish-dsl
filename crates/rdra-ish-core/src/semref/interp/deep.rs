@@ -354,10 +354,16 @@ fn act(ents: &[Ent], a: &Act, paths: &mut WritePaths) -> Result<Value, String> {
 
 impl RefModel {
     /// This model as Lean's `Deep.Model`; `model` is the `SemanticModel` it was read from,
-    /// for each key's shape and role. `Err` names a construct Lean's fragment does not hold.
-    pub fn to_deep_json(&self, model: &SemanticModel) -> Result<Value, String> {
+    /// for each key's shape and role, at the bound `int_max` it was read at.
+    /// `Err` names a construct Lean's fragment does not hold.
+    pub fn to_deep_json(&self, model: &SemanticModel, int_max: i64) -> Result<Value, String> {
         if (self.ents.iter()).any(|e| e.cols.iter().any(|c| c.range.is_some())) {
             return Err("a column with a @range".into());
+        }
+        // `Ty.vals` of the Lean model is `0..=intMax`.
+        let past = |c: &Col| c.numbers.last().is_some_and(|n| *n > int_max);
+        if (self.ents.iter()).any(|e| e.cols.iter().any(past)) {
+            return Err("a column with constants past the bound".into());
         }
         let mut ents = Vec::new();
         for e in &self.ents {

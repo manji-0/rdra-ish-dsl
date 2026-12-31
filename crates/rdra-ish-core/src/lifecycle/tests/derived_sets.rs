@@ -57,15 +57,20 @@ fn a_copy_takes_the_true_value_and_stops_past_the_range() {
     assert!(!line(&format!(
         "{copy}forbidden(Line, billed > 0, billed != amount)"
     )));
-    // 4 = 2 * 2 is in 0..5; 6 = 2 * 3 is past it, so no step bills it.
+    // 4 = 2 * 2 is in 0..5; 6 = 2 * 3 is past it, so no step bills it, but where a rule names it.
     assert!(line(&format!("{copy}forbidden(Line, billed == 4)")));
     assert!(!line(&format!(
+        "{copy}forbidden(Line, billed > 0, qty == 2, price == 3)"
+    )));
+    assert!(line(&format!(
         "{copy}forbidden(Line, billed > 0, amount > 5)"
     )));
     // On the row the step creates.
     let made = "sets(Add, Line.billed == Line.amount)\n";
     assert!(!line(&format!("{made}forbidden(Line, billed != amount)")));
-    assert!(!line(&format!("{made}forbidden(Line, amount > 5)")));
+    assert!(!line(&format!(
+        "{made}forbidden(Line, qty == 2, price == 3)"
+    )));
     assert!(line(&format!("{made}forbidden(Line, amount == 5)")));
 }
 

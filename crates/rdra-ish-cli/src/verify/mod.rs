@@ -365,6 +365,7 @@ fn run_checks(
     );
     let cones = jobs.len();
     let line = rdra_ish_core::lifecycle::BoundsLine::verify(bounds, Some(caps))
+        .of(model)
         .with_scope(scope.line(model, &selection));
     if let Some(report) = json.as_deref_mut() {
         report.bounds.text = line.to_string();

@@ -4,12 +4,13 @@
 
 ## What the bounds approximate
 
-- **Bounds.** `InstanceCount` (default 2) and `IntRange` (default `0..5`). An `ok` says
+- **Bounds.** `InstanceCount` (default 2) and `IntRange` (default `0..5` and the constants of the model). An `ok` says
   nothing outside them. A deleted slot is never reused.
 - **Int values.** Int, Money, Decimal, Date, and DateTime columns that something reads are
-  variables over `IntRange`. A literal or an integer `@default` outside it is
-  `IntLiteralOutOfBounds`, an error in `check` too: raise `--int-range-max` or lower the
-  value.
+  variables over `0..5`. A column also takes each number the model compares it with or writes to it,
+  and the ones beside it: `fee >= 500` adds 499, 500 and 501, so write the real number. A count that
+  goes up by one does not reach it, and what waits for it is a warning `at the bound`: pass the
+  `--int-range-max` it names. A literal below 0 is `IntLiteralOutOfBounds`, an error in `check` too.
 - **`now`.** A global clock that ticks through `IntRange`. Nothing pins a column compared to
   `now`, so a missing deadline shows as a violation (`samples/now_coupon.rdra`).
 - **Atomic use case.** A use case is one atomic step per transaction group it writes. One

@@ -1060,7 +1060,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@range(a..b)` | The numbers an `Int`, `Money` or `Decimal` holds, both ends included, with `*` for an open end: `@range(1..100)`, `@range(0.01..*)`, `@range(-5..5)` ([Value conditions](#value-conditions)). |
 | `@format(email)`, `@format(uuid)`, `@format(guid)`, `@format(ulid)`, `@format(base64)` | What the text of a `String` spells ([Text formats](#text-formats)). |
 | `@null` | Nullable: `null` is one of the column's values. A nullable `Int`, `String`, ... is an axis `{null, present}`; a nullable `Enum`, `Bool` or variation column holds `null` beside its values (see [Null](#null)). |
-| `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..--int-range-max` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
+| `@default(v)` | The start value. On an `Enum`, one of its values (else `InvalidEnumVariant`); on a `Bool`, `true` or `false` (else `InvalidBoolValue`); on a variation column, one of its values (else `InvalidVariationValue`); `@default(null)` is none of these. An integer default on a numeric or date column a rule reads lies in `0..2147483647` (else `IntLiteralOutOfBounds_<Entity>_<value>`). A variation column starts at any value unless the creating use case sets it; its `@default` does not pick the start (info `DefaultOnVariationIgnored`, see [Actions](./state-derivation.md#actions)). |
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation, and a date a rule reads as the time of the creation. Another type is `InvalidColumnFunction`. |
 | `@on_update(now())` | Each update writes the current date or time (`Date` / `DateTime`); the SQL export leaves it to a trigger or the application. |
 | `@generated(identity \| uuid \| ulid)` | How a key is made: `identity` (an `Int` the database numbers), `uuid` (a `String` with a random UUID), `ulid` (a `String` the application fills). A key column copies its parent column's type. `verify` takes a set with such a column as unique, unless a use case sets the column ([Unique column sets](./state-derivation.md#unique-column-sets)). A wrong type or value is `InvalidColumnFunction`. |
@@ -2700,10 +2700,10 @@ property; a rule `check` must enforce is a `forbidden`, `invariant`, or `after` 
 - In TLA+, `after(UC).assert(...)` is its own `PROPERTY`, `[][(\A p : UC(p) => post')]_vars`, and
   each rule its own `INVARIANT` ([formal-verification.md](./formal-verification.md)).
 - `Int`, `Money`, `Decimal`, `Date`, and `DateTime` columns something names are `0..5` variables
-  (`null` added when nullable); `--int-range-max` changes the top. An Int literal outside it, or
-  an integer `@default` outside it on a column a rule reads, is
-  `IntLiteralOutOfBounds_<Entity>_<value>`: the model fails `check` and `verify` stops. `0` and
-  the top are valid.
+  (`null` added when nullable); `--int-range-max` changes the top. A column also takes the
+  [constants](./state-derivation.md#constants-of-the-model) the model compares it with or writes to it, such as the 500 of `fee >= 500`. An Int
+  literal below 0 or past 2147483647, or such an integer `@default` on a column a rule reads, is
+  `IntLiteralOutOfBounds_<Entity>_<value>`: the model fails `check` and `verify` stops.
 
 **Quantifier rules.** `invariant(Entity).when(conditions...).has(Related.col == val)` /
 `.none(...)` is a to-many rule over present rows: `none` fails where the anchor's guard holds

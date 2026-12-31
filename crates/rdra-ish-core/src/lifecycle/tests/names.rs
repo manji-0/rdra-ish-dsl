@@ -108,12 +108,14 @@ fn one_of_each() -> Vec<StateDiag> {
             states: 1,
             site: site(),
             trace: Trace::default(),
+            short: None,
         },
         StateDiag::NoWitness {
             entity: "Order".into(),
             column: "status".into(),
             value: "paid".into(),
             into: vec![],
+            short: None,
         },
         StateDiag::NeverRuns {
             action: "Pay_2".into(),
@@ -121,6 +123,7 @@ fn one_of_each() -> Vec<StateDiag> {
             site: site(),
             why: Blocked::Together,
             unlinked: vec![],
+            short: None,
         },
         StateDiag::Deadlock {
             entity: "Order".into(),
@@ -138,6 +141,7 @@ fn one_of_each() -> Vec<StateDiag> {
                 why: Blocked::Together,
             }],
             trace: Trace::default(),
+            short: None,
         },
         StateDiag::AssertOnInertUseCase {
             anchor: "Noop".into(),
@@ -248,6 +252,7 @@ fn one_of_each() -> Vec<StateDiag> {
             to: "file".into(),
             conditions: vec!["Ready".into()],
             site: site(),
+            short: None,
         },
         StateDiag::ValueNeverChosen {
             action: "Draft".into(),
@@ -255,6 +260,7 @@ fn one_of_each() -> Vec<StateDiag> {
             value: "free".into(),
             conditions: vec!["NotFinal".into()],
             site: site(),
+            short: None,
         },
         StateDiag::UnjoinedGuardRead {
             condition: "SettlementSigned".into(),
@@ -339,6 +345,7 @@ fn one_of_each() -> Vec<StateDiag> {
             }],
             one_instance: true,
             site: site(),
+            short: None,
         },
         StateDiag::LiftFault {
             name: "Forbidden_Order_0".into(),

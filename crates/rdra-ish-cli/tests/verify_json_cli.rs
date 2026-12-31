@@ -320,7 +320,7 @@ fn denying_an_unproved_rule_does_not_change_its_bounded_verdict() {
     }
     let json = report(
         &[
-            "crates/rdra-ish-cli/tests/engine_corpus/z3_int_listing_whole_range.rdra",
+            "crates/rdra-ish-cli/tests/engine_corpus/z3_product_past_the_range.rdra",
             "--deny-unproved",
         ],
         1,

@@ -445,7 +445,7 @@ fn no_proved_rule_has_a_bounded_counterexample() {
 
 /// The engine-corpus cases, proved at `verify`'s bounds without their flags, against BFS at
 /// one, two, and three instances and at a wider Int range. The corpus holds the models built
-/// to split the engines: `z3_int_listing_whole_range` passes BFS at 0..5 and fails at 0..7.
+/// to split the engines: `z3_product_past_the_range` passes BFS at 0..5 and fails at 0..7.
 #[test]
 fn no_proved_rule_has_a_bounded_counterexample_in_the_corpus() {
     let Some(z3) = find_z3() else { return };

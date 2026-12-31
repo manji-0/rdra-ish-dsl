@@ -41,7 +41,7 @@ relation, and whether a relation crosses systems.
    empty), `Decimal(10, 2)`, `DateTime(tz)` (`InvalidTypeArgs` otherwise); a function on a column of the wrong type is
    `InvalidColumnFunction`. A key unique within a tenant is `@unique(tenant_id, code)`.
    Write `@check` and `@derived` unquoted.
-   An integer `@default` on a column a rule reads lies in `0..--int-range-max`, or
+   An integer `@default` on a column a rule reads lies in `0..2147483647`, or
    `check` fails `IntLiteralOutOfBounds_<Entity>_<value>`. Write `table "order_lines"`
    under the entity when the table name differs; only the SQL and DBML exports read it.
 2. Type a column by a `variation` when an actor chooses its value:

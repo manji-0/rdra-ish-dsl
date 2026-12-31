@@ -42,7 +42,7 @@ fn numbers(src: &str, column: &str) -> Vec<String> {
 #[test]
 fn a_run_holds_the_numbers_of_the_range_alone() {
     assert_eq!(numbers(CART, "qty"), ["1", "2", "3"]);
-    assert_eq!(numbers(CART, "price"), ["1", "2", "3", "4", "5"]);
+    assert_eq!(numbers(CART, "price"), ["1", "2", "3", "4", "5", "6"]);
     let guards = |src: &str| {
         let ts = system_from(src, Bounds::STATES);
         let all = ts.actions.iter().flat_map(|a| &a.guards);
@@ -94,12 +94,16 @@ fn a_range_a_run_cannot_hold_is_a_warning() {
         let src = CART.replace("@range(1..3)", range);
         (state_diags(&src), numbers(&src, "qty"))
     };
+    // Past 0..5, a run holds the lowest two and the highest.
     let (diags, held) = of("@range(6..9)");
+    assert_eq!(diags, Vec::<String>::new());
+    assert_eq!(held, ["6", "7", "9"]);
+    let (diags, held) = of("@range(3000000000..4000000000)");
     assert_eq!(
         diags,
-        ["no number of the @range(6..9) of Cart.qty is in 0..5, so the column is explored as 0..5, without its range"]
+        ["no number of the @range(3000000000..4000000000) of Cart.qty is in 0..5, so the column is explored as 0..5, without its range"]
     );
-    assert_eq!(held, ["0", "1", "2", "3", "4", "5"]);
+    assert_eq!(held, ["0", "1", "2", "3", "4", "5", "6"]);
     let (diags, held) = of("@range(-3..2)");
     assert_eq!(
         diags,

@@ -1,0 +1,39 @@
+// trap: constants past the run's range, and the columns they reach.
+// The limit is 500 and a number starts at 40, both past Int 0..5: a run that holds 0..5 alone
+// can say nothing of either. It holds each constant and the numbers beside it, in the column the
+// model writes it beside and in those a copy or a sum joins to that one.
+// - Forbidden_Order_0 (`free`, fee < 500): `Free` runs at 500 or more alone.
+// - Forbidden_Order_1 (`free`, fee > 500): 501 is past the limit too.
+// - Forbidden_Order_2 (fee == 499): the copy takes every number of the zone's fee.
+// - Forbidden_Order_3 (tries > 41): from 40, two steps up reach 42.
+// expect Forbidden_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Order_1: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Order_2: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Order_3: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+entity Zone "Zone" { id: Int @pk  fee: Int }
+entity Order "Order" {
+  id: Int @pk
+  fee: Int @default(0)
+  tries: Int @default(40)
+  status: Enum(open, free) @default(open) @end(open, free)
+}
+relate(Order, Zone, N:1)
+usecase AddZone "add"
+usecase Place "place"
+usecase Free "free"
+usecase Retry "retry"
+creates(AddZone, Zone)
+chooses(AddZone, Zone.fee)
+creates(Place, Order)
+sets(Place, Order.fee == Zone.fee)
+condition Large "large"
+holds(Large, Order.fee >= 500)
+updates(Free, Order)
+transitions(Free, Order.status, open -> free)
+applies_to(Large, Free)
+updates(Retry, Order)
+sets(Retry, Order.tries == Order.tries + 1)
+forbidden(Order, status == free, fee < 500)
+forbidden(Order, status == free, fee > 500)
+forbidden(Order, fee == 499)
+forbidden(Order, tries > 41)

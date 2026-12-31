@@ -194,10 +194,6 @@ impl Group {
 }
 
 impl TransitionSystem {
-    fn var_domain_size(&self, var: VarId) -> usize {
-        self.var(var).domain.size(self)
-    }
-
     /// The copy that `guard` of `a` is, when a step can follow the source from one value to any
     /// other: the target takes each value the source holds, and nothing else pins the one or the
     /// other in this step.
@@ -226,7 +222,7 @@ impl TransitionSystem {
         let numbers = target.is_numeric() && source.is_numeric() && (null(target) || !null(source));
         let any = a.effects.iter().any(|e| {
             matches!(e, Effect::Choose { var, param, values, .. }
-                if (*var, *param) == to && values.len() == target.size(self))
+                if (*var, *param) == to && values.len() == self.var(to.0).offered(self).count())
         });
         let free = pinned((to.0, At::Next(to.1))) == 1 && pinned((from, at)) == 0;
         (any && free && (numbers || target == source)).then_some(Pin { to, from })
@@ -416,8 +412,9 @@ impl TransitionSystem {
             for &c in &group.vars {
                 let decl = self.var(c);
                 let class = |v: usize| group.class(key(&decl.domain, v));
-                let n = self.var_domain_size(c);
-                let classes = (0..n).map(class).collect::<BTreeSet<_>>().len();
+                let offered = || decl.offered(self).map(|v| usize::from(v.0));
+                let n = offered().count();
+                let classes = offered().map(class).collect::<BTreeSet<_>>().len();
                 if classes == n {
                     continue;
                 }
@@ -848,7 +845,7 @@ transitions(Close, Ride.status, open -> done)
     }
 
     /// The rules and the guard read the fee where a copy took it, so the zone's keeps one number
-    /// on each side of what they tell apart: 0 to 1, 2 to 3, 4 and 5.
+    /// on each side of what they tell apart: 0 to 1, 2 to 3, 4 with 6, and 5.
     #[test]
     fn a_number_keeps_one_value_per_class_of_the_columns_it_is_copied_to() {
         let ts = rides(
@@ -864,7 +861,7 @@ forbidden(Ride, status == done, fee > 1)
 forbidden(Ride, fee == 5)",
         );
         for cut in [ClassCut::Numbers, ClassCut::Every] {
-            assert_eq!(lumped(&ts, cut), ["Zone.fee 4/6"]);
+            assert_eq!(lumped(&ts, cut), ["Zone.fee 4/7"]);
         }
     }
 

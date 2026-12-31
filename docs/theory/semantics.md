@@ -89,7 +89,7 @@ Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5`
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
 values, or an Enum or a variation of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
-(D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, the integer `@default` of a column read or written as a number (D2) or a literal of a predicate, is outside `0..m` (`IntLiteralOutOfBounds`).
+(D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, the integer `@default` of a column read or written as a number (D2) or a literal of a predicate, is one no run holds: below 0, past `2^31 - 1`, or, where it is compared with an arithmetic `@derived` column, none that column can be (`IntLiteralOutOfBounds`).
 
 *Implemented by* `lifecycle::types::Bounds` (`instances`, `per_entity`, `int_max`,
 `Bounds::STATES`, `Bounds::VERIFY`). Every call that turns the flags into bounds goes
@@ -132,7 +132,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | an entity `E ∈ Ent` | `Exists(E)` | `{absent, present, deleted}` | always |
 | a column of type Enum | the column | its declared values, with `⊥` first under `@null` | always |
 | a column of type Bool | the column | `{false, true}`; `{⊥, false, true}` under `@null` | always |
-| a column of type Int, Money, Decimal, Date, or DateTime | the column | `[m+1]`, or `[m+1]⊥` under `@null` | it is read as a number |
+| a column of type Int, Money, Decimal, Date, or DateTime | the column | `N_c(m)` (below), or `N_c(m)⊥` under `@null` | it is read as a number |
 | a column of such a type under `@null`, not read as a number | the column | `{⊥, present}` | always |
 | a String column under `@null` | the column | `{⊥, present}` | always |
 | a column typed by a `variation` | the column | the variation's values, with `⊥` first under `@null` | it is named |
@@ -143,6 +143,18 @@ variation column only such lines mention is read by nothing, and has no variable
 | a tracked event `Ev` (D11) | the latch `E._raised_Ev` | `{false, true}` | `E` is a mark entity of `Ev` that a handler without `.counted` on its `triggers(Ev, …)` reads |
 | `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` that `UC` reads |
 | a predicate reads `now` | `now`, one global component | `[m+1]` | always |
+
+**The numbers of a column.** `N_c(m)`, for a column `c` read as a number, is `[m+1]` and the *constants* of `c` past `m`:
+
+- `k - 1`, `k` and `k + 1` for each integer literal `k ≥ m` a `sets` writes to `c` or a predicate compares `c` with;
+- the integer `@default` of `c`;
+- for a `@range` of `c` with no integer in `[m+1]`, its two lowest integers and its highest;
+- the constants of each column that a copy, a comparison or a sum joins to `c`, through any number of
+  joins, also through a `@derived` column.
+
+A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of every column together are more
+than 256 values, a literal `k` gives `k` alone. The two models of a refinement take the constants of the columns the
+block maps from both ([refinement.md](./refinement.md)). `core/build/constants.rs` finds them, and the semantic reference on its own (`semref/interp.rs::constants`).
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
@@ -423,12 +435,12 @@ parameter `p`, applied to the pre-state `s`:
 | `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column and every `drives` proposition of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
-| `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
+| `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `N_c(m)` (a choice) |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row, but for a `given(E.d)`, read on the post-state |
-| `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
+| `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ∈ N_c(m)` for `+ k`, `c[p] - k ∈ N_c(m)` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
 | `sets(UC, E.c == E.c + F.d)`, `- F.d` (an addition of a column; both columns Int with no `@null`, `F.d` stored or an arithmetic `@derived` one; on a row the step creates `c` has a `@default`) | `F`'s row `q` is found as a copy's; `0 ≤ c[p] + d[q] ≤ m` for `+`, `0 ≤ c[p] - d[q] ≤ m` for `-` | `c[p] := c[p] + d[q]` (or `c[p] - d[q]`), with `c[p]` read before the step, where the slot of a row the step creates holds the base value of `c`, its `@default` (D3), and `d[q]` read as a copy reads it |
 | `sets(UC, E.c == A.x + B.y)`, `- B.y` with `A.x` not `E.c` (an addition of two columns; the three Int with no `@null`, the two read stored or arithmetic `@derived` ones) | The rows `q` of `A` and `r` of `B` are found as a copy's; `0 ≤ x[q] + y[r] ≤ m` for `+`, `0 ≤ x[q] - y[r] ≤ m` for `-` | `c[p] := x[q] + y[r]` (or `x[q] - y[r]`), each read as a copy reads it |
-| `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key; where `F.d` is an arithmetic `@derived` column, its value is null or in `[m+1]` | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates; an arithmetic `@derived` `F.d` has the value of its expression over those reads |
+| `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key; where `F.d` is an arithmetic `@derived` column, its value is null or in `N_c(m)` | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates; an arithmetic `@derived` `F.d` has the value of its expression over those reads |
 | `sets(UC, E.c == t)`, `t` a date: `now`, `E.c` or `F.d`, or one of them `+ l` or `- l` with `l` a length of time | the marks of `t` (D12) are null or in `[m+1]`; `F`'s row is found as a copy's | `c[p] := ` the marks of `t`: `now`, `c[p]` before the step (`now` where the step creates `p` and `c` has `@default(now())`), or `d[q]` as a copy reads it, `± marks(l)`. A null column gives null. Where nothing reads `c` as a number, `c[p] := present`, or no change for a `c` without `@null`, which is no variable |
 | `sets(UC, E.c == tᵢ).when(Cᵢ)`, one or more lines for `c`, at least one `tᵢ` a date | some line whose body `Cᵢ` holds has its value in `c`'s domain | one successor per such value, as for `vᵢ` above |
 | a created row with a `@default(now())` on `c`, read as a number, that the step does not write | — | `c[p] := now` |
@@ -482,7 +494,7 @@ same column in one step. Such a step is an error, so the question does not arise
 *Implemented by* `lifecycle::types::Effect` (`Create`, `Delete`, `Assign`, `Transition`,
 `Choose`), `GuardWhy::{ArmCondition, Copy, Link, Room, Floor}`, `build/sets.rs`,
 `build/transitions.rs`, `build/actions.rs`, and `explore/moves.rs::each_successor`. An
-addition is a `Transition` whose arms are `v -> v + k` over the values of `[m+1]` whose sum
+addition is a `Transition` whose arms are `v -> v + k` over the values of `N_c(m)` whose sum
 stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k`) or `Floor`
 (`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`). An addition of a column is a
 `Choose` of every number whose successor the guard `GuardWhy::Sum` pins, as a copy's

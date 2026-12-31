@@ -540,19 +540,19 @@ not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-ass
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, and it reads order_id, a key, whose value the lifecycle does not hold
   whether Record can run is not decided: no cone of a selected entity keeps it
 state models (BFS on 1 entity cone): 1 state model, 2 states witnessed, 0 deadlocks, 0 use cases that never run
-proof (Z3 version 5.4.1 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
-proved: Forbidden_Order_0 (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: an absent Audit row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: an absent Order row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: no Audit row is ever deleted (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: no Order row is ever deleted (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: every present Order row is one of 2 reached patterns of (status, amount) (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: a present Order row's (status, amount) is one of {(pending, 1), (paid, 2)} (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
-lemma: a present Order row's amount is one of {1, 2} (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+proof (Z3 version 5.4.1 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order
+proved: Forbidden_Order_0 (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: an absent Audit row holds base values (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: an absent Order row holds base values (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: no Audit row is ever deleted (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: no Order row is ever deleted (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: every present Order row is one of 2 reached patterns of (status, amount) (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: a present Order row's (status, amount) is one of {(pending, 1), (paid, 2)} (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
+lemma: a present Order row's amount is one of {1, 2} (for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order)
 proof: 1 proved in the selected scope, 0 unproved, 0 out of scope
 Cone_Forbidden_Order_0 [Forbidden_Order_0]: ok (7 states)
 result: ok
-OK: no errors in the selected scope, within 2 instances per entity, Int 0..5; 1 of 1 rules proved for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
+OK: no errors in the selected scope, within 2 instances per entity, Int 0..5; 1 of 1 rules proved for any number of rows and every --int-range-max from 1 to 255, in the selected scope: --entity Order
 ```
 
 The rules for each flag are in [Partial runs](./cli-reference.md#partial-runs).
@@ -582,16 +582,15 @@ z3, so CI that must prove should pass one of them.
 
 Every line that says a rule or lemma is proved, the `proof (...)` header, and the clause the
 `OK:` line ends with state the same claim, for example `for any number of rows and every
---int-range-max from 4 to 254, in the whole model`:
+--int-range-max from 1 to 254, in the whole model`:
 
 - **Rows**: any number; the encoding has no bound on them.
-- **Int**: every `--int-range-max` at which the model builds. The least is the first one every
-  Int literal of the model fits (a literal past the range is `IntLiteralOutOfBounds`); the
-  greatest is 255, or 254 with a nullable Int column, which past that holds more values than
-  a state does (`DomainTooLarge`). Inside the encoding an Int column has no top, and `now`
+- **Int**: every `--int-range-max` at which the model builds. The least is 1, since a run holds
+  the [constants](./state-derivation.md#constants-of-the-model) past its range too, or the first one at which an arithmetic `@derived` column can be each literal it is compared with. The
+  greatest is 255, or 254 with a nullable Int column, and one less for each constant past it: a state holds 256 values of a column (`DomainTooLarge`). Inside the encoding an Int column has no top, and `now`
   none either, so the proof holds at each of them. A model with no Int column names no range.
-  Under `--entity` a literal past the run's range in an entity the scope leaves out is a
-  deferred error, and the use case that holds it is built without it: the range then holds
+  Under `--entity` a literal that a `@derived` column of an entity the scope leaves out cannot be at the
+  run's range is a deferred error, and what holds it is built without it: the range then holds
   only the bounds that leave that literal out too, those below it.
 - **Scope**: `in the whole model`, or `in the selected scope: <flags>` under `--buc`,
   `--entity`, `--without-usecase`, `--without-buc`, or `--actor`. The prover then encodes the
@@ -856,8 +855,8 @@ says how to see it in a run and what to do. The
   run one instance per entity, `verify` two, so a rule that needs two rows to break, such as
   `Unique_*`, holds vacuously in `check`, and one that needs three is not checked by default.
   A deleted slot is never reused. Every Int, Money, Decimal, Date, and DateTime column ranges
-  over `0..5`, and `now` stops at the top. A literal or a numeric `@default` outside the
-  range is the error `IntLiteralOutOfBounds`. See it: the `bounds:` line and the `OK:` line. What
+  over `0..5` and the [constants](./state-derivation.md#constants-of-the-model) of the model, and `now` stops at the top. A rule that only a number between breaks is not
+  found, and a count that stops before a constant is a warning `at the bound`. See it: the `bounds:` line and the `OK:` line. What
   to do: raise `--instance-count`, `--instances <Entity>=<n>`, or `--int-range-max`, and read
   the `proved:` lines of `verify`, which hold for any number of rows.
 - **Events order by row; a latch counts no events.** A use case an event triggers runs only

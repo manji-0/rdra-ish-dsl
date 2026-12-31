@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::fasthash::FastMap;
 use crate::lifecycle::diag::{CapGrowth, Diag, StateDiag, VarSpread};
 use crate::lifecycle::expr::{State, StateSlice};
-use crate::lifecycle::types::{ActId, Domain, EntId, VarKind};
+use crate::lifecycle::types::{ActId, EntId, VarKind};
 use crate::lifecycle::view::pattern_bound;
 use crate::lifecycle::TransitionSystem;
 use crate::memory::Charge;
@@ -1064,8 +1064,7 @@ impl<'t> Bfs<'t, '_> {
                 let (name, range) = match &decl.kind {
                     VarKind::Now => ("now".to_string(), Some("clock".to_string())),
                     VarKind::Column { entity, .. } | VarKind::Prop { entity, .. } => {
-                        let range = matches!(decl.domain, Domain::Int(_) | Domain::NullableInt(_))
-                            .then(|| format!("Int 0..{}", ts.bounds.int_max));
+                        let range = decl.ints().map(|ints| format!("Int {ints}"));
                         let name = format!("{}.{}", ts.entity(*entity).id, ts.var_name(v));
                         (name, range)
                     }
@@ -1077,7 +1076,7 @@ impl<'t> Bfs<'t, '_> {
                 VarSpread {
                     name,
                     reached,
-                    domain: decl.domain.size(ts),
+                    domain: decl.offered(ts).count(),
                     range,
                 }
             })

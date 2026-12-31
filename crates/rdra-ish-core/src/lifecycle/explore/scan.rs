@@ -4,7 +4,7 @@ use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
     ActId, Action, Arm, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, Ints, ParamRole,
-    Pred, Term, Value, VarId,
+    Pred, Rhs, Term, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -676,15 +676,70 @@ impl TransitionSystem {
         Some(room)
     }
 
-    /// Every Int-typed domain holds `0..=top`.
-    fn widen(&mut self, top: u8) {
-        self.bounds.int_max = top;
-        self.ints = Ints::up_to(top);
-        for var in &mut self.vars {
-            if let Domain::Int(ints) | Domain::NullableInt(ints) = &mut var.domain {
-                *ints = self.ints.clone();
+    /// Every Int-typed domain holds `ints`: what the vars and `act` hold is the same numbers.
+    fn widen(&mut self, ints: Ints, act: ActId) {
+        let old = self.vars.clone();
+        for (var, old) in self.vars.iter_mut().zip(&old) {
+            if let Domain::Int(held) | Domain::NullableInt(held) = &mut var.domain {
+                *held = ints.clone();
+            }
+            let to = |v: &mut Value| *v = old.domain.value_in(*v, &var.domain);
+            to(&mut var.base);
+            var.numbers.iter_mut().for_each(to);
+        }
+        let vars = &self.vars;
+        let to = |var: &VarId, v: &mut Value| {
+            *v = old[var.index()]
+                .domain
+                .value_in(*v, &vars[var.index()].domain);
+        };
+        for eff in &mut self.actions[act.index()].effects {
+            match eff {
+                Effect::Assign {
+                    var,
+                    rhs: Rhs::Lit(v),
+                    ..
+                } => to(var, v),
+                Effect::Choose { var, values, .. } => {
+                    values.iter_mut().for_each(|c| to(var, &mut c.value));
+                }
+                Effect::Transition { var, arms, .. } => {
+                    for arm in arms {
+                        to(var, &mut arm.from);
+                        to(var, &mut arm.to);
+                    }
+                }
+                _ => {}
             }
         }
+        self.ints = ints;
+    }
+
+    /// The numbers past `top` that one more run of `act` may need where the model has constants:
+    /// the constants, and what the additions and sums of `act` make of the numbers there are, as
+    /// many as a byte holds beside `0..=top`.
+    fn sums_past(&self, act: ActId, top: u8) -> Vec<i64> {
+        if self.ints.is_run() {
+            return Vec::new();
+        }
+        let action = &self.actions[act.index()];
+        let offsets = action.effects.iter().filter_map(|eff| match eff {
+            Effect::Transition { offset, .. } => *offset,
+            _ => None,
+        });
+        let mut by: Vec<i64> = offsets.collect();
+        for sum in action.guards.iter().filter_map(Guard::sum) {
+            by.extend(self.ints.iter().map(|n| if sum.minus { -n } else { n }));
+        }
+        let wanted = |n: &i64| *n > i64::from(top) && *n < i64::from(i32::MAX);
+        let mut past: Vec<i64> = self.ints.iter().filter(wanted).collect();
+        for n in by.iter().flat_map(|k| self.ints.iter().map(move |n| n + k)) {
+            let fits = Domain::admits(usize::from(top) + 3 + past.len());
+            if wanted(&n) && fits && !past.contains(&n) {
+                past.push(n);
+            }
+        }
+        past
     }
 
     /// The system with an Int range wide enough for one more run of `act` from any state of
@@ -734,7 +789,7 @@ impl TransitionSystem {
                 else {
                     return None;
                 };
-                let (_, most) = from.span(self.bounds.int_max)?;
+                let (_, most) = from.span(self)?;
                 // The way out may wait one tick (`WideExit::blocked_at`).
                 let most = most + i64::from(from.leaves().any(|t| *t == Term::Now));
                 let most = u8::try_from(most.max(0)).unwrap_or(u8::MAX);
@@ -743,7 +798,9 @@ impl TransitionSystem {
             .collect();
         let mut room = self.clone();
         room.reduction = None;
-        room.widen(calculated.iter().map(|c| c.1).fold(top, u8::max));
+        let widest = calculated.iter().map(|c| c.1).fold(top, u8::max);
+        room.bounds.int_max = widest;
+        room.widen(Ints::with(widest, self.sums_past(act, widest)), act);
         let action = &mut room.actions[act.index()];
         // The range now holds every sum of the step's columns.
         action.guards.retain(|g| g.why != GuardWhy::Room);
@@ -759,12 +816,12 @@ impl TransitionSystem {
                     arms,
                     offset: Some(k),
                     ..
-                } if *k > 0 => {
+                } if *k > 0 || !self.ints.is_run() => {
                     let Some(site) = arms.first().map(|a| a.site.clone()) else {
                         continue;
                     };
                     let domain = &room.vars[var.index()].domain;
-                    *arms = (0..=i64::from(self.bounds.int_max))
+                    *arms = (self.ints.iter())
                         .filter_map(|n| {
                             Some(Arm {
                                 from: domain.of_number(n)?,
@@ -785,9 +842,12 @@ impl TransitionSystem {
                     let top = (calculated.iter().filter(|c| c.0 == *var))
                         .map(|c| c.1)
                         .fold(top, u8::max);
+                    let offered: Vec<Value> = values.iter().map(|c| c.value).collect();
                     values.extend(
                         (i64::from(self.bounds.int_max) + 1..=i64::from(top))
+                            .chain(room.ints.iter().filter(|n| *n > i64::from(widest)))
                             .filter_map(|n| domain.of_number(n))
+                            .filter(|v| !offered.contains(v))
                             .map(|value| Choice {
                                 value,
                                 site: Some(numbers.site.clone()),
@@ -807,7 +867,12 @@ impl TransitionSystem {
         let mut out = room.base_state();
         for v in self.var_ids() {
             let len = self.slots_of(&self.var(v).kind);
-            out.0[room.offset(v)..][..len].copy_from_slice(&s.0[self.offset(v)..][..len]);
+            let cells = &mut out.0[room.offset(v)..][..len];
+            cells.copy_from_slice(&s.0[self.offset(v)..][..len]);
+            let (from, to) = (&self.var(v).domain, &room.var(v).domain);
+            if from.is_numeric() && !self.ints.is_run() {
+                (cells.iter_mut()).for_each(|c| *c = from.value_in(Value(*c), to).0);
+            }
         }
         out
     }

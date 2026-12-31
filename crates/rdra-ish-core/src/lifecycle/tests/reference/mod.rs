@@ -158,6 +158,18 @@ fn bounds(n: u8, int_max: u8) -> Bounds {
     Bounds::uniform(NonZeroU8::new(n).expect("n > 0"), int_max)
 }
 
+/// `b` with the least `int_max`, up to three more, that every constant of `models` is within
+/// (D2): the Lean model of a column's numbers is `0..=intMax`. `b` where none is.
+fn holding_constants(b: &Bounds, models: &[&SemanticModel]) -> Bounds {
+    let holds =
+        |m: u8| (models.iter()).all(|model| TransitionSystem::numbers_of(model, m).is_run());
+    let int_max = (b.int_max..=b.int_max.saturating_add(3)).find(|m| holds(*m));
+    Bounds {
+        int_max: int_max.unwrap_or(b.int_max),
+        ..b.clone()
+    }
+}
+
 /// Every corpus case and formal-verification sample.
 fn corpus() -> Vec<(String, String)> {
     let mut out = Vec::new();

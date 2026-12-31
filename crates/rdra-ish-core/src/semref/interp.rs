@@ -191,9 +191,11 @@ pub struct Col {
     pub ty: Ty,
     pub nullable: bool,
     pub base: Val,
-    /// The integers of `0..=int_max` in the column's `@range`: the ones a step leaves it with.
+    /// The integers of `numbers` in the column's `@range`: the ones a step leaves it with.
     /// `None` without a range, and for one with no such integer, which the run leaves out.
     pub range: Option<Vec<i64>>,
+    /// The integers of an Int-typed column (D2): `0..=int_max` and the constants of the model there.
+    pub numbers: Vec<i64>,
 }
 
 impl Col {
@@ -451,7 +453,7 @@ struct Choice {
     copy: Option<(At, usize)>,
     /// A copy that is an amount (`sets(UC, E.c == E.c - F.d)`): the column takes the value of the
     /// base plus `times` times what the copy reads, and the step has no successor when the sum is
-    /// outside `0..=top` (D8).
+    /// outside the numbers of the column (D8).
     sum: Option<Added>,
 }
 
@@ -462,7 +464,6 @@ struct Added {
     /// without one.
     base: Option<(At, usize)>,
     times: i64,
-    top: i64,
 }
 
 /// A row the step writes.
@@ -628,6 +629,7 @@ impl RefModel {
             int_max,
             ent_of: HashMap::new(),
             numeric: HashSet::new(),
+            constants: HashMap::new(),
             named: Default::default(),
         }
         .read(slots)
@@ -1163,7 +1165,7 @@ impl RefModel {
                     let v = source(at, *sc);
                     let v = match &o.sum {
                         None => v,
-                        Some(Added { base, times, top }) => {
+                        Some(Added { base, times }) => {
                             let before = match base {
                                 Some((at, bc)) => source(at, *bc),
                                 None => pre[*i].vals[*c].clone(),
@@ -1172,7 +1174,10 @@ impl RefModel {
                                 unreachable!("the reader takes Int columns only");
                             };
                             let sum = before + times * n;
-                            if !(0..=*top).contains(&sum) {
+                            if !self.ents[act.params[*i].ent].cols[*c]
+                                .numbers
+                                .contains(&sum)
+                            {
                                 return None;
                             }
                             Val::Int(sum)
@@ -1465,6 +1470,8 @@ struct Reader<'m> {
     ent_of: HashMap<EntityKey, usize>,
     /// The Int-typed columns read as numbers (`numbers`).
     numeric: HashSet<(EntityKey, String)>,
+    /// The numbers past `int_max` of each Int-typed column that has some (`constants`).
+    constants: HashMap<(EntityKey, String), Vec<i64>>,
     /// The columns some construct of the subset reads or writes, by entity and column index:
     /// a variation column none names has no variable (D2).
     named: std::cell::RefCell<HashSet<(usize, usize)>>,
@@ -1479,7 +1486,9 @@ impl Reader<'_> {
         let m = self.model;
         self.refuse_lists()?;
         // After the refusals, so a model outside the subset costs only them.
-        self.numeric = numbers(m);
+        let said = numbers(m);
+        self.constants = constants(m, &said, self.int_max);
+        self.numeric = said.columns;
         let writes = self.writes()?;
         if !m.publication.is_empty() {
             return out("exposes/shares");
@@ -1553,11 +1562,12 @@ impl Reader<'_> {
                         nullable: c.is_nullable,
                         base: Val::Null,
                         range: None,
+                        numbers: Vec::new(),
                     });
                     continue;
                 }
                 let numeric = self.numeric.contains(&(key, c.name.clone()));
-                cols.push(self.column(c, numeric)?);
+                cols.push(self.column(key, c, numeric)?);
             }
             ents.push(Ent {
                 name: e.id.clone(),
@@ -2051,7 +2061,12 @@ impl Reader<'_> {
         Ok(writes)
     }
 
-    fn column(&self, c: &crate::model::ModelColumn, numeric: bool) -> Result<Col, Why> {
+    fn column(
+        &self,
+        ek: EntityKey,
+        c: &crate::model::ModelColumn,
+        numeric: bool,
+    ) -> Result<Col, Why> {
         if c.derived_expr.is_some() {
             return out("@derived");
         }
@@ -2113,14 +2128,19 @@ impl Reader<'_> {
                         nullable: c.is_nullable,
                         base,
                         range: None,
+                        numbers: Vec::new(),
                     });
                 }
             }
         };
+        let numbers: Vec<i64> = match self.constants.get(&(ek, c.name.clone())) {
+            Some(past) => (0..=self.int_max).chain(past.iter().copied()).collect(),
+            None => (0..=self.int_max).collect(),
+        };
         let range = (c.range.as_ref())
             .filter(|_| ty == Ty::Int)
             .map(|range| {
-                (0..=self.int_max)
+                (numbers.iter().copied())
                     .filter(|n| range.contains(&Number::from(*n)))
                     .collect::<Vec<_>>()
             })
@@ -2135,7 +2155,7 @@ impl Reader<'_> {
             (Some(d), false) if d == "null" && ty == Ty::Int => unset,
             (Some(_), _) if ty == Ty::Opaque => Val::Present,
             (Some(d), _) => self
-                .literal(&ty, c.is_nullable, &parse_default(d))?
+                .literal(&ty, c.is_nullable, &numbers, &parse_default(d))?
                 .ok_or_else(|| format!("@default({d}) on {}", c.name))?,
             (None, true) => Val::Null,
             (None, false) => match &ty {
@@ -2154,21 +2174,26 @@ impl Reader<'_> {
             nullable: c.is_nullable,
             base,
             range,
+            numbers,
         })
     }
 
     /// The value a literal stands for in a column of `ty`; `None` when it is not one of the
     /// column's values (`present` is not a single value).
-    fn literal(&self, ty: &Ty, nullable: bool, v: &EffectValue) -> Result<Option<Val>, Why> {
+    fn literal(
+        &self,
+        ty: &Ty,
+        nullable: bool,
+        numbers: &[i64],
+        v: &EffectValue,
+    ) -> Result<Option<Val>, Why> {
         Ok(match (ty, v) {
             (_, EffectValue::Null) => nullable.then_some(Val::Null),
             (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
                 enum_value(vs, name).map(Val::Enum)
             }
             (Ty::Bool, EffectValue::Bool(b)) => Some(Val::Bool(*b)),
-            (Ty::Int, EffectValue::Int(n)) => {
-                (0..=self.int_max).contains(n).then_some(Val::Int(*n))
-            }
+            (Ty::Int, EffectValue::Int(n)) => numbers.contains(n).then_some(Val::Int(*n)),
             (Ty::Unread, _) => return out("a column with no variable is read"),
             _ => None,
         })
@@ -2497,12 +2522,14 @@ impl Reader<'_> {
             let col = self.col_index(ents, e, &ce.column)?;
             let c = &ents[e].cols[col];
             let vals = match (v, &c.ty, c.nullable) {
-                (EffectValue::Present, Ty::Int, true) => (0..=self.int_max).map(Val::Int).collect(),
+                (EffectValue::Present, Ty::Int, true) => {
+                    c.numbers.iter().copied().map(Val::Int).collect()
+                }
                 (EffectValue::Present, Ty::Opaque, true) => vec![Val::Present],
                 (EffectValue::Present, ..) => {
                     return out("present on a column that is not a nullable Int or String")
                 }
-                (v, ty, nullable) => match self.literal(ty, nullable, v)? {
+                (v, ty, nullable) => match self.literal(ty, nullable, &c.numbers, v)? {
                     Some(x) => vec![x],
                     None => {
                         return out(format!(
@@ -2557,9 +2584,8 @@ impl Reader<'_> {
             if writes.contains_key(&(i, col)) {
                 return out("an addition beside another write of the column");
             }
-            let range = 0..=self.int_max;
-            let arms = range.clone().filter_map(|v| {
-                let sum = v.checked_add(k).filter(|s| range.contains(s))?;
+            let arms = c.numbers.iter().filter_map(|&v| {
+                let sum = v.checked_add(k).filter(|s| c.numbers.contains(s))?;
                 Some(Choice {
                     val: Val::Int(sum),
                     guard: None,
@@ -2626,7 +2652,7 @@ impl Reader<'_> {
                     .chain([Val::Bool(false), Val::Bool(true)])
                     .collect(),
                 Ty::Int => (null.into_iter())
-                    .chain((0..=self.int_max).map(Val::Int))
+                    .chain(c.numbers.iter().copied().map(Val::Int))
                     .collect(),
                 Ty::Opaque => vec![Val::Null, Val::Present],
                 // The state holds no such column, so the write shows nowhere.
@@ -2725,7 +2751,6 @@ impl Reader<'_> {
                 SetValue::AddColumn { minus, .. } => Some(Added {
                     base: read.pop(),
                     times: if minus { -1 } else { 1 },
-                    top: self.int_max,
                 }),
                 _ => None,
             };
@@ -3304,11 +3329,8 @@ fn property_columns(m: &SemanticModel) -> Vec<(EntityKey, &str)> {
 /// `sets`, a rule, a `@check`, an applied or `.when` condition body, or a property. D2 makes
 /// every other `@null` Int-typed column null or present. The reading is `build/naming.rs`'s,
 /// written again here from the model; the reference does not call it.
-fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
-    let mut out: HashSet<(EntityKey, String)> = HashSet::new();
-    let mut num = |e: EntityKey, col: &str| {
-        out.insert((e, col.to_string()));
-    };
+fn numbers(m: &SemanticModel) -> Said {
+    let mut out = Said::default();
     let int_typed = |e: EntityKey, col: &str| {
         m.entities[e].columns.iter().any(|c| {
             c.name == col
@@ -3323,17 +3345,19 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
         })
     };
     for ce in &m.column_effects {
-        if matches!(
-            &ce.value,
-            SetValue::Value(EffectValue::Int(_)) | SetValue::Add(_)
-        ) {
-            num(ce.entity, &ce.column);
-        }
-        if let SetValue::AddColumn { .. } = &ce.value {
-            num(ce.entity, &ce.column);
-            for source in ce.value.sources() {
-                num(source.entity, &source.column);
+        match &ce.value {
+            SetValue::Value(v) => out.value(ce.entity, &ce.column, v),
+            SetValue::Add(_) => out.num(ce.entity, &ce.column),
+            SetValue::AddColumn { .. } => {
+                out.num(ce.entity, &ce.column);
+                for source in ce.value.sources() {
+                    out.num(source.entity, &source.column);
+                }
             }
+            _ => {}
+        }
+        for source in ce.value.sources() {
+            out.same((ce.entity, &ce.column), (source.entity, &source.column));
         }
     }
     let rules = (m.forbidden_constraints.iter())
@@ -3347,9 +3371,8 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
     for (e, conds) in rules {
         for c in conds {
             match c {
-                EntityCondition::Equals { column, value } if is_int(value) => num(e, column),
-                EntityCondition::Equals { .. } => {}
-                EntityCondition::Comparison(p) => local_prop(e, p, &mut num),
+                EntityCondition::Equals { column, value } => out.value(e, column, value),
+                EntityCondition::Comparison(p) => local_prop(e, p, &mut out),
             }
         }
     }
@@ -3357,7 +3380,7 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
         for c in &entity.columns {
             for check in &c.check_constraints {
                 for p in check.expr.comparisons() {
-                    local_prop(e, p, &mut num);
+                    local_prop(e, p, &mut out);
                 }
             }
         }
@@ -3365,7 +3388,7 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
     let quantified = (m.quantifier_constraints.iter())
         .flat_map(|q| q.guards.iter().chain(&q.quantifier.conditions));
     for c in quantified {
-        cross_numbers(c, &int_typed, &mut num);
+        cross_numbers(c, &int_typed, &mut out);
     }
     let applied = (m.relations.iter()).filter_map(|r| match (&r.kind, &r.from) {
         (RelKind::AppliesTo, NodeRef::Condition(c)) => Some(*c),
@@ -3373,13 +3396,14 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
     });
     let whens = (m.column_effects.iter().filter_map(|c| c.guard))
         .chain(m.state_transitions.iter().filter_map(|t| t.guard))
-        .chain(m.rule_guards.iter().map(|g| g.condition));
+        .chain(m.rule_guards.iter().map(|g| g.condition))
+        .chain((m.column_choices.iter()).flat_map(|c| c.values.iter().filter_map(|v| v.guard)));
     for ck in applied.chain(whens) {
         let Some(body) = &m.conditions[ck].body else {
             continue;
         };
         for c in body.read_conditions() {
-            cross_numbers(c, &int_typed, &mut num);
+            cross_numbers(c, &int_typed, &mut out);
         }
     }
     let mut stack: Vec<&TemporalExpr> = (m.temporal_properties.iter())
@@ -3388,16 +3412,21 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
     while let Some(x) = stack.pop() {
         match x {
             TemporalExpr::Atom(a) => match &a.rhs {
-                TemporalRhs::Value(v) if !a.op.is_ordered() && !is_int(v) => {}
-                TemporalRhs::Values(vs) if !vs.iter().any(is_int) => {}
+                TemporalRhs::Value(v) if !a.op.is_ordered() || is_int(v) => {
+                    out.value(a.entity, &a.column, v)
+                }
+                TemporalRhs::Values(vs) => {
+                    vs.iter().for_each(|v| out.value(a.entity, &a.column, v))
+                }
                 TemporalRhs::Column { entity, column } => {
                     for (e, col) in [(a.entity, &a.column), (*entity, column)] {
                         if a.op.is_ordered() || int_typed(e, col) {
-                            num(e, col);
+                            out.num(e, col);
                         }
                     }
+                    out.same((a.entity, &a.column), (*entity, column));
                 }
-                _ => num(a.entity, &a.column),
+                _ => out.num(a.entity, &a.column),
             },
             TemporalExpr::Not(y) => stack.push(y),
             TemporalExpr::And(y, z) | TemporalExpr::Or(y, z) => {
@@ -3409,27 +3438,138 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
     out
 }
 
+/// What the model says of its Int-typed columns.
+#[derive(Default)]
+struct Said {
+    columns: HashSet<(EntityKey, String)>,
+    /// Each literal beside the column it is written to or compared with.
+    literals: Vec<((EntityKey, String), i64)>,
+    /// Column pairs that a copy, a sum or a comparison joins.
+    same: Vec<((EntityKey, String), (EntityKey, String))>,
+}
+
+impl Said {
+    fn num(&mut self, e: EntityKey, col: &str) {
+        self.columns.insert((e, col.to_string()));
+    }
+
+    fn value(&mut self, e: EntityKey, col: &str, v: &EffectValue) {
+        if let EffectValue::Int(n) = v {
+            self.num(e, col);
+            self.literals.push(((e, col.to_string()), *n));
+        }
+    }
+
+    fn same(&mut self, a: (EntityKey, &str), b: (EntityKey, &str)) {
+        self.same
+            .push(((a.0, a.1.to_string()), (b.0, b.1.to_string())));
+    }
+}
+
+/// D2: the numbers past `m` a column holds. A literal `k >= m` of the column, or of one that
+/// `same` leads to, gives `k - 1`, `k` and `k + 1`; a `@default` gives itself; and a `@range` with
+/// no integer in `0..=m` its two lowest and its highest. It is worked out here from the columns
+/// outward, and calls nothing of `build/constants.rs`.
+fn constants(m: &SemanticModel, said: &Said, top: i64) -> HashMap<(EntityKey, String), Vec<i64>> {
+    let all = constants_beside(m, said, top, true);
+    let past: HashSet<i64> = all.values().flatten().copied().collect();
+    // Null, `0..=top` and these have to fit the 256 values of a variable.
+    match top + 2 + past.len() as i64 <= 256 {
+        true => all,
+        false => constants_beside(m, said, top, false),
+    }
+}
+
+fn constants_beside(
+    m: &SemanticModel,
+    said: &Said,
+    top: i64,
+    beside: bool,
+) -> HashMap<(EntityKey, String), Vec<i64>> {
+    let own = |at: &(EntityKey, String)| -> Vec<i64> {
+        let literals = said.literals.iter().filter(|(c, k)| c == at && *k >= top);
+        let mut own: Vec<i64> = literals
+            .flat_map(|(_, k)| match beside {
+                true => vec![k - 1, *k, k + 1],
+                false => vec![*k],
+            })
+            .collect();
+        let column = m.entities[at.0].columns.iter().find(|c| c.name == at.1);
+        if let Some(c) = column.filter(|_| said.columns.contains(at)) {
+            own.extend(c.default_val.as_deref().and_then(|d| d.parse::<i64>().ok()));
+            if let Some(range) = &c.range {
+                let holds = |n: i64| range.contains(&Number::from(n));
+                let least = (range.min.as_ref()).and_then(|min| min.whole());
+                let least = least.map(|n| if holds(n) { n } else { n + 1 });
+                if let Some(least) = least.filter(|n| *n > top && !(0..=top).any(holds)) {
+                    let most = range.max.as_ref().and_then(|max| max.whole());
+                    own.extend(
+                        [least, least + 1, most.unwrap_or(least)]
+                            .into_iter()
+                            .filter(|n| holds(*n)),
+                    );
+                }
+            }
+        }
+        own
+    };
+    let mut out = HashMap::new();
+    let ends = said.same.iter().flat_map(|(a, b)| [a, b]);
+    for start in said
+        .columns
+        .iter()
+        .chain(said.literals.iter().map(|(c, _)| c))
+        .chain(ends)
+    {
+        let mut group = vec![start.clone()];
+        let mut i = 0;
+        while let Some(at) = group.get(i).cloned() {
+            for (a, b) in &said.same {
+                for (x, y) in [(a, b), (b, a)] {
+                    if *x == at && !group.contains(y) {
+                        group.push(y.clone());
+                    }
+                }
+            }
+            i += 1;
+        }
+        let mut past: Vec<i64> = group.iter().flat_map(own).collect();
+        past.retain(|n| *n > top && *n <= i64::from(i32::MAX));
+        past.sort_unstable();
+        past.dedup();
+        let held = |c: &&crate::model::ModelColumn| c.name == start.1 && c.derived_expr.is_none();
+        if !past.is_empty() && m.entities[start.0].columns.iter().any(|c| held(&c)) {
+            out.insert(start.clone(), past);
+        }
+    }
+    out
+}
+
 /// `numbers` for one comparison of a condition body or a quantifier rule.
 fn cross_numbers(
     c: &CrossEntityCondition,
     int_typed: &impl Fn(EntityKey, &str) -> bool,
-    num: &mut impl FnMut(EntityKey, &str),
+    out: &mut Said,
 ) {
     match c {
-        CrossEntityCondition::Equals { column, value } if is_int(value) => {
-            num(column.entity, &column.column)
+        CrossEntityCondition::Equals { column, value } => {
+            out.value(column.entity, &column.column, value)
         }
         CrossEntityCondition::Comparison(p) => match &p.rhs {
             CrossCmpRhs::Column(o) => {
                 for (e, col) in [(p.lhs.entity, &p.lhs.column), (o.entity, &o.column)] {
                     if p.op.is_ordered() || int_typed(e, col) {
-                        num(e, col);
+                        out.num(e, col);
                     }
                 }
+                out.same((p.lhs.entity, &p.lhs.column), (o.entity, &o.column));
             }
-            CrossCmpRhs::Value(v) if !is_int(v) => {}
-            CrossCmpRhs::Values(vs) if !vs.iter().any(is_int) => {}
-            _ => num(p.lhs.entity, &p.lhs.column),
+            CrossCmpRhs::Value(v) => out.value(p.lhs.entity, &p.lhs.column, v),
+            CrossCmpRhs::Values(vs) => {
+                (vs.iter()).for_each(|v| out.value(p.lhs.entity, &p.lhs.column, v))
+            }
+            CrossCmpRhs::IntLit(n) => out.value(p.lhs.entity, &p.lhs.column, &EffectValue::Int(*n)),
+            _ => out.num(p.lhs.entity, &p.lhs.column),
         },
         _ => {}
     }
@@ -3440,14 +3580,16 @@ fn is_int(v: &EffectValue) -> bool {
 }
 
 /// `numbers` for one comparison of a rule or `@check` on entity `e`.
-fn local_prop(e: EntityKey, p: &ComparisonProp, num: &mut impl FnMut(EntityKey, &str)) {
+fn local_prop(e: EntityKey, p: &ComparisonProp, out: &mut Said) {
     match &p.rhs {
-        CmpRhs::Value(v) if !is_int(v) => {}
-        CmpRhs::Values(vs) if !vs.iter().any(is_int) => {}
+        CmpRhs::Value(v) => out.value(e, &p.lhs_column, v),
+        CmpRhs::Values(vs) => vs.iter().for_each(|v| out.value(e, &p.lhs_column, v)),
+        CmpRhs::IntLit(n) => out.value(e, &p.lhs_column, &EffectValue::Int(*n)),
         CmpRhs::Column(c) => {
-            num(e, &p.lhs_column);
-            num(e, c);
+            out.num(e, &p.lhs_column);
+            out.num(e, c);
+            out.same((e, &p.lhs_column), (e, c));
         }
-        _ => num(e, &p.lhs_column),
+        _ => out.num(e, &p.lhs_column),
     }
 }

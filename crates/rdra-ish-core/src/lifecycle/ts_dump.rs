@@ -199,6 +199,11 @@ impl TransitionSystem {
             "vars": vars,
             "acts": acts,
             "intMax": self.bounds.int_max,
+            // The numbers of an Int-typed domain past `intMax`. Lean's `Built.Sys` has no such field:
+            // `to_deep_json` refuses a model with one.
+            "beyond": (self.ints.iter())
+                .filter(|n| *n > i64::from(self.bounds.int_max))
+                .collect::<Vec<_>>(),
             "clock": self.now.is_some(),
         })
     }

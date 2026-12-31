@@ -1,0 +1,18 @@
+// trap: a rule that fails only at a number past the run's range that no line names.
+// `AdjustItem` may write any number, and 7 = 1 * 7 breaks the rule. A run holds 0..5 and the
+// constants of the columns, not 7: it is the constant of the calculated `total`, and no two of
+// 0..5 multiply to it. So BFS and TLC find nothing at any instance count, and the rule is false at
+// `--int-range-max 7`; z3 has no top and must not prove it.
+// expect Forbidden_Item_0: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+entity Item "Item" {
+  id: Int @pk
+  qty: Int @null
+  price: Int @default(1)
+  total: Int @null @derived(qty * price)
+}
+usecase AddItem "add"
+usecase AdjustItem "adjust"
+creates(AddItem, Item)
+updates(AdjustItem, Item)
+sets(AdjustItem, Item.qty == present)
+forbidden(Item, total == 7)

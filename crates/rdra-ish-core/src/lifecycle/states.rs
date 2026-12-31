@@ -8,7 +8,7 @@ use super::diag::{Diag, Severity, StateDiag};
 use super::explore::{Caps, ClassCut};
 use super::select::{NotChecked, Scope, Selection};
 use super::targets::Undecided;
-use super::types::Site;
+use super::types::{Ints, Site};
 use super::view::EntityStateResult;
 use super::{Bounds, TransitionSystem};
 use crate::model::{EntityKey, SemanticModel};
@@ -27,6 +27,8 @@ impl Caps {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundsLine {
     pub bounds: Bounds,
+    /// The numbers explored: `0..=int_max` and the constants of the model.
+    pub ints: Ints,
     /// BFS caps; `None` when the command runs no BFS.
     pub caps: Option<Caps>,
     /// Also name the TLA+ constants the bounds map to.
@@ -40,6 +42,7 @@ impl BoundsLine {
     pub fn states(caps: Caps) -> Self {
         BoundsLine {
             bounds: Bounds::STATES,
+            ints: Ints::up_to(Bounds::STATES.int_max),
             caps: Some(caps),
             tla: false,
             scope: None,
@@ -49,11 +52,18 @@ impl BoundsLine {
     /// What `verify` runs at: TLC has no state cap; `caps` bound the BFS of the entity cones.
     pub fn verify(bounds: Bounds, caps: Option<Caps>) -> Self {
         BoundsLine {
+            ints: Ints::up_to(bounds.int_max),
             bounds,
             caps,
             tla: true,
             scope: None,
         }
+    }
+
+    /// Names the numbers a run of `model` explores.
+    pub fn of(self, model: &SemanticModel) -> Self {
+        let ints = TransitionSystem::numbers_of(model, self.bounds.int_max);
+        BoundsLine { ints, ..self }
     }
 
     pub fn with_scope(self, scope: Option<String>) -> Self {
@@ -68,7 +78,10 @@ impl BoundsLine {
         } else {
             ""
         };
-        format!("OK: no errors{scoped} within {}", Within(&self.bounds))
+        format!(
+            "OK: no errors{scoped} within {}",
+            Within(&self.bounds, &self.ints)
+        )
     }
 
     /// The final line of a run with an error: `FAIL: 3 errors, 5 warnings within ...`, with
@@ -82,7 +95,7 @@ impl BoundsLine {
         format!(
             "FAIL: {}{scoped} within {}",
             FindingTally { errors, warnings },
-            Within(&self.bounds)
+            Within(&self.bounds, &self.ints)
         )
     }
 }
@@ -119,7 +132,7 @@ impl fmt::Display for FindingTally {
     }
 }
 
-struct Within<'a>(&'a Bounds);
+struct Within<'a>(&'a Bounds, &'a Ints);
 
 impl fmt::Display for Within<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -127,21 +140,21 @@ impl fmt::Display for Within<'_> {
         let s = if n == 1 { "" } else { "s" };
         write!(
             f,
-            "{n} instance{s} per entity{}, Int 0..{}",
+            "{n} instance{s} per entity{}, Int {}",
             self.0.per_entity_note(),
-            self.0.int_max
+            self.1
         )
     }
 }
 
 impl fmt::Display for BoundsLine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "bounds: {}", Within(&self.bounds))?;
+        write!(f, "bounds: {}", Within(&self.bounds, &self.ints))?;
         if self.tla {
             write!(
                 f,
-                " (TLA+ InstanceCount={}, IntRange=0..{})",
-                self.bounds.instances, self.bounds.int_max
+                " (TLA+ InstanceCount={}, IntRange={})",
+                self.bounds.instances, self.ints
             )?;
         }
         if let Some(caps) = self.caps {
@@ -183,6 +196,7 @@ impl StatesReport {
             bounds: self.bounds.clone(),
             caps: Some(self.caps),
             tla: false,
+            ints: TransitionSystem::numbers_of(model, self.bounds.int_max),
             scope: self.scope.line(model, &self.selection),
         }
     }

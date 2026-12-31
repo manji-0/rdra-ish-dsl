@@ -209,11 +209,10 @@ impl Builder<'_> {
             let fact = ModelRef::ColumnChoice(idx);
             let mut values: Vec<Choice> = Vec::new();
             if choice.values.is_empty() {
-                let size = self.ts.vars[var.index()].domain.size(&self.ts);
                 let site = Site::new(fact.clone(), &choice.site);
-                values = (0..size)
-                    .map(|i| Choice {
-                        value: Value::at(i),
+                values = (self.offered(var, 0).into_iter())
+                    .map(|value| Choice {
+                        value,
                         site: Some(site.clone()),
                         conds: Vec::new(),
                     })

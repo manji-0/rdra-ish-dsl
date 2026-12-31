@@ -191,7 +191,12 @@ pub(super) fn lint_int_comparisons(model: &SemanticModel, issues: &mut Vec<LintI
             CmpOpModel::Ge => Some(v >= c.value),
             _ => None,
         };
-        let Some(count) = (0..=max)
+        // A run explores a constant past the range too, with the numbers beside it.
+        let past = (c.value >= max).then_some([c.value - 1, c.value, c.value + 1]);
+        let past: Vec<i64> = past.into_iter().flatten().filter(|n| *n > max).collect();
+        let numbers = 0..=max;
+        let all = numbers.clone().count() + past.len();
+        let Some(count) = (numbers.chain(past))
             .map(holds)
             .try_fold(0, |n, h| h.map(|h| n + usize::from(h)))
         else {
@@ -216,7 +221,7 @@ pub(super) fn lint_int_comparisons(model: &SemanticModel, issues: &mut Vec<LintI
                 ),
                 format!("compare with a value inside 0..{max}, or drop the comparison"),
             )
-        } else if count == (max + 1) as usize && !column.is_nullable {
+        } else if count == all && !column.is_nullable {
             (
                 "comparison-trivial-in-range",
                 format!(

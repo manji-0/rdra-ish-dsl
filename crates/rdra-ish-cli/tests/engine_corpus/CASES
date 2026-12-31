@@ -27,6 +27,7 @@ cone_reduced_no_loop_capped
 cone_rise_names_a_dropped_new_row
 cone_rise_param_on_a_stub
 cone_triggered_param_on_a_stub
+constants_past_the_range
 fair_counted_exposes_lost_run
 fair_creating_use_case
 fair_enabled_by_leaving_step
@@ -121,5 +122,6 @@ z3_needs_exists_global
 z3_needs_run_mark
 z3_now_past_the_top
 z3_offset_at_the_top
+z3_product_past_the_range
 z3_three_free_columns
 z3_two_ok_three_fails

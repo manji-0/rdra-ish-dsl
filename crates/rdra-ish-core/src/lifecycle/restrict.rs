@@ -37,6 +37,7 @@ impl TransitionSystem {
         self.certify_restriction(vars, keep, &out, &map);
         // The cone's traces are held to the reference, projected (`refcheck.rs`).
         out.set_reference(self.reference_handle());
+        out.short = out.gap();
         out
     }
 
@@ -101,6 +102,7 @@ impl TransitionSystem {
         );
         let mut out = TransitionSystem::empty(self.bounds.clone());
         out.ints = self.ints.clone();
+        out.short = self.short.clone();
         out.api_ids = self.api_ids.clone();
         for &v in vars {
             map.var[v.index()] = Some(VarId::at(out.vars.len()));

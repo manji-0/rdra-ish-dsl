@@ -1,0 +1,13 @@
+// A constant this model alone names, in a column mapped to one of constants_high.rdra.
+entity Order "Order" { id: Int @pk  fee: Int @default(0) }
+usecase Place "place"
+usecase Price "price"
+creates(Place, Order)
+updates(Price, Order)
+chooses(Price, Order.fee)
+forbidden(Order, fee > 500)
+refines("constants_high.rdra")
+  .maps(Order, Order)
+  .maps(Order.fee, Order.fee)
+  .maps(Place, Place)
+  .maps(Price, Price)

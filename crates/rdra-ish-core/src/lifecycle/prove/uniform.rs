@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 
 use crate::lifecycle::types::{
-    Action, Arm, At, Bounds, Choice, CmpOp, Domain, Effect, Guard, GuardWhy, Ints, Pred, Term,
+    Action, Arm, At, Bounds, Choice, CmpOp, Domain, Effect, Guard, GuardWhy, Ints, Pred, Rhs, Term,
     Value, VarDecl, VarId,
 };
 use crate::lifecycle::TransitionSystem;
@@ -54,12 +54,15 @@ pub fn same_up_to_bound(a: &TransitionSystem, b: &TransitionSystem) -> Result<()
             other => other.clone(),
         };
         VarDecl {
+            base: Value::NULL,
             domain,
+            numbers: Vec::new(),
             ..v.clone()
         }
     };
     for (i, (x, y)) in a.vars.iter().zip(&b.vars).enumerate() {
-        if at_no_bound(x) != at_no_bound(y) {
+        let base = |v: &VarDecl| v.domain.code(v.base);
+        if at_no_bound(x) != at_no_bound(y) || base(x) != base(y) {
             return Err(format!(
                 "var {} differs: {x:?} and {y:?}",
                 a.var_name(crate::lifecycle::types::VarId::at(i))
@@ -97,19 +100,23 @@ fn same_action(
     {
         return Err("its name, origin or params differ".to_string());
     }
-    if x.guards.len() != y.guards.len() {
+    // Item 4: an addition's room reads each side's own bound, and nothing else.
+    if !rooms_of_additions(a, x) || !rooms_of_additions(b, y) {
+        return Err("a guard differs: the room of an addition".to_string());
+    }
+    let others = |x: &Action| -> Vec<Guard> {
+        let others = x.guards.iter().filter(|g| g.why != GuardWhy::Room);
+        others.cloned().collect()
+    };
+    let (gs, hs) = (others(x), others(y));
+    if gs.len() != hs.len() {
         return Err("the number of guards differs".to_string());
     }
-    for (g, h) in x.guards.iter().zip(&y.guards) {
+    for (g, h) in gs.iter().zip(&hs) {
         let same = match (g.why, h.why) {
             // Item 3: the clock's guard reads each side's own bound, and nothing else.
             (GuardWhy::Clock, GuardWhy::Clock) => {
                 g.site == h.site && is_tick(g, a.bounds.int_max) && is_tick(h, b.bounds.int_max)
-            }
-            // Item 4: an addition's room reads each side's own bound, and nothing else.
-            (GuardWhy::Room, GuardWhy::Room) => {
-                let room = room_of(x, g, a.bounds.int_max);
-                g.site == h.site && room.is_some() && room == room_of(y, h, b.bounds.int_max)
             }
             (GuardWhy::Sum { .. }, GuardWhy::Sum { .. }) => {
                 let sum = g.sum();
@@ -142,8 +149,8 @@ fn same_action(
                     numbers: Some(n2),
                 },
             ) if (var, param, n) == (var2, param2, n2) => {
-                let size = |ts: &TransitionSystem| ts.var(*var).domain.size(ts);
-                same_numbers(values, size(a), values2, size(b), n)
+                let offered = |ts: &TransitionSystem| ts.var(*var).offered(ts).collect::<Vec<_>>();
+                same_numbers(a, *var, values, &offered(a), b, values2, &offered(b), n)
             }
             (
                 Effect::Transition {
@@ -163,6 +170,24 @@ fn same_action(
                     let site = |arms: &[Arm]| arms.first().map(|x| x.site.clone());
                     arms.is_empty() || arms2.is_empty() || site(arms) == site(arms2)
                 }
+            }
+            // A literal is the same number, whatever its place in each side's.
+            (
+                Effect::Assign {
+                    var,
+                    param,
+                    rhs: Rhs::Lit(v),
+                    site,
+                },
+                Effect::Assign {
+                    var: var2,
+                    param: param2,
+                    rhs: Rhs::Lit(v2),
+                    site: site2,
+                },
+            ) => {
+                let code = |ts: &TransitionSystem, v: &Value| ts.var(*var).domain.code(*v);
+                (var, param, site) == (var2, param2, site2) && code(a, v) == code(b, v2)
             }
             _ => e == f,
         };
@@ -184,41 +209,33 @@ fn is_tick(g: &Guard, int_max: u8) -> bool {
     g.pred == Pred::Cmp(Term::Now, CmpOp::Lt, Term::Int(i64::from(int_max)))
 }
 
-/// The slot and `k` of an addition's room, `col <= int_max - k` on a param's row, as the
-/// build writes it for the action's `Transition` of that slot with offset `k > 0`; `None` for
-/// any other guard.
-fn room_of(action: &Action, g: &Guard, int_max: u8) -> Option<(VarId, u8, i64)> {
-    let Pred::Cmp(
-        Term::Slot {
-            var,
-            at: At::Param(p),
-        },
-        CmpOp::Le,
-        Term::Int(top),
-    ) = g.pred
-    else {
-        return None;
-    };
-    let k = action.effects.iter().find_map(|e| match e {
+/// Whether the `Room` guards of `x` are those of its additions, each at the bound of `ts`
+/// (`VarDecl::room`).
+fn rooms_of_additions(ts: &TransitionSystem, x: &Action) -> bool {
+    let expected = x.effects.iter().filter_map(|e| match e {
         Effect::Transition {
-            var: v,
+            var,
             param,
             offset: Some(k),
             ..
-        } if (*v, *param) == (var, p) => Some(*k),
+        } => {
+            let slot = Term::Slot {
+                var: *var,
+                at: At::Param(*param),
+            };
+            ts.var(*var).room(*k, &slot, ts.bounds.int_max)
+        }
         _ => None,
-    })?;
-    (k > 0 && top == i64::from(int_max) - k).then_some((var, p, k))
+    });
+    let rooms = x.guards.iter().filter(|g| g.why == GuardWhy::Room);
+    rooms.map(|g| g.pred.clone()).eq(expected)
 }
 
-/// Item 4: the arms of an addition of `k` to `var` are `v -> v + k` for every value `v` of
-/// its domain in `ts` whose sum the domain holds, in order, one site and no conditions.
+/// Item 4: the arms of an addition of `k` to `var` are `v -> v + k` for every number `v` it has
+/// in `ts` whose sum it has, in order, one site and no conditions.
 fn is_addition(ts: &TransitionSystem, var: VarId, arms: &[Arm], k: i64) -> bool {
-    let domain = &ts.var(var).domain;
-    let expected = (0..domain.size(ts)).map(Value::at).filter_map(|from| {
-        let sum = domain.number(from)?.checked_add(k)?;
-        Some((from, domain.of_number(sum)?))
-    });
+    let decl = ts.var(var);
+    let expected = (decl.numbers.iter()).filter_map(|from| Some((*from, decl.plus(*from, k)?)));
     let site = arms.first().map(|x| &x.site);
     arms.iter().map(|x| (x.from, x.to)).eq(expected)
         && arms
@@ -226,13 +243,17 @@ fn is_addition(ts: &TransitionSystem, var: VarId, arms: &[Arm], k: i64) -> bool 
             .all(|x| Some(&x.site) == site && x.conds.is_empty())
 }
 
-/// Item 2: two lists of one choice of every number from `n.from`, of domains of `size` and
-/// `size2` values.
+/// Item 2: two lists of one choice of every number from `n.from`, which each side's column has as
+/// `offered`. A value is the same on both sides when its number is.
+#[allow(clippy::too_many_arguments)]
 fn same_numbers(
+    a: &TransitionSystem,
+    var: VarId,
     values: &[Choice],
-    size: usize,
+    offered: &[Value],
+    b: &TransitionSystem,
     values2: &[Choice],
-    size2: usize,
+    offered2: &[Value],
     n: &crate::lifecycle::types::Numbers,
 ) -> bool {
     let below = |vs: &[Choice]| -> Vec<Choice> {
@@ -241,26 +262,31 @@ fn same_numbers(
     if below(values) != below(values2) {
         return false;
     }
-    let tail = |vs: &[Choice]| -> BTreeMap<Value, Choice> {
-        vs.iter()
-            .filter(|c| c.value >= n.from)
-            .map(|c| (c.value, c.clone()))
-            .collect()
+    // Each list holds every value from `from`, once.
+    let whole = |vs: &[Choice], offered: &[Value]| {
+        let mut held: Vec<Value> = vs
+            .iter()
+            .map(|c| c.value)
+            .filter(|v| *v >= n.from)
+            .collect();
+        held.sort();
+        held.iter().eq(offered.iter().filter(|v| **v >= n.from))
     };
-    let (t, t2) = (tail(values), tail(values2));
-    // Each list holds every value from `from` to its own top, once.
-    let whole = |t: &BTreeMap<Value, Choice>, vs: &[Choice], size: usize| {
-        let from = usize::from(n.from.0);
-        t.len() == vs.iter().filter(|c| c.value >= n.from).count()
-            && t.keys().map(|v| usize::from(v.0)).eq(from..size.max(from))
-    };
-    if !whole(&t, values, size) || !whole(&t2, values2, size2) {
+    if !whole(values, offered) || !whole(values2, offered2) {
         return false;
     }
+    let tail = |ts: &TransitionSystem, vs: &[Choice]| -> BTreeMap<i64, Choice> {
+        let code = |c: &Choice| ts.var(var).domain.code(c.value);
+        (vs.iter().filter(|c| c.value >= n.from))
+            .map(|c| (code(c), c.clone()))
+            .collect()
+    };
+    let (t, t2) = (tail(a, values), tail(b, values2));
     let of_numbers =
         |c: &Choice| c.conds.len() == n.conds.len() && c.conds.iter().all(|k| n.conds.contains(k));
+    let same = |c: &Choice, c2: &Choice| (&c.site, &c.conds) == (&c2.site, &c2.conds);
     t.iter()
-        .all(|(v, c)| t2.get(v).map_or(of_numbers(c), |c2| c == c2))
+        .all(|(v, c)| t2.get(v).map_or(of_numbers(c), |c2| same(c, c2)))
         && t2.iter().all(|(v, c)| t.contains_key(v) || of_numbers(c))
 }
 

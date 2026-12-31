@@ -366,8 +366,8 @@ fixtures `bfs_and_tlc_agree_on_null_in_a_check` and `bfs_and_tlc_agree_on_set_me
 [test].
 
 **Int-like columns and `now` (T16) [paper].** Both engines take the range from one
-`Bounds` value: `Domain::Int` is `[m+1]` natively, and the module prints `IntRange ==
-0..m` from `ts.bounds.int_max`. Literals and `@default`s outside the range are build errors
+`Bounds` value: `Domain::Int` is `[m+1]` and the constants of D2 natively, and the module prints them as `IntRange`, from
+`ts.ints`, and a choice as the numbers of its own column. Literals and `@default`s no run holds are build errors
 (`IntLiteralOutOfBounds`), and an addition `sets(UC, E.c == E.c + k)` runs only under its
 guard that the sum stays in the range ([Effects](#per-construct-argument)), so no effect
 writes outside the range. `Tick` stops at `m` in
@@ -609,7 +609,7 @@ decides and the run on unreduced cones does not decide the same way, `not decide
 `rule_8_fails_a_check_the_unreduced_run_leaves_undecided` test both on canned output. Rule 1 in the
 harness reads the printed verdicts, so it inherits the run-time comparison above.
 
-**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 123 corpus cases).
+**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 125 corpus cases).
 
 ## 3. Differential evidence
 
@@ -631,7 +631,7 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 123 cases with 321 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
+- **Inputs.** 125 cases with 325 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
   `presence` 9, `safety` 46, `sym` 10, `width` 2, `z3` 20. 62 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases
@@ -935,7 +935,7 @@ included, so they are lower bounds on that fraction.
 
 | Source | Native fault | Printer fault | TLC fault | Common-mode fault | Bounds and inputs |
 |---|---|---|---|---|---|
-| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 123 corpus cases, TLC at each case's flags and at the `bfs=` counts |
+| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 125 corpus cases, TLC at each case's flags and at the `bfs=` counts |
 | Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
 | Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 49 roots, 1 and 2 instances, cones under 300,000 states |
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
@@ -1040,7 +1040,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 123 corpus cases with 318 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 125 corpus cases with 325 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without
@@ -1175,7 +1175,7 @@ the sections it cites, and carries the tag of the statements it rests on.
   modules. The decoder is the same code in the printing and in the comparison, so a
   consistent renaming is invisible (harmless) and a decoder that maps two TLC states to one
   native state would show as a count mismatch, which the comparison checks.
-- **External.** The inputs are 45 sample roots, 123 corpus cases, 23 temporal cases, the 36
+- **External.** The inputs are 45 sample roots, 125 corpus cases, 23 temporal cases, the 36
   `bfs_and_tlc_*` tests of `cli/tests/engine_equivalence.rs`, and 45 random models with TLC. The samples
   were written alongside the tools, so they exercise what the authors thought of. The random
   generator has a fixed shape (no counts, three to five entities).

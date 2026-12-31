@@ -4,7 +4,7 @@ use crate::{EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::NodeRef;
 use rdra_ish_core::{
     lifecycle::{
-        derive_states, label_prefix, ActionOrigin, AxisKind, Caps, Change, EntityStateResult,
+        derive_states, label_prefix, ActionOrigin, AxisKind, Caps, Change, EntityStateResult, Ints,
         InvText, Provenance, Scope as SystemScope, Site, StateDiag, Trace,
     },
     SemanticModel,
@@ -54,7 +54,7 @@ fn format_via(provenance: &Provenance) -> String {
 
 /// The values an axis takes, as the JSON `domain` lists them.
 pub(crate) fn axis_domain(kind: &AxisKind) -> Vec<String> {
-    let ints = |max: u8| (0..=max).map(|n| n.to_string());
+    let text = |ints: &Ints| ints.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     match kind {
         AxisKind::Enum(v) => v.clone(),
         AxisKind::NullableEnum(v) => std::iter::once("null".to_string())
@@ -63,9 +63,9 @@ pub(crate) fn axis_domain(kind: &AxisKind) -> Vec<String> {
         AxisKind::Bool | AxisKind::Proposition { .. } => vec!["false".into(), "true".into()],
         AxisKind::NullableBool => vec!["null".into(), "false".into(), "true".into()],
         AxisKind::Nullable => vec!["null".into(), "present".into()],
-        AxisKind::Int { max } => ints(*max).collect(),
-        AxisKind::NullableInt { max } => std::iter::once("null".to_string())
-            .chain(ints(*max))
+        AxisKind::Int { ints } => text(ints),
+        AxisKind::NullableInt { ints } => std::iter::once("null".to_string())
+            .chain(text(ints))
             .collect(),
     }
 }
@@ -314,8 +314,8 @@ pub fn render_table(results: &[EntityStateResult], model: &SemanticModel) -> Str
             .iter()
             .map(|ax| match &ax.kind {
                 AxisKind::Proposition { axis_key } => format!("{}[false|true]", axis_key),
-                AxisKind::Int { max } => format!("{}[0..{}]", ax.column, max),
-                AxisKind::NullableInt { max } => format!("{}[null|0..{}]", ax.column, max),
+                AxisKind::Int { ints } => format!("{}[{ints}]", ax.column),
+                AxisKind::NullableInt { ints } => format!("{}[null|{ints}]", ax.column),
                 kind => format!("{}[{}]", ax.column, axis_domain(kind).join("|")),
             })
             .collect();

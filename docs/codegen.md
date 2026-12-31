@@ -402,7 +402,7 @@ if (!(1 <= orderLineQuantity && orderLineQuantity <= 100)) {
 A key of `[code.ceilings]` that names a column with a `@range` lowers the top of the range; it
 cannot raise it, and `default` does not touch such a column. A foreign key is not checked, since it
 holds an id its parent was given. A use case that writes a column whose range holds no number that
-`check` explores gets no function until `--int-range-max` reaches the range. A row that a store read
+`check` explores gets no function: `check` explores the numbers of a range up to 2147483647. A row that a store read
 is not checked either: a row written before the condition was added still loads. A write that would
 leave its column outside is refused then too, so a sum on such a row holds both ends of the range
 (`cart.qty + 2` in `1..100` is `-1 <= cart.qty && cart.qty <= 98`).

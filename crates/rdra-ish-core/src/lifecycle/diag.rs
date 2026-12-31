@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::explore::{Held, MOST_STATES};
 use super::lasso::Loop;
+use super::short::Short;
 use super::targets::UndecidedWhy;
 use super::trace::{Inst, Trace};
 use super::types::{ActionOrigin, GuardWhy, InvText, LtlKind, ModelRef, ParamRole, Site};
@@ -278,6 +279,8 @@ pub enum StateDiag {
         /// entity is not reached there, so the premise may be met at two.
         one_instance: bool,
         site: Site,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// A step of the anchor use case ends in a state that fails its `after(..).assert`. Each
     /// assert reports its first violation, with a shortest trace ending in that step.
@@ -343,6 +346,8 @@ pub enum StateDiag {
         states: usize,
         site: Site,
         trace: Trace,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// A state of a state model (a `transitions` endpoint, or a value a creating use case
     /// sets) that no reachable state holds.
@@ -352,6 +357,8 @@ pub enum StateDiag {
         value: String,
         /// The transition arms and creations that would enter it.
         into: Vec<Entry>,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// An action (a use case, or one transaction group of a split one) that labels no edge of
     /// any cone that keeps it: in no reachable state can it run.
@@ -365,6 +372,8 @@ pub enum StateDiag {
         /// key to a parent it does not write, so they are created unlinked. Set only when `why`
         /// is `Blocked::Guards`.
         unlinked: Vec<(String, String)>,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// A `transitions(..).when(Cond)` arm whose use case runs and whose `from` state is
     /// reached, but which no edge of any cone that keeps it takes: its guard never holds where
@@ -378,6 +387,8 @@ pub enum StateDiag {
         conditions: Vec<String>,
         /// The `transitions` declaration.
         site: Site,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// A `chooses(.., value).when(Cond)` value whose use case runs, but which no edge of any
     /// cone that keeps it picks: its guard never holds where the use case runs.
@@ -390,6 +401,8 @@ pub enum StateDiag {
         conditions: Vec<String>,
         /// The `chooses` line.
         site: Site,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// A present instance at a state of a state model that has a way out, from which no path
     /// moves it: no edge ever changes the column or deletes it. Reported once per value, at
@@ -403,6 +416,8 @@ pub enum StateDiag {
         /// Each way out of the state, and what keeps it from moving the instance.
         exits: Vec<Exit>,
         trace: Trace,
+        /// What the run cannot count up to, which may be why.
+        short: Option<Short>,
     },
     /// `after(UC).assert` names a use case that changes nothing.
     AssertOnInertUseCase { anchor: String, site: Site },
@@ -1016,8 +1031,26 @@ impl StateDiag {
         matches!(self.place(), Place::ItsEntity)
     }
 
-    /// A deadlock is an error unless a reachable step takes an exit with just wider bounds.
+    /// What the run cannot count up to, of a finding that something is never reached.
+    pub fn short(&self) -> Option<&Short> {
+        match self {
+            StateDiag::VacuousRule { short, .. }
+            | StateDiag::NoWitness { short, .. }
+            | StateDiag::NeverRuns { short, .. }
+            | StateDiag::ArmNeverTaken { short, .. }
+            | StateDiag::ValueNeverChosen { short, .. }
+            | StateDiag::Deadlock { short, .. }
+            | StateDiag::GoalUnreachable { short, .. } => short.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// A deadlock is an error unless a reachable step takes an exit with just wider bounds, and
+    /// what is never reached is one only where the run could count that far.
     pub fn severity(&self) -> Severity {
+        if self.short().is_some() {
+            return Severity::Warning;
+        }
         match self {
             StateDiag::Deadlock { exits, .. } if exits.iter().any(|x| x.why.only_the_bound()) => {
                 Severity::Warning
@@ -1182,6 +1215,17 @@ pub fn has_errors<'a>(diags: impl IntoIterator<Item = &'a Diag>) -> bool {
 
 impl fmt::Display for StateDiag {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.text(f)?;
+        match self.short() {
+            Some(short) => write!(f, "{short}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl StateDiag {
+    /// What `Display` writes, but for the bound a finding stops at.
+    fn text(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StateDiag::UnreachableEnumVariant { column, variant } => {
                 write!(f, "{column}={variant} is unreachable")

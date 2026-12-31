@@ -59,7 +59,7 @@ fn a_condition_limits_the_value_the_caller_gives() {
     // From 0, only a price that is lower: none.
     assert_eq!(with("given(Lot.price) < Lot.price"), ["0"]);
     // Without `given` the condition reads the price before the step, so any price follows a 0.
-    assert_eq!(with("Lot.price <= 1"), ["0", "1", "2", "3", "4", "5"]);
+    assert_eq!(with("Lot.price <= 1"), ["0", "1", "2", "3", "4", "5", "6"]);
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn an_arm_is_taken_by_the_value_the_caller_gives() {
         "{:?}",
         d.diags
     );
-    assert_eq!(prices(&src), ["0", "3", "4", "5"]);
+    assert_eq!(prices(&src), ["0", "3", "4", "5", "6"]);
 }
 
 /// On a created row the value given is the value the row holds, so the two compare as one column.

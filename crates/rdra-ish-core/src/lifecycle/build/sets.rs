@@ -67,10 +67,7 @@ impl<'m> Builder<'m> {
             if let Some(ck) = ce.guard {
                 let (values, every) = match rhs {
                     EffectRhs::Value(v) => (vec![v], false),
-                    EffectRhs::AnyNonNull => (
-                        (1..domain.size(&self.ts)).map(Value::at).collect(),
-                        domain.is_numeric(),
-                    ),
+                    EffectRhs::AnyNonNull => (self.offered(var, 1), domain.is_numeric()),
                     EffectRhs::None => continue,
                 };
                 self.guarded_set(a, uc, ce.entity, var, p, (values, every), (ck, site));
@@ -87,9 +84,9 @@ impl<'m> Builder<'m> {
                             conds: Vec::new(),
                             site: site.clone(),
                         }),
-                        values: (1..domain.size(&self.ts))
-                            .map(|i| Choice {
-                                value: Value::at(i),
+                        values: (self.offered(var, 1).into_iter())
+                            .map(|value| Choice {
+                                value,
                                 site: Some(site.clone()),
                                 conds: Vec::new(),
                             })
@@ -239,12 +236,10 @@ impl<'m> Builder<'m> {
                 self.diag(vec![ce.entity], diag);
                 continue;
             }
-            let domain = &self.ts.vars[var.index()].domain;
-            let arms = (0..domain.size(&self.ts))
-                .map(Value::at)
-                .filter_map(|from| {
-                    let sum = domain.number(from)?.checked_add(k)?;
-                    let to = domain.of_number(sum)?;
+            let decl = &self.ts.vars[var.index()];
+            let arms: Vec<Arm> = (decl.numbers.iter())
+                .filter_map(|&from| {
+                    let to = decl.plus(from, k)?;
                     Some(Arm {
                         from,
                         to,
@@ -257,21 +252,20 @@ impl<'m> Builder<'m> {
                 var,
                 at: At::Param(p),
             };
-            let room = match k {
-                0 => None,
-                k if k > 0 => {
-                    let top = i64::from(self.bounds.int_max) - k;
-                    Some((Pred::Cmp(slot, CmpOp::Le, Term::Int(top)), GuardWhy::Room))
-                }
-                k => Some((Pred::Cmp(slot, CmpOp::Ge, Term::Int(-k)), GuardWhy::Floor)),
-            };
+            let floor = Pred::Cmp(slot.clone(), CmpOp::Ge, Term::Int(-k));
+            let guards = [
+                (k < 0).then_some((floor, GuardWhy::Floor)),
+                decl.room(k, &slot, self.bounds.int_max)
+                    .map(|p| (p, GuardWhy::Room)),
+            ];
             a.effects.push(Effect::Transition {
                 var,
                 param: p,
                 arms,
                 offset: Some(k),
             });
-            if let Some((pred, why)) = room {
+            for (pred, why) in guards.into_iter().flatten() {
+                let site = site.clone();
                 a.guards.push(Guard { pred, why, site });
             }
         }
@@ -404,7 +398,7 @@ impl<'m> Builder<'m> {
                     };
                     let pred = sum.pred(&self.ts.ints);
                     if let Pred::Cmp(_, _, total) = &pred {
-                        if total.span(self.bounds.int_max).is_none() {
+                        if total.span(&self.ts).is_none() {
                             let of = (ce.value.sources())
                                 .find(|s| self.derived(s.entity, &s.column).is_some())
                                 .expect("a sum with arithmetic reads a derived column");
@@ -729,6 +723,12 @@ impl<'m> Builder<'m> {
         }
     }
 
+    /// The values from index `from` up that a choice of any value of `var` offers.
+    pub(super) fn offered(&self, var: VarId, from: u8) -> Vec<Value> {
+        let offered = self.ts.vars[var.index()].offered(&self.ts);
+        offered.filter(|v| v.0 >= from).collect()
+    }
+
     /// Lets the step leave any value in the column, for a successor guard to pin.
     fn choose_any(&self, a: &mut ActionDraft, (p, var): (u8, VarId), site: &Site) {
         let domain = &self.ts.vars[var.index()].domain;
@@ -740,9 +740,9 @@ impl<'m> Builder<'m> {
                 conds: Vec::new(),
                 site: site.clone(),
             }),
-            values: (0..domain.size(&self.ts))
-                .map(|i| Choice {
-                    value: Value::at(i),
+            values: (self.offered(var, 0).into_iter())
+                .map(|value| Choice {
+                    value,
                     site: Some(site.clone()),
                     conds: Vec::new(),
                 })

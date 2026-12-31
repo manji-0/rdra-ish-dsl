@@ -4,6 +4,17 @@
 
 ### Breaking
 
+- A run explores the numbers the model names beside `0..5`. `fee >= 500` or `sets(UC, E.fee == 500)`, which was the error
+  `IntLiteralOutOfBounds`, gives the column 499, 500 and 501; a `@default` past the range gives itself, and a
+  `@range(10..30)` 10, 11 and 30 in place of the numbers 0 to 5 it can never hold. Columns that a copy, a comparison or a sum
+  joins share them ([Constants of the model](docs/state-derivation.md#constants-of-the-model)). The numbers print as `Int 0..5, 499..501`.
+  A model that names a 5, the top of the range, gets a 6 too, so a rule `qty > 5` that passed can now
+  fail, with the step that breaks it. A model whose numbers are all below 5 gives what it gave. The error stays for
+  a number below 0, one past 2147483647, and one an arithmetic `@derived` column cannot be.
+- A finding that something is never reached is the warning `at the bound` where a count stops before a
+  constant: `+ 1` from 0 does not reach a 20 in `0..5`. It names the column and the
+  `--int-range-max` that decides it.
+- `proved:` lines say `every --int-range-max from 1` where they said from the greatest literal, since each range holds the literals.
 - `check`, the generators and the language server no longer stop at `--max-patterns`: they list no rows, so the error
   `PatternCapReached` of an entity is gone, and `check --max-patterns` is accepted and does nothing. `states` ends the list
   there with the warning `RowsCut`, marks it `truncated` as before, and says of the model what `check` says; it exits 0

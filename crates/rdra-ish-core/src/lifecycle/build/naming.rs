@@ -31,6 +31,11 @@ pub(super) struct Named {
     /// Named by an Int literal or a comparison (scalar columns become Int vars).
     pub numeric: HashSet<(EntityKey, String)>,
     pub reads_now: bool,
+    /// The Int literals each column is compared with or set to.
+    pub literals: Vec<((EntityKey, String), i64)>,
+    /// Columns that a copy, a comparison or a sum joins: what tells the numbers of one apart does
+    /// so for the other.
+    pub joined: Vec<[(EntityKey, String); 2]>,
 }
 
 impl SemanticModel {
@@ -72,6 +77,7 @@ impl Named {
                     n.typed(model, ce.entity, &ce.column);
                     for source in ce.value.sources() {
                         n.typed(model, source.entity, &source.column);
+                        n.join((ce.entity, &ce.column), (source.entity, &source.column));
                     }
                 }
                 // Each update advances the version, which no other step sees: read below.
@@ -100,6 +106,7 @@ impl Named {
                     n.typed(model, ce.entity, &ce.column);
                     for source in ce.value.sources() {
                         n.typed(model, source.entity, &source.column);
+                        n.join((ce.entity, &ce.column), (source.entity, &source.column));
                     }
                 }
             }
@@ -315,6 +322,10 @@ impl Named {
         self.any.insert((ek, column.to_string()));
     }
 
+    fn join(&mut self, a: (EntityKey, &str), b: (EntityKey, &str)) {
+        self.joined.push([a, b].map(|(ek, c)| (ek, c.to_string())));
+    }
+
     fn number(&mut self, ek: EntityKey, column: &str) {
         self.name(ek, column);
         self.numeric.insert((ek, column.to_string()));
@@ -335,8 +346,9 @@ impl Named {
     }
 
     fn value(&mut self, ek: EntityKey, column: &str, value: &EffectValue) {
-        if matches!(value, EffectValue::Int(_)) {
+        if let EffectValue::Int(n) = value {
             self.number(ek, column);
+            self.literals.push(((ek, column.to_string()), *n));
         } else {
             self.name(ek, column);
         }
@@ -357,8 +369,12 @@ impl Named {
         }
         self.number(ek, &prop.lhs_column);
         match &prop.rhs {
-            CmpRhs::Column(c) => self.number(ek, c),
-            CmpRhs::IntLit(_) | CmpRhs::Value(_) | CmpRhs::Values(_) => {}
+            CmpRhs::Column(c) => {
+                self.number(ek, c);
+                self.join((ek, &prop.lhs_column), (ek, c));
+            }
+            CmpRhs::IntLit(n) => self.literals.push(((ek, prop.lhs_column.clone()), *n)),
+            CmpRhs::Value(_) | CmpRhs::Values(_) => {}
             CmpRhs::Now => self.reads_now = true,
         }
     }
@@ -378,6 +394,7 @@ impl Named {
                     CrossCmpRhs::Column(c) if ordered => {
                         self.number(prop.lhs.entity, &prop.lhs.column);
                         self.number(c.entity, &c.column);
+                        self.join((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
                     }
                     CrossCmpRhs::Column(c)
                         if links(
@@ -388,8 +405,11 @@ impl Named {
                     CrossCmpRhs::Column(c) => {
                         self.typed(model, prop.lhs.entity, &prop.lhs.column);
                         self.typed(model, c.entity, &c.column);
+                        self.join((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
                     }
-                    CrossCmpRhs::IntLit(_) => self.number(prop.lhs.entity, &prop.lhs.column),
+                    CrossCmpRhs::IntLit(n) => {
+                        self.value(prop.lhs.entity, &prop.lhs.column, &EffectValue::Int(*n));
+                    }
                     CrossCmpRhs::Value(v) => self.value(prop.lhs.entity, &prop.lhs.column, v),
                     CrossCmpRhs::Values(vs) => vs
                         .iter()
@@ -417,14 +437,17 @@ impl Named {
                         if ordered {
                             self.number(ek, &atom.column);
                             self.number(*rk, column);
+                            self.join((ek, &atom.column), (*rk, column));
                         } else if !links(model, (ek, &atom.column), (*rk, column)) {
                             // As a rule's `==` between columns: an Int column is a number.
                             // `name` alone makes no var for one, and a comparison of a
                             // column with no var is `UnsupportedComparison`.
                             self.typed(model, ek, &atom.column);
                             self.typed(model, *rk, column);
+                            self.join((ek, &atom.column), (*rk, column));
                         }
                     }
+                    TemporalRhs::Value(v @ EffectValue::Int(_)) => self.value(ek, &atom.column, v),
                     _ => self.number(ek, &atom.column),
                 }
             }

@@ -26,7 +26,7 @@ use crate::lifecycle::expr::{
     calculated, compare, compare_numbers, ordered, Env, Operand, StateSlice,
 };
 use crate::lifecycle::types::{
-    arith, ActId, ArithOp, At, CmpOp, Domain, EntId, Guard, Pred, Term, Value,
+    arith, ActId, ArithOp, At, CmpOp, Domain, EntId, Guard, Ints, Pred, Term, Value,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -56,12 +56,12 @@ enum Node {
         cols: usize,
         values: Box<[bool]>,
     },
-    /// The third cell reads the first plus the second, or less it, and the sum is at most `top`:
+    /// The third cell reads the first plus the second, or less it, and `ints` holds the sum:
     /// the cases of `Sum::pred`, which are some 32,000 at `--int-range-max 255`.
     Sum {
         cells: [Cell; 3],
         minus: bool,
-        top: u8,
+        ints: Ints,
     },
     /// `lhs op rhs` is `holds`: a comparison of arithmetic that reads more than two cells.
     Numbers {
@@ -85,10 +85,11 @@ enum Node {
 /// A number a comparison reads; `None` is null.
 enum Num {
     Fixed(i64),
-    /// The byte itself, or one less, 0 for null, when the column has a null.
+    /// The number of `ints` at the byte, or at one less, 0 for null, when the column has a null.
     Cell {
         cell: Cell,
         nullable: bool,
+        ints: Ints,
     },
     Arith(Box<(Num, ArithOp, Num)>),
 }
@@ -97,9 +98,13 @@ impl Num {
     fn read(&self, read: &Read) -> Option<i64> {
         match self {
             Num::Fixed(n) => Some(*n),
-            Num::Cell { cell, nullable } => i64::from(read.byte(*cell))
-                .checked_sub(i64::from(*nullable))
-                .filter(|n| *n >= 0),
+            Num::Cell {
+                cell,
+                nullable,
+                ints,
+            } => usize::from(read.byte(*cell))
+                .checked_sub(usize::from(*nullable))
+                .map(|i| ints.at(i)),
             Num::Arith(a) => Some(arith(a.1, a.0.read(read)?, a.2.read(read)?)),
         }
     }
@@ -193,13 +198,11 @@ impl Node {
                 assert!(b < *cols, "a cell holds a value outside its domain");
                 values[a * cols + b]
             }
-            Node::Sum { cells, minus, top } => {
-                let [before, amount, after] = cells.map(|c| read.byte(c));
-                let sum = match minus {
-                    true => before.checked_sub(amount),
-                    false => before.checked_add(amount),
-                };
-                sum.is_some_and(|sum| sum <= *top && sum == after)
+            Node::Sum { cells, minus, ints } => {
+                let cells = cells.map(|c| usize::from(read.byte(c)));
+                let [before, amount, after] = cells.map(|i| ints.at(i));
+                let sum = before + if *minus { -amount } else { amount };
+                sum == after && cells[2] < ints.len()
             }
             Node::Numbers {
                 lhs,
@@ -467,6 +470,11 @@ impl<'a> Compiler<'a> {
                     .0,
                 nullable: matches!(term, Term::Slot { var, .. }
                     if matches!(self.ts.var(*var).domain, Domain::NullableInt(_))),
+                ints: match term {
+                    Term::Slot { var, .. } => self.ts.var(*var).domain.ints().cloned(),
+                    _ => None,
+                }
+                .unwrap_or(Ints::up_to(u8::MAX)),
             },
         }
     }
@@ -546,7 +554,7 @@ impl Compiled {
             Some(Node::Sum {
                 cells,
                 minus: s.minus,
-                top: ts.bounds.int_max,
+                ints: ts.ints.clone(),
             })
         });
         match node {

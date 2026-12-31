@@ -661,6 +661,7 @@ fn new_bit(system: &mut TransitionSystem, entity: EntId, name: &str) -> VarId {
         start: Start::Base,
         site: Site::bare(ModelRef::Synthesized),
         ends: Vec::new(),
+        numbers: Vec::new(),
     });
     var
 }

@@ -23,27 +23,24 @@ updates(Pay, Order)
 transitions(Pay, Order.status, pending -> paid)
 "#;
 
-/// `check` and `verify` read an Int column in 0..5 (#89): a comparison no value there
+/// `check` and `verify` read an Int column in 0..5 (#89) and at the constants the model compares it
+/// with, so `qty > 5` has the value 6: a comparison no value there
 /// satisfies, and one every value satisfies on a column that is not `@null`, are lint
 /// warnings; one some value fails is not flagged, and neither is `left >= 0`, which null
 /// fails.
 #[test]
 fn a_comparison_the_int_range_decides_is_a_warning() {
     let src = format!(
-        "{ORDER}forbidden(Order, qty > 5)\nrequired(Order, qty <= 5)\nforbidden(Order, qty > 2, status == paid)\nforbidden(Order, left >= 0, status == paid)\ncondition Empty \"空\"\nholds(Empty, Order.qty < 0)\napplies_to(Empty, Pay)\n"
+        "{ORDER}forbidden(Order, qty > 5)\nrequired(Order, qty <= 5)\nrequired(Order, qty >= 0)\nforbidden(Order, qty > 2, status == paid)\nforbidden(Order, left >= 0, status == paid)\ncondition Empty \"空\"\nholds(Empty, Order.qty < 0)\napplies_to(Empty, Pay)\n"
     );
     let unsat: Vec<String> = findings(&src, "comparison-unsatisfiable-in-range")
         .into_iter()
         .inspect(|i| assert_eq!(i.severity, LintSeverity::Warning))
         .map(|i| i.message)
         .collect();
-    assert_eq!(unsat.len(), 2, "{unsat:?}");
+    assert_eq!(unsat.len(), 1, "{unsat:?}");
     assert!(
-        unsat[0].starts_with("Order.qty > 5 holds for no value in 0..5"),
-        "{unsat:?}"
-    );
-    assert!(
-        unsat[1].starts_with("Order.qty < 0 holds for no value"),
+        unsat[0].starts_with("Order.qty < 0 holds for no value"),
         "{unsat:?}"
     );
     let trivial: Vec<String> = findings(&src, "comparison-trivial-in-range")
@@ -53,7 +50,7 @@ fn a_comparison_the_int_range_decides_is_a_warning() {
         .collect();
     assert_eq!(trivial.len(), 1, "{trivial:?}");
     assert!(
-        trivial[0].starts_with("Order.qty <= 5 holds for every value"),
+        trivial[0].starts_with("Order.qty >= 0 holds for every value"),
         "{trivial:?}"
     );
 }

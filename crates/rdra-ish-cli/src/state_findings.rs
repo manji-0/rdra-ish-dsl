@@ -279,6 +279,7 @@ fn render_never_runs(
         site,
         why,
         unlinked,
+        ..
     } = diag
     else {
         return None;
@@ -687,6 +688,7 @@ fn render_with_evidence(
         column,
         value,
         into,
+        ..
     } = diag
     {
         let mut rows: Vec<(String, Option<String>)> = into

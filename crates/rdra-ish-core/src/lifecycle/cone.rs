@@ -840,6 +840,7 @@ mod proofs {
             start: Start::Base,
             site: site(),
             ends: Vec::new(),
+            numbers: Vec::new(),
         };
         let column = |entity| VarKind::Column {
             entity,

@@ -24,10 +24,10 @@ pub enum AxisKind {
     NullableBool,
     Nullable,
     Int {
-        max: u8,
+        ints: super::types::Ints,
     },
     NullableInt {
-        max: u8,
+        ints: super::types::Ints,
     },
     Proposition {
         axis_key: String,
@@ -134,8 +134,8 @@ impl EntityStateResult {
                 AxisKind::NullableEnum(v) => v.len() + 1,
                 AxisKind::Bool | AxisKind::Nullable | AxisKind::Proposition { .. } => 2,
                 AxisKind::NullableBool => 3,
-                AxisKind::Int { max } => usize::from(*max) + 1,
-                AxisKind::NullableInt { max } => usize::from(*max) + 2,
+                AxisKind::Int { ints } => ints.len(),
+                AxisKind::NullableInt { ints } => ints.len() + 1,
             })
             .fold(1usize, usize::saturating_mul)
     }
@@ -190,7 +190,7 @@ pub(crate) fn describe_slot(
 
 pub(super) fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis {
     let decl = ts.var(var);
-    let max = ts.bounds.int_max;
+    let ints = || decl.ints().expect("an Int-typed column");
     let kind = match (&decl.kind, &decl.domain) {
         (VarKind::Prop { key, .. }, _) => AxisKind::Proposition {
             axis_key: key.clone(),
@@ -199,8 +199,8 @@ pub(super) fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis
         (_, Domain::NullableEnum(values)) => AxisKind::NullableEnum(values.clone()),
         (_, Domain::Bool) => AxisKind::Bool,
         (_, Domain::NullableBool) => AxisKind::NullableBool,
-        (_, Domain::Int(_)) => AxisKind::Int { max },
-        (_, Domain::NullableInt(_)) => AxisKind::NullableInt { max },
+        (_, Domain::Int(_)) => AxisKind::Int { ints: ints() },
+        (_, Domain::NullableInt(_)) => AxisKind::NullableInt { ints: ints() },
         _ => AxisKind::Nullable,
     };
     StateAxis {

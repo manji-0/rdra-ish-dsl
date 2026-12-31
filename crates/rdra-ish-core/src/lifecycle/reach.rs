@@ -126,6 +126,7 @@ impl TransitionSystem {
             states,
             site: r.site.clone(),
             trace: Trace::default(),
+            short: self.short.clone(),
         }
     }
 

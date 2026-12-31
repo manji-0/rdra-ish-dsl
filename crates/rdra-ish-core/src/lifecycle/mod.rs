@@ -36,6 +36,7 @@ pub mod refines;
 mod restrict;
 mod screen;
 mod select;
+mod short;
 mod starts;
 mod states;
 mod symbolic;
@@ -88,6 +89,7 @@ pub use screen::{
     ScreenAxisSource, ScreenFieldInfo, ScreenNavInfo, ScreenStateView,
 };
 pub use select::{NotChecked, Scope, Selection, UnknownId, Without};
+pub use short::Short;
 pub use states::{
     derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome, CheckRun,
     CheckVerdict, Checked, FindingTally, Rows, StatesReport,
@@ -158,18 +160,46 @@ pub struct TransitionSystem {
     clock: Option<ClockMarks>,
     /// The work budget the symbolic engine stopped at on S, when the cone runs unreduced for it.
     s_over_work: work::SOverWork,
+    /// What the cone this system is, or was reduced from, cannot count up to (`short.rs`).
+    short: Option<Short>,
 }
 
 impl TransitionSystem {
     pub fn build(model: &SemanticModel, bounds: Bounds, scope: &Scope) -> Built {
-        build::build(model, bounds, scope, true)
+        build::build(model, bounds, scope, true, None)
+    }
+
+    /// `build` with the constants `given` in place of the model's own.
+    pub(crate) fn build_with(
+        model: &SemanticModel,
+        bounds: Bounds,
+        given: build::constants::Constants,
+    ) -> Built {
+        build::build(model, bounds, &Scope::ALL, true, Some(given))
+    }
+
+    /// The numbers a run of `model` explores at `int_max`: `0..=int_max` and its constants.
+    pub fn numbers_of(model: &SemanticModel, int_max: u8) -> types::Ints {
+        build::constants::Constants::of(model, int_max).ints
+    }
+
+    /// The integers `model` compares a number column with or writes to it.
+    pub fn written_integers(model: &SemanticModel) -> std::collections::BTreeSet<i64> {
+        build::written_integers(model)
     }
 
     /// The system the generated code is read off: `build` without the mark that a call of a
     /// use case with a `.many()` line may add a row, which no row holds. The code that adds
     /// the row runs inside the call.
     pub fn build_for_code(model: &SemanticModel, bounds: Bounds) -> Built {
-        build::build(model, bounds, &Scope::ALL, false)
+        build::build(model, bounds, &Scope::ALL, false, None)
+    }
+
+    /// The greatest number a run has in `var`.
+    pub(crate) fn most_number(&self, var: VarId) -> i64 {
+        let decl = self.var(var);
+        let most = decl.numbers.last().and_then(|v| decl.domain.number(*v));
+        most.unwrap_or(i64::from(self.bounds.int_max))
     }
 
     /// The numbers of every Int-typed domain.
@@ -204,6 +234,7 @@ impl TransitionSystem {
             reference: None,
             clock: None,
             s_over_work: work::SOverWork::default(),
+            short: None,
         }
     }
 

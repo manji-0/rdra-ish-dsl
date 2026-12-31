@@ -1150,23 +1150,23 @@ forbidden(Item, stock == 0)
     };
     for command in ["check", "verify"] {
         let (code, _, stderr) =
-            run_on_source("default-top", &src("6"), &[command, "--int-range-max", "6"]);
+            run_on_source("default-top", &src("7"), &[command, "--int-range-max", "6"]);
         assert_eq!(code, Some(0), "{command}: {stderr}");
         assert!(!stderr.contains("IntLiteralOutOfBounds"), "{stderr}");
 
         let (code, _, stderr) = run_on_source(
             "default-past-top",
-            &src("7"),
+            &src("-7"),
             &[command, "--int-range-max", "6"],
         );
         assert_eq!(code, Some(1), "{command}: {stderr}");
         assert!(
-            stderr.contains("error[IntLiteralOutOfBounds_Item_7]")
-                && stderr.contains("@default(7) of stock is outside the bounded domain 0..6"),
+            stderr.contains("error[IntLiteralOutOfBounds_Item__7]")
+                && stderr.contains("@default(-7) of stock is outside the bounded domain 0..6"),
             "{command}: {stderr}"
         );
     }
-    let (code, _, stderr) = run_on_source("default-past-top-verify", &src("7"), &["verify"]);
+    let (code, _, stderr) = run_on_source("default-past-top-verify", &src("-7"), &["verify"]);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(!stderr.contains("Forbidden_Item_0"), "{stderr}");
 }

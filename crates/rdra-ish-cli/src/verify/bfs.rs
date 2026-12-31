@@ -179,7 +179,10 @@ pub(super) fn state_models(
             reach.len(),
             r.verdicts()
                 .iter()
-                .filter(|d| matches!(d.diag, StateDiag::GoalUnreachable { .. }))
+                .filter(|d| {
+                    matches!(d.diag, StateDiag::GoalUnreachable { .. })
+                        && d.diag.severity() == Severity::Error
+                })
                 .count()
         );
     }
@@ -198,10 +201,10 @@ pub(super) fn state_models(
                     matches!(&d.diag, StateDiag::TraceFault { name: at, .. } if at == name)
                 }) {
                     Some(Outcome::ToolError)
-                } else if r.verdicts().iter().any(|d| {
+                } else if let Some(d) = r.verdicts().iter().find(|d| {
                     matches!(&d.diag, StateDiag::GoalUnreachable { name: at, .. } if at == name)
                 }) {
-                    Some(Outcome::Counterexample)
+                    (d.diag.severity() == Severity::Error).then_some(Outcome::Counterexample)
                 } else if reach_undecided.iter().any(|u| {
                     matches!(&u.subject, Subject::Reach { name: at } if at == name)
                 }) {

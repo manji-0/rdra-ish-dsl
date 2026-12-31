@@ -641,7 +641,12 @@ required(Item, size == small)
     let item = d.entity("Item");
     let axes: Vec<&str> = item.axes.iter().map(|a| a.column.as_str()).collect();
     assert_eq!(axes, vec!["stock", "size"]);
-    assert_eq!(item.axes[0].kind, AxisKind::Int { max: 5 });
+    assert_eq!(
+        item.axes[0].kind,
+        AxisKind::Int {
+            ints: crate::lifecycle::Ints::up_to(5)
+        }
+    );
     assert_eq!(
         d.rows("Item"),
         vec![
@@ -693,29 +698,36 @@ required(Stock, size == small)
 }
 
 #[test]
-fn int_literal_outside_the_bound_is_an_error() {
-    let d = derive_src(
-        r#"
-entity Item "商品" { id: Int @pk  stock: Int @default(0) }
+fn an_int_literal_past_what_a_run_holds_is_an_error() {
+    let of = |n: &str| {
+        derive_src(&format!(
+            r#"
+entity Item "商品" {{ id: Int @pk  stock: Int @default(0) }}
 usecase Make "作る"
 creates(Make, Item)
-sets(Make, Item.stock == 9)
-"#,
-    );
-    assert!(d.has("Item", |x| matches!(
+sets(Make, Item.stock == {n})
+"#
+        ))
+    };
+    // Past 0..5, a run holds the numbers the model names.
+    assert_eq!(of("500").rows("Item"), ["stock=500"]);
+    // TLC reads no greater one.
+    assert_eq!(of("2147483647").rows("Item"), ["stock=2147483647"]);
+    let past = of("2147483648");
+    assert!(past.has("Item", |x| matches!(
         x,
         StateDiag::IntLiteralOutOfBounds {
-            value: 9,
+            value: 2_147_483_648,
             max: 5,
             ..
         }
     )));
 }
 
-/// A numeric `@default` the bounds cannot hold is the same error as a literal there, never a
-/// start of 0 (#180). The bound is `0..=int_max`, so the top itself is a valid default.
+/// A numeric `@default` no run can hold is the same error as a literal there, never a start of 0
+/// (#180). One past `0..=int_max` is held as a constant.
 #[test]
-fn a_default_outside_the_bound_is_an_error_and_the_top_is_not() {
+fn a_default_no_run_holds_is_an_error_and_a_constant_is_not() {
     let out_of_bounds = |column: &str, default: &str, int_max: u8| {
         let src = format!(
             r#"
@@ -736,14 +748,17 @@ forbidden(Item, v == 0)
         })
     };
     assert_eq!(out_of_bounds("v: Int", "5", 5), None, "the top of 0..5");
-    assert_eq!(out_of_bounds("v: Int", "6", 5), Some((6, 5)));
+    assert_eq!(out_of_bounds("v: Int", "6", 5), None, "a constant");
     assert_eq!(out_of_bounds("v: Int", "6", 6), None, "the top of 0..6");
-    assert_eq!(out_of_bounds("v: Int", "7", 6), Some((7, 6)));
+    assert_eq!(
+        out_of_bounds("v: Int", "4000000000", 6),
+        Some((4_000_000_000, 6))
+    );
     assert_eq!(out_of_bounds("v: Int", "0", 5), None);
     assert_eq!(out_of_bounds("v: Int", "-1", 5), Some((-1, 5)));
-    assert_eq!(out_of_bounds("v: Int @null", "7", 5), Some((7, 5)));
-    assert_eq!(out_of_bounds("v: Date", "9", 5), Some((9, 5)));
-    assert_eq!(out_of_bounds("v: Money", "100", 5), Some((100, 5)));
+    assert_eq!(out_of_bounds("v: Int @null", "-7", 5), Some((-7, 5)));
+    assert_eq!(out_of_bounds("v: Date", "-9", 5), Some((-9, 5)));
+    assert_eq!(out_of_bounds("v: Money", "100", 5), None);
 }
 
 /// A driven comparison is a variable of its own, which only `drives` moves (#89). A use case

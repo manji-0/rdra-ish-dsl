@@ -187,11 +187,25 @@ fn a_ceiling_lowers_the_top_of_a_range_and_never_raises_it() {
     }
 }
 
+/// A range past 0..5 is checked at its lowest two and its highest, and the code takes all of it.
+#[test]
+fn a_range_past_the_explored_numbers_has_its_function() {
+    let out = ranged("range-past", "10..100", "");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let code = String::from_utf8_lossy(&out.stdout);
+    for text in [
+        "10 <= cartQty && cartQty <= 100",
+        "9 <= cart.qty && cart.qty <= 99",
+    ] {
+        assert!(code.contains(text), "no {text:?}");
+    }
+}
+
 /// `check` runs no step that writes a column whose range holds none of the explored numbers, so
 /// there is no function to print for one, and the reason says why.
 #[test]
-fn a_range_past_the_explored_numbers_leaves_the_function_out() {
-    let out = ranged("range-unexplored", "10..100", "");
+fn a_range_no_run_holds_leaves_the_function_out() {
+    let out = ranged("range-unexplored", "3000000000..4000000000", "");
     let all = format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
     assert!(!all.contains("export function more("), "{all}");
     assert!(all.contains("int-range-max"), "{all}");

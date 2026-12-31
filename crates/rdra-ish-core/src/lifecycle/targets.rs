@@ -1730,6 +1730,7 @@ impl TransitionSystem {
                 unmet,
                 one_instance: self.most_slots() == 1,
                 site: site.clone(),
+                short: run.system().short.clone(),
             },
         })
     }
@@ -1947,6 +1948,7 @@ impl TransitionSystem {
                 unmet: vec![unmet],
                 one_instance: self.most_slots() == 1,
                 site: property.site.clone(),
+                short: self.short.clone(),
             },
         }
     }

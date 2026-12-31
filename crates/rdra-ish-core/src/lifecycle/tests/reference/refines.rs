@@ -31,7 +31,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
+use super::{bounds, gen, holding_constants, repo_root, try_model, Bounds, MOST_STATES};
 use crate::lifecycle::prove;
 use crate::lifecycle::refined::{decided, Form, Same};
 use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, LocalKind, Pair, Transfer};
@@ -144,7 +144,10 @@ fn line(
     let int_max = i64::from(b.int_max);
     let rl = RefModel::read(low, |id| slots_of(&pair.low, id), int_max)?;
     let rh = RefModel::read(high, |id| slots_of(&pair.high, id), int_max)?;
-    let (dl, dh) = (rl.to_deep_json(low)?, rh.to_deep_json(high)?);
+    let (dl, dh) = (
+        rl.to_deep_json(low, int_max)?,
+        rh.to_deep_json(high, int_max)?,
+    );
     // Lean decides `H`'s properties itself, so every one must be in its fragment.
     if let Some((name, why)) = rh.props_left_out(high).into_iter().next() {
         return Err(format!(
@@ -657,6 +660,7 @@ fn dump_refinement_pairs() {
     };
     for (name, low, high) in written() {
         for b in [bounds(1, 5), bounds(2, 3)] {
+            let b = holding_constants(&b, &[&low, &high]);
             let at = format!("{name} at {} instances, int max {}", b.instances, b.int_max);
             take(&at, &low, &high, &b, false, true);
         }
@@ -697,6 +701,7 @@ fn dump_refinement_pairs() {
                     unbuilt += 1;
                     continue;
                 };
+                let b = holding_constants(&b, &[&low, &high]);
                 take(
                     &format!("{what} {seed}{label}"),
                     &low,

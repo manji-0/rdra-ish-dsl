@@ -386,6 +386,16 @@ impl ActionCx<'_> {
         Ok(out)
     }
 
+    /// The greatest number the model was checked with in `entity.column`.
+    fn most_of(&self, entity: &str, column: &str) -> i64 {
+        let of = (self.ts.vars().iter()).find(|v| {
+            matches!(&v.kind, VarKind::Column { entity: e, column: c, .. }
+                if self.ts.entity(*e).id == entity && c == column)
+        });
+        let ints = of.and_then(|v| v.ints());
+        ints.map_or(i64::from(self.ts.bounds.int_max), |ints| ints.most())
+    }
+
     /// The conditions on the numbers the caller passes: each is a value the model was checked
     /// with, or at most what the project raises the column's ceiling to.
     fn number_ceilings(
@@ -424,7 +434,7 @@ impl ActionCx<'_> {
                     ceiling: Ceiling {
                         entity,
                         column: column.clone(),
-                        top: i64::from(self.ts.bounds.int_max),
+                        top: self.most_of(&self.entity_id(*p), column),
                         set: None,
                     },
                 },
@@ -524,14 +534,21 @@ impl ActionCx<'_> {
                 limit.parts().into_iter().map(of)
             });
         for (limit, target, assigned, entity) in parts {
-            let tracked = (self.ts.var_ids()).any(|v| {
+            let tracked = (self.ts.var_ids()).find(|v| {
+                let v = *v;
                 matches!(&self.ts.var(v).kind, VarKind::Column { entity: e, column, .. }
                     if self.ts.entity(*e).id == entity && *column == target.wire
                         && matches!(self.ts.var(v).domain, Domain::Int(_) | Domain::NullableInt(_)))
             });
+            let numbers = || {
+                let ints = tracked.and_then(|v| self.ts.var(v).ints());
+                ints.into_iter()
+                    .flat_map(|ints| ints.iter().collect::<Vec<_>>())
+            };
+            let most = || numbers().max().unwrap_or_default();
             let checked = match &limit {
-                Limit::Range(range) if tracked => match range.explored(int_max) {
-                    Some((_, max)) => max.unwrap_or(i64::MAX).min(i64::from(int_max)),
+                Limit::Range(range) if tracked.is_some() => match range.explored(numbers()) {
+                    Some((_, max)) => max.unwrap_or(i64::MAX).min(most()),
                     // The model ran this step on numbers the column does not take.
                     None => {
                         return Err(Skip::Action(format!(
@@ -886,9 +903,10 @@ impl ActionCx<'_> {
                         return Err(unsupported("a choice of a value that is not a column"));
                     };
                     let domain = &ts.var(*var).domain;
-                    let all = values.len() == domain.size(ts);
+                    let offered = ts.var(*var).offered(ts).count();
+                    let all = values.len() == offered;
                     let present = domain.has_null()
-                        && values.len() + 1 == domain.size(ts)
+                        && values.len() + 1 == offered
                         && values.iter().all(|c| c.value != Value::NULL);
                     let marks = values
                         .iter()
@@ -1808,7 +1826,7 @@ impl Frame<'_> {
             let ceiling = Ceiling {
                 entity: entity.clone(),
                 column: column.clone(),
-                top: i64::from(cx.ts.bounds.int_max),
+                top: cx.most_of(&entity, &column),
                 set: None,
             };
             let within = |value| Expr::ValueCeiling {
@@ -2374,12 +2392,18 @@ impl Frame<'_> {
                 // The top of the model's Int range: the sum stays at or below the column's
                 // ceiling, a constant of the module the project raises to its own limit.
                 GuardWhy::Room => {
-                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                    // Past the range the model checks the sum at its constants alone, which are no
+                    // condition of the code: the numbers between them are like those beside them.
+                    let within = match &guard.pred {
+                        Pred::Or(parts) => &parts[0],
+                        pred => pred,
+                    };
+                    if let Some(e) = self.lower_guard(within, targets, &mut quant)? {
                         let Expr::IntCmp {
                             row,
                             field,
                             op: CmpOp::Le,
-                            value,
+                            ..
                         } = e
                         else {
                             return Err(unsupported(
@@ -2401,10 +2425,14 @@ impl Frame<'_> {
                                 _ => None,
                             })
                             .ok_or_else(|| unsupported("a ceiling with no addition"))?;
+                        // `Floor` holds a subtraction.
+                        if k < 0 {
+                            continue;
+                        }
                         let ceiling = Ceiling {
                             entity: self.rows[row].entity.clone(),
                             column: field.wire.clone(),
-                            top: value + k,
+                            top: cx.most_of(&self.rows[row].entity, &field.wire),
                             set: None,
                         };
                         let id = format!("Ceiling_{}_{}", ceiling.entity, ceiling.column);

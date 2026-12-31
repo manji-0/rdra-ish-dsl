@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 123 cases with 321 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 125 cases with 325 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -240,6 +240,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `cone_rise_names_a_dropped_new_row` | A rise whose guard names, by index alone, a created row the extended sub-lifecycle drops, which goes with that guard |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
 | `cone_rise_param_on_a_stub` | A rise with a `Parent` param on an entity the reduction stubs, which must bind there for the T step to have its rise |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex, TLC none |
 | `cone_triggered_param_on_a_stub` | A folded handler with a `Triggered` param beside its key, on an entity the reduction stubs, which must bind there for the reduced cone to find the violation the cone has |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
+| `constants_past_the_range` | A rule, a guard and a `@default` past the range: the column holds each constant and the numbers beside it, and a copied column the constants of its source |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_2`, `Forbidden_Order_3` cex, z3 refuted, BFS cex/cex/cex |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |
 | `fair_creating_use_case` | A fair use case that creates (a `New` parameter) and runs out of slots |  | `PendingPays` cex; `BillPays` ok |
 | `fair_enabled_by_leaving_step` | A fair instance whose only step leaves the goal-false region is still enabled |  | `PaidShips` ok |
@@ -317,14 +318,15 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `width_nullable_int_top` | The top value of a nullable Int at `--int-range-max 255` is one value past a byte; the build rejects it | `--int-range-max 255 --instance-count 1` | `DomainTooLarge_Item_n` cex, TLC none; `Forbidden_Item_0` none |
 | `z3_cti_true_rule` | A true rule that is not inductive alone; no mined lemma relates its rows, and z3 proves it with a lemma generalized from its CTI |  | `MultiForbidden_Light_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Door_state_closed`, `Deadlock_Light_state_on` cex |
 | `z3_enum_bool_default_outside_values` | An Enum or Bool default outside its values; the model does not load |  | `Forbidden_Item_0` none |
-| `z3_guarded_null_beside_present` | A `.when`-guarded `null` write beside a `.when`-guarded `present` of one nullable Int; its guard holds of no row at 0..5, but at 6 it does, and z3 must encode the null step | `--int-range-max 5 --instance-count 1` | `Forbidden_Item_0` ok, z3 unproved |
-| `z3_guarded_present_past_the_top` | A `.when`-guarded `present` write to a nullable Int; no state has `n > 5` at 0..5, but at 0..6 the write reaches 6, and z3 must not read it as capped at the run's top | `--int-range-max 5 --instance-count 1` | `Forbidden_Item_0` ok, z3 unproved |
+| `z3_guarded_null_beside_present` | A `.when`-guarded `null` write beside a `.when`-guarded `present` of one nullable Int; its guard holds of no row at 0..5, but at 7 it does, and z3 must encode the null step | `--int-range-max 5 --instance-count 1` | `Forbidden_Item_0` ok, z3 unproved |
+| `z3_guarded_present_past_the_top` | A `.when`-guarded `present` write to a nullable Int; no two of 0..5 multiply to 7, but at 0..7 the write reaches it, and z3 must not read it as capped at the run's top | `--int-range-max 5 --instance-count 1` | `Forbidden_Item_0` ok, z3 unproved |
 | `z3_inductive` | An invariant z3 proves by induction, beside a real violation |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1` cex, z3 refuted, BFS cex/cex/cex |
 | `z3_int_and_now_boundary` | Int columns and `now` at the top of the range |  | `Forbidden_Item_0`, `Forbidden_Coupon_3` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Coupon_2` ok, z3 unproved, BFS ok/ok/ok |
-| `z3_int_default_out_of_range` | An Int default outside the range, which every engine would read the same wrong way |  | `IntLiteralOutOfBounds_Item_7` cex, TLC none; `Forbidden_Item_0` none |
-| `z3_int_listing_guard` | A guard that lists every Int value up to the top holds of no row at 0..5, but z3 has no top |  | `Forbidden_Item_0` ok, z3 unproved, BFS ok/ok/ok; `Deadlock_Item_status_open` cex, TLC none; `Witness_Item_status_flagged` cex |
+| `z3_int_default_out_of_range` | An Int default no run holds, which every engine would read the same wrong way |  | `IntLiteralOutOfBounds_Item__7` cex, TLC none; `Forbidden_Item_0` none |
+| `z3_int_listing_guard` | A guard that lists every value of 0..5 holds at the 6 beside the constant 5 |  | `Forbidden_Item_0` cex, z3 refuted, BFS cex/cex/cex |
 | `z3_int_listing_past_the_top` | The rule of `z3_int_listing_whole_range` with two more values of range | `--int-range-max 7` | `Forbidden_Item_0` cex, z3 refuted, BFS cex/cex/cex |
-| `z3_int_listing_whole_range` | A rule that lists every Int value up to the top holds at 0..5, but z3 has no top |  | `Forbidden_Item_0` ok, z3 unproved, BFS ok/ok/ok |
+| `z3_int_listing_whole_range` | A rule that lists every value of 0..5 breaks at the 6 beside the constant 5 |  | `Forbidden_Item_0` cex, z3 refuted, BFS cex/cex/cex |
+| `z3_product_past_the_range` | A rule only a 7 breaks, which no line writes beside its column: it holds at 0..5, and z3 has no top |  | `Forbidden_Item_0` ok, z3 unproved, BFS ok/ok/ok |
 | `z3_lemma` | A `.lemma()` rule supplies the fact a CTI needs, and the rule is proved |  | `MultiForbidden_Light_0`, `MultiForbidden_Light_1` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Door_state_closed`, `Deadlock_Light_state_on` cex |
 | `z3_lemma_run_mark` | A `.lemma()` that reads a run mark (`Door.in_run(Open)`) supplies the fact a CTI needs, and the rule is proved |  | `MultiForbidden_Light_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Light_1` (the lemma, which no `verify` cone holds) none, z3 proved, BFS ok/none/none; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_needs_count` | A true rule whose proof needs two count lemmas ("a closed shelf has at most two copies", "a crowded one at least three") past what BFS reaches at 2 instances, mined from the guards' bounds |  | `Forbidden_Shelf_0` ok, z3 proved, BFS ok/ok/ok |
@@ -332,7 +334,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `z3_needs_exists_global` | A true rule whose proof needs a ∀∃ lemma over rows no key links ("while a gate is ajar, some guard is on duty"), mined from what every reached state shows |  | `Quantifier_Gate_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Guard_state_on` cex |
 | `z3_needs_run_mark` | A true rule whose proof needs a lemma that reads a run mark and relates rows no key links, which no mined lemma states; `z3_lemma_run_mark` adds it as a `.lemma()` |  | `MultiForbidden_Light_0` ok, z3 unproved, BFS ok/ok/ok; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_now_past_the_top` | The `now` rule of `z3_int_and_now_boundary` with one more value of range | `--int-range-max 6` | `Forbidden_Coupon_0` cex, z3 refuted, BFS cex/cex/cex |
-| `z3_offset_at_the_top` | A step that adds to a column (`sets(UC, E.col == E.col + k)`) runs only while the sum stays in the range; z3 reads `n + k` with no top, so a rule only the top keeps is unproved, and one the floor of `- 1` keeps is proved |  | `Forbidden_Counter_0` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Counter_1`, `Forbidden_Counter_2`, `Forbidden_Counter_3` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Counter_4` ok, z3 proved, BFS ok/ok/ok |
+| `z3_offset_at_the_top` | A step that adds to a column (`sets(UC, E.col == E.col + k)`) runs only while the sum stays in the range; z3 reads `n + k` with no top, so a rule only the top keeps is unproved, and one the floor of `- 1` keeps is proved |  | `Forbidden_Counter_0`, `Forbidden_Counter_1`, `Forbidden_Counter_3` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Counter_2`, `Forbidden_Counter_5` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Counter_4` ok, z3 proved, BFS ok/ok/ok |
 | `z3_two_ok_three_fails` | An invariant true at 2 instances and false at 3 |  | `Forbidden_Order_0` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Order_status_c`, `Witness_Order_status_d` cex |
 
 The state-cap trap has no file of its own: it is rule 7, which the capped-graph test checks on

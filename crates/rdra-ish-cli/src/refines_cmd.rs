@@ -112,7 +112,13 @@ pub(crate) fn run(
     enforce(memory, manifest.as_ref(), Budgeted::Check);
     let caps = Caps::new(default.patterns, max_states.unwrap_or(default.states))
         .charged_to(MemoryPool::unlimited());
+    let pair = Pair::build(&model, decl, &high.model, bounds.clone());
+    let ints = match &pair {
+        Ok(pair) => pair.ints().clone(),
+        Err(_) => rdra_ish_core::lifecycle::Ints::up_to(bounds.int_max),
+    };
     let line = BoundsLine {
+        ints: ints.clone(),
         bounds: bounds.clone(),
         caps: Some(caps),
         tla: false,
@@ -125,12 +131,11 @@ pub(crate) fn run(
         states => format!("{states} states"),
     };
     eprintln!(
-        "bounds: {n} instance{} per entity{}, Int 0..{}, for both models; {cap}",
+        "bounds: {n} instance{} per entity{}, Int {ints}, for both models; {cap}",
         if n == 1 { "" } else { "s" },
         bounds.per_entity_note(),
-        bounds.int_max
     );
-    let pair = match Pair::build(&model, decl, &high.model, bounds) {
+    let pair = match pair {
         Ok(pair) => pair,
         Err(problems) => fail_with(&problems, &program),
     };
