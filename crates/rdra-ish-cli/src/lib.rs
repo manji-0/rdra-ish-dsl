@@ -12,6 +12,7 @@ mod exploration_cache;
 mod export;
 mod fmt_cmd;
 mod generated_file;
+mod generator_cache;
 mod guard_report;
 mod lifecycle_gate;
 mod list_output;
@@ -180,6 +181,7 @@ where
             enforce(caps.memory, manifest.as_ref(), Budgeted::Check);
             let caps = caps.caps(&bounds);
             let lifecycle = state_findings(&program, &model, &scope, bounds.clone(), caps);
+            lifecycle.keep(&program, bounds.clone(), caps);
             eprintln!("{}", lifecycle.bounds);
             for diag in rdra_ish_core::consistency_diagnostics(&model) {
                 let as_error = strict && is_strict_access_gap(&diag.error);

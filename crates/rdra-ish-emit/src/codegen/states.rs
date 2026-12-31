@@ -15,11 +15,38 @@
 
 use std::collections::BTreeMap;
 
+use rdra_ish_core::lifecycle::{AbstractValue, StatesReport};
 use rdra_ish_core::location::LocatedSpan;
 use rdra_ish_core::model::{
     CmpOpModel, CmpRhs, ColumnType, EffectValue, Entity, EntityCondition, EntityKey, RuleRef,
     SemanticModel,
 };
+use serde::{Deserialize, Serialize};
+
+/// The states an exploration of the whole model reached, per entity, as [`candidates`] reads
+/// them. An entity whose states a cap cut short is left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reached(Vec<ReachedRows>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ReachedRows {
+    entity: String,
+    /// The values of the state columns of each reached row.
+    patterns: Vec<BTreeMap<String, AbstractValue>>,
+}
+
+impl Reached {
+    pub fn of(report: &StatesReport) -> Self {
+        let views = report.views.iter().filter(|v| !v.truncated);
+        let rows = views.map(|v| ReachedRows {
+            entity: v.entity_id.clone(),
+            patterns: (v.patterns.iter())
+                .map(|p| p.pattern.values.clone())
+                .collect(),
+        });
+        Reached(rows.collect())
+    }
+}
 
 /// What a rule makes of a nullable column in some states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,16 +231,10 @@ pub(super) fn tag_column<'m>(
 /// nullable column every reachable row of that state holds present (or null). Each is
 /// printed as the rule that would narrow the type; the modeler decides whether it is a rule
 /// of the business or an accident of the model.
-pub(super) fn candidates(
-    model: &SemanticModel,
-    sums: &[super::ir::SumDecl],
-    run: &rdra_ish_core::lifecycle::CheckRun,
-) -> Vec<String> {
-    use rdra_ish_core::lifecycle::AbstractValue;
-    let report = run.derive(model);
+pub(super) fn candidates(sums: &[super::ir::SumDecl], reached: &Reached) -> Vec<String> {
     let mut out = Vec::new();
-    for view in report.views.iter().filter(|v| !v.truncated) {
-        let Some(sum) = sums.iter().find(|s| s.entity == view.entity_id) else {
+    for view in &reached.0 {
+        let Some(sum) = sums.iter().find(|s| s.entity == view.entity) else {
             continue;
         };
         let tag = &sum.tag.wire;
@@ -224,7 +245,7 @@ pub(super) fn candidates(
                 .patterns
                 .iter()
                 .filter(|p| {
-                    matches!(p.pattern.values.get(tag),
+                    matches!(p.get(tag),
                         Some(AbstractValue::Enum(v)) if v.eq_ignore_ascii_case(&variant.value.wire))
                 })
                 .collect();
@@ -233,10 +254,7 @@ pub(super) fn candidates(
             }
             reached += 1;
             for field in variant.fields.iter().filter(|f| f.nullable) {
-                let values: Vec<_> = patterns
-                    .iter()
-                    .map(|p| p.pattern.values.get(&field.wire))
-                    .collect();
+                let values: Vec<_> = patterns.iter().map(|p| p.get(&field.wire)).collect();
                 let all = |want: &AbstractValue| values.iter().all(|v| *v == Some(want));
                 for want in [AbstractValue::Present, AbstractValue::Null] {
                     if all(&want) {

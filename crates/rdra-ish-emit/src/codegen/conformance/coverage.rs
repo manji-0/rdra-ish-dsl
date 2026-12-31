@@ -91,7 +91,7 @@ impl Traces {
         let kinds: Vec<String> = self
             .kinds
             .iter()
-            .map(|(kind, n)| match *kind {
+            .map(|(kind, n)| match kind.as_str() {
                 "-" => format!("any kind {n}"),
                 kind => format!("{kind} {n}"),
             })
@@ -223,9 +223,9 @@ mod tests {
             calls: 30,
             refusals: if complete { 8 } else { 2 },
             kinds: if complete {
-                [("NotEnabled", 6), ("Rejected", 2)].into_iter().collect()
+                [("NotEnabled".into(), 6), ("Rejected".into(), 2)].into()
             } else {
-                [("NotFound", 2)].into_iter().collect()
+                [("NotFound".into(), 2)].into()
             },
             interleavings: 2,
             instances: 1,

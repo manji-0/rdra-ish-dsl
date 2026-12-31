@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rdra_ish_core::fingerprint;
-use rdra_ish_core::lifecycle::{Scope, Severity};
+use rdra_ish_core::lifecycle::{CheckRun, Scope, Severity};
 use rdra_ish_core::project::{CodeTarget, Manifest, StoreDialect, StoreKind};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
@@ -26,8 +26,8 @@ use rdra_ish_emit::codegen::http::Cases as HttpCases;
 use rdra_ish_emit::codegen::ir::{DomainModel, Lit};
 use rdra_ish_emit::codegen::skeleton::{cases, Case, Skeleton, Stores};
 use rdra_ish_emit::codegen::{
-    generate_all, generate_json, rust_module, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang,
-    Options,
+    generate_json, generate_with, rust_module, Ceilings, CheckStatus, CodegenError, JsonSlice,
+    Lang, Options,
 };
 use rdra_ish_emit::sql::{cut_result, declared_reads, Dialect, StoreTables, Wire};
 use rdra_ish_syntax::ast::Kind;
@@ -36,6 +36,7 @@ use crate::cli::CodegenLang;
 use crate::code_check::skeletons::{is_sql, sql_dir};
 use crate::code_check::sqlc::needed;
 use crate::generated_file::{check_code, check_traces, stamp, stamp_traces, COMMAND_LINE};
+use crate::generator_cache::Entry;
 use crate::load::load_clean;
 use crate::memory::generator_run;
 use crate::paths::{label, shown};
@@ -499,7 +500,8 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         manifest,
     } = loaded;
     let model_hash = loaded.model_hash();
-    let check = check_status(program, model, manifest.as_ref(), request.allow_failing)?;
+    let run = generator_run(model, manifest.as_ref())?;
+    let check = check_status(program, model, run.clone(), request.allow_failing)?;
     let ceilings = ceilings_of(manifest.as_ref());
     let options = Options {
         lang: request.lang,
@@ -538,7 +540,15 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
             value_tests: None,
         });
     }
-    let generated = generate_all(model, &options, &site).map_err(in_manifest)?;
+    let entry = (options.conformance)
+        .filter(|_| matches!(options.check, CheckStatus::Passed { .. }))
+        .and_then(|_| Entry::traces(program, &run, &options));
+    let kept = entry.as_ref().and_then(Entry::read_traces);
+    let explored = kept.is_none();
+    let generated = generate_with(model, &options, &site, kept).map_err(in_manifest)?;
+    if let (true, Some(entry), Some(traces)) = (explored, &entry, &generated.traces) {
+        entry.write_traces(traces);
+    }
     let code = if request.adapter {
         rdra_ish_emit::codegen::adapter::generate(&generated.domain, &options)?
     } else {
@@ -627,10 +637,17 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
 fn check_status(
     program: &ResolvedProgram,
     model: &SemanticModel,
-    manifest: Option<&Manifest>,
+    run: CheckRun,
     allow_failing: bool,
 ) -> Result<CheckStatus> {
-    let run = generator_run(model, manifest)?;
+    let entry = Entry::states(program, &run);
+    if let Some((bounds, reached)) = entry.as_ref().and_then(Entry::read_states) {
+        return Ok(CheckStatus::Passed {
+            bounds,
+            run,
+            reached,
+        });
+    }
     let found = state_findings(program, model, &Scope::ALL, run.bounds.clone(), run.caps);
     let errors: Vec<String> = found
         .findings
@@ -639,10 +656,11 @@ fn check_status(
         .map(|f| format!("{}: {}", f.name, first_line(&f.message)))
         .collect();
     if errors.is_empty() {
-        let line = found.bounds.to_string();
+        found.keep(program, run.bounds.clone(), run.caps);
         return Ok(CheckStatus::Passed {
-            bounds: line.strip_prefix("bounds: ").unwrap_or(&line).to_string(),
+            bounds: found.bounds_text(),
             run,
+            reached: found.reached.unwrap_or_default(),
         });
     }
     if allow_failing {
@@ -693,7 +711,7 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
     let check = check_status(
         &loaded.program,
         &loaded.model,
-        loaded.manifest.as_ref(),
+        generator_run(&loaded.model, loaded.manifest.as_ref())?,
         false,
     )?;
     let options = Options {

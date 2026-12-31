@@ -21,6 +21,8 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Bounds, CallCone, CallCones, CallRules, Domain, EntId, Param, ParamRole,
     RangeLeftOut, State, StateDiag, StateSlice, TransitionSystem, Value, VarId, VarKind, WalkFault,
@@ -759,7 +761,7 @@ fn raised_var(ts: &TransitionSystem, entity: &str, event: &str) -> Option<VarId>
 }
 
 /// What [`traces`] wrote and how much of the system it covers.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Traces {
     pub text: String,
     /// The distinct states the traces pass through.
@@ -802,7 +804,7 @@ pub struct Traces {
     /// with an id no row of the traces has.
     pub one_row: Vec<(String, String)>,
     /// The refused calls tried, by the kind of refusal they expect.
-    pub kinds: std::collections::BTreeMap<&'static str, usize>,
+    pub kinds: std::collections::BTreeMap<String, usize>,
     /// The refusals of the model the traces do not try.
     pub untried: Untried,
     /// The refused calls a condition rejects, by condition: what a model without that guard
@@ -817,7 +819,7 @@ pub struct Traces {
 }
 
 /// A refused call of the traces that a condition rejects.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Guarded {
     /// The condition's id.
     pub condition: String,
@@ -1050,7 +1052,7 @@ impl Writer<'_, '_> {
 
     fn refuse(&mut self, refused: Refused, state: &State) {
         self.out.refusals += 1;
-        *self.out.kinds.entry(refused.kind).or_default() += 1;
+        *self.out.kinds.entry(refused.kind.to_string()).or_default() += 1;
         let row = format!(
             "X {} {}{}",
             refused.kind,
@@ -3622,7 +3624,7 @@ struct Refused {
 }
 
 /// The refusals of the model the traces do not try, by why.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Untried {
     /// A method with more bindings in a state than the traces try.
     pub capped: usize,

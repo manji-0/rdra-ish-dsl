@@ -896,7 +896,7 @@ entity, such as an approval by two people, never runs at one: give the entity mo
 [`instances` under `[check]`](./cli-reference.md#per-entity-instance-counts), which the functions and
 the traces use too. `memory` under
 `[check]` is its hard memory limit (none by default; `codegen` takes no `--memory`). The candidate rules in the header
-come from a second exploration at the same limits. The header prints these bounds. A rule `check` cannot see at those bounds
+come from the states that exploration reached. The header prints these bounds. A rule `check` cannot see at those bounds
 can still fail at larger ones: run [`verify`](./formal-verification.md) for those.
 
 The traces come from more BFS runs, one for each group of use cases that read the same part of

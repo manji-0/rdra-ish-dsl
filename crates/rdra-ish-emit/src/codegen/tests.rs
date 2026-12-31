@@ -55,7 +55,12 @@ fn generated(lang: Lang) -> String {
 }
 
 fn generated_from(src: &str, path: &str, lang: Lang) -> String {
-    generate(&model_from(src), &options(path, lang), &|_| None).expect("generates")
+    let model = model_from(src);
+    let mut options = options(path, lang);
+    if let CheckStatus::Passed { run, reached, .. } = &mut options.check {
+        *reached = Reached::of(&run.derive(&model));
+    }
+    generate(&model, &options, &|_| None).expect("generates")
 }
 
 fn options(path: &str, lang: Lang) -> Options {
@@ -69,6 +74,7 @@ fn options(path: &str, lang: Lang) -> Options {
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),
             run: CheckRun::DEFAULT,
+            reached: Default::default(),
         },
         conformance: None,
         seal: false,
@@ -810,6 +816,7 @@ fn json_snapshot() {
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),
             run: CheckRun::DEFAULT,
+            reached: Default::default(),
         },
         conformance: None,
         seal: false,
@@ -2939,6 +2946,7 @@ chooses(AttachTag, Tag.label)
         check: CheckStatus::Passed {
             bounds: "test".to_string(),
             run: CheckRun::DEFAULT,
+            reached: Default::default(),
         },
         conformance: Some(conformance::DEFAULT_STATES),
         seal: true,

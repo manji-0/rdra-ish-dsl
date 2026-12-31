@@ -11,6 +11,7 @@ use super::trace::Trace;
 use super::types::{ActionOrigin, Birth, Domain, EntId, Value, VarKind};
 use super::TransitionSystem;
 use crate::model::SemanticModel;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AxisKind {
@@ -38,7 +39,7 @@ pub struct StateAxis {
     pub kind: AxisKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AbstractValue {
     Enum(String),
     Bool(bool),

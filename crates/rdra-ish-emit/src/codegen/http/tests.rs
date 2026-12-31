@@ -26,6 +26,7 @@ fn generated(model: &SemanticModel, states: usize, http: bool) -> Option<Generat
         check: CheckStatus::Passed {
             bounds: String::new(),
             run: CheckRun::DEFAULT,
+            reached: Default::default(),
         },
         conformance: Some(states),
         seal: false,

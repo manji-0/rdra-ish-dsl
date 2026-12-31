@@ -115,6 +115,12 @@ end is not kept, and neither are entries past the 200 newest. A missing or damag
 same with or without one. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns it off, as does any other
 `RDRA_ISH_` variable that is set.
 
+`codegen` and `check --code` keep two more results the same way: the states of a model that passed
+`check` (`reached`), and the conformance traces (`traces`). A `check` of the whole model at the
+bounds the generator reads keeps the first too, so a `codegen` after it explores for the traces alone. The
+bounds and the caps are part of what is compared, and for the traces every option the code is
+printed with, `[code.ceilings]` included. A model that fails `check` keeps neither.
+
 ---
 
 ## `check`
@@ -3861,8 +3867,8 @@ Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s
 | `JAVA_TOOL_OPTIONS` | `verify --with-tlc` | Appended after the options `verify` sets (`-Xmx`, `-Djava.io.tmpdir`, and `-XX:TieredStopAtLevel=1` on a state-model run of at most 10,000 BFS states, added only after TLC started once with it), so a value here wins. |
 | `RDRA_TLC_BATCH` | `verify --with-tlc` | `0` runs each TLC job as its own process instead of in the `tlc-batch` JVM the flake provides. |
 | `RDRA_Z3` | `verify` | The z3 binary, used as `--z3` when the flag is absent. |
-| `XDG_CACHE_HOME` | `verify`, `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
-| `RDRA_ISH_NO_EXPLORATION_CACHE` | `diagram --kind state`, `export --kind tla` | Set: read and write no kept exploration; every run explores the lifecycle. The output does not change. See [Lifecycle errors](#lifecycle-errors). |
+| `XDG_CACHE_HOME` | `verify`, `check`, `codegen`, `diagram --kind state`, `export --kind tla` | Where `rdra-ish` keeps files between runs: `$XDG_CACHE_HOME/rdra-ish`, else `~/Library/Caches/rdra-ish` on macOS and `~/.cache/rdra-ish` elsewhere. `proofs` holds the set a proof kept, for the next run to re-check first ([Proofs](#proofs)), and `explorations`, `reached` and `traces` what an exploration found ([Lifecycle errors](#lifecycle-errors)). |
+| `RDRA_ISH_NO_EXPLORATION_CACHE` | `check`, `codegen`, `diagram --kind state`, `export --kind tla` | Set: read and write no kept exploration; every run explores the lifecycle. The output does not change. See [Lifecycle errors](#lifecycle-errors). |
 | `RDRA_ISH_NO_VERIFY_CACHE` | `verify` | Set: read and keep no result, as `--no-cache`. See [Repeated runs](#repeated-runs). |
 | `RDRA_ISH_NO_PROOF_CACHE` | `verify` (the proof) | Set: read and write no certificate; every proof runs from the start. The output does not change. |
 | `RDRA_BIN` | `scripts/data-diff.sh` | The binary to run (default `target/release/rdra-ish`). |

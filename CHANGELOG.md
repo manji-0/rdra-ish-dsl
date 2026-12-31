@@ -426,6 +426,11 @@
   lines before it needs them, and the reduction reads one array where it read two. A model of 3
   instances takes about 6% fewer cycles on one thread, a small one the same or up to 2% fewer. The output
   does not change.
+- `codegen` and `check --code` explore a model once where they explored it twice, and not at all when
+  neither the model nor its settings changed since the run before: they read the states and the
+  conformance traces of that run from the user's cache directory. On a ride dispatch
+  model, generation goes from 47 s to 33 s, and to under 1 s when repeated. The output does not change. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns the reading off
+  ([Lifecycle errors](docs/cli-reference.md#lifecycle-errors)).
 
 ### Fixed
 

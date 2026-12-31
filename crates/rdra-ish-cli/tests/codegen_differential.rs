@@ -1814,6 +1814,7 @@ fn printed(x: &Explored, lang: Lang, package: &str) -> String {
         check: CheckStatus::Passed {
             bounds: "test".to_string(),
             run: x.check.clone(),
+            reached: Default::default(),
         },
     };
     generate(&x.model, &options, &|_| None).expect("generates")

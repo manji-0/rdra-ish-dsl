@@ -54,6 +54,8 @@ use rdra_ish_core::model::{
 };
 use rdra_ish_core::SemanticModel;
 
+pub use states::Reached;
+
 use ir::{
     DomainModel, EnumDecl, EnumValue, Field, FieldType, IdDecl, Issue, ListDecl, Numbering,
     Obligation, ObligationSubject, RecordDecl, RecordKind, RowDecl, Scalar, SumDecl, UseCaseDecl,
@@ -182,9 +184,14 @@ impl Ceilings {
 /// The result of the `check` the generator ran before printing.
 #[derive(Clone, Debug)]
 pub enum CheckStatus {
-    /// `check` reported no error, within these bounds (its `bounds:` line). The functions, the
-    /// state refinements and the traces explore the model again as `run` did.
-    Passed { bounds: String, run: CheckRun },
+    /// `check` reported no error, within these bounds (its `bounds:` line). The functions and
+    /// the traces read the model at the bounds of `run`, and the candidate rules the states it
+    /// reached.
+    Passed {
+        bounds: String,
+        run: CheckRun,
+        reached: Reached,
+    },
     /// `check` reported these errors (`name: message`), and the caller asked for the code
     /// anyway: the state sums refine nothing, and each error is an unmet obligation.
     Failed { errors: Vec<String> },
@@ -239,6 +246,17 @@ pub fn generate_all(
     options: &Options,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Generated, CodegenError> {
+    generate_with(model, options, site, None)
+}
+
+/// [`generate_all`] with the traces an earlier call with the same model and options wrote, when
+/// there are some: it explores the model for none.
+pub fn generate_with(
+    model: &SemanticModel,
+    options: &Options,
+    site: &dyn Fn(&LocatedSpan) -> Option<String>,
+    kept: Option<conformance::Traces>,
+) -> Result<Generated, CodegenError> {
     let refine = match &options.check {
         CheckStatus::Passed { run, .. } => Some(run),
         CheckStatus::Failed { .. } => None,
@@ -258,6 +276,9 @@ pub fn generate_all(
     }
     let traces = run
         .map(|(cap, run)| {
+            if let Some(kept) = kept {
+                return Ok(kept);
+            }
             let mut header = vec![format!("model: {}", options.model_path)];
             if let CheckStatus::Passed { bounds, .. } = &options.check {
                 header.push(format!("bounds: {bounds}"));
@@ -461,7 +482,7 @@ fn domain_of(
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<DomainModel, CodegenError> {
     let refine = match &options.check {
-        CheckStatus::Passed { run, .. } => Some(run),
+        CheckStatus::Passed { run, reached, .. } => Some((run, reached)),
         CheckStatus::Failed { .. } => None,
     };
     let mut domain = build_for(model, refine, port, Some(options.lang), site)?;
@@ -687,8 +708,8 @@ fn obligations_only(domain: &DomainModel) -> Vec<String> {
 }
 
 /// Builds the domain model of the data layer. `refine` is the `check` run the model
-/// passed: with it the state types narrow by the rules and the reachable states, explored
-/// as it did; with `None` they narrow nothing.
+/// passed, explored here again: with it the state types narrow by the rules; with `None` they
+/// narrow nothing.
 pub fn build(
     model: &SemanticModel,
     refine: Option<&CheckRun>,
@@ -704,7 +725,8 @@ pub fn build_with(
     port: bool,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<DomainModel, CodegenError> {
-    build_for(model, refine, port, None, site)
+    let reached = refine.map(|run| Reached::of(&run.derive(model)));
+    build_for(model, refine.zip(reached.as_ref()), port, None, site)
 }
 
 /// The names a language's printer writes unqualified beside the generated types, so a
@@ -813,7 +835,7 @@ fn lang_derived_names(lang: Lang, domain: &DomainModel) -> Vec<DerivedName> {
 /// each as it is or with `_` appended, into [`DomainModel::derived`].
 pub fn build_for(
     model: &SemanticModel,
-    refine: Option<&CheckRun>,
+    refine: Option<(&CheckRun, &Reached)>,
     port: bool,
     lang: Option<Lang>,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
@@ -1047,12 +1069,12 @@ pub fn build_for(
 
     // Transition functions and rule checks rest on the verified system: only a model `check`
     // passed gets them.
-    if let Some(run) = refine {
+    if let Some((run, reached)) = refine {
         let built =
             rdra_ish_core::lifecycle::TransitionSystem::build_for_code(model, run.bounds.clone());
         actions::add_functions(model, &built.ts, &mut domain, &mut names, lang, site)?;
         validators::add_validators(&built.ts, &mut domain, &mut names, site)?;
-        domain.candidates = states::candidates(model, &domain.sums, run);
+        domain.candidates = states::candidates(&domain.sums, reached);
         // The port's contracts are printed with or without the harness, so the probe has
         // them; a model the harness cannot name the rows of has none, and is an error only
         // when the harness is asked for.

@@ -5,12 +5,15 @@ use std::fmt;
 
 use rdra_ish_core::lifecycle::{
     derive_states_built, label_prefix, ActionOrigin, Birth, Blocked, Bounds, BoundsLine, Caps,
-    Change, GuardWhy, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site, StateDiag,
-    StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
+    Change, CheckRun, GuardWhy, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site,
+    StateDiag, StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
 };
 use rdra_ish_core::model::LinkKind;
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
+use rdra_ish_emit::codegen::Reached;
 use serde_json::{json, Value};
+
+use crate::generator_cache::Entry;
 
 /// A lifecycle finding as `check`, `states`, `verify`, and the generator gates print it:
 /// `error[<name>]: <message>`, with `warning` or `info` for the other severities.
@@ -100,6 +103,29 @@ pub(crate) struct StateFindings {
     pub(crate) bounds: BoundsLine,
     pub(crate) findings: Vec<Finding>,
     pub(crate) not_checked: Option<String>,
+    /// The states a run of the whole model reached, when it found no error.
+    pub(crate) reached: Option<Reached>,
+    /// Whether no cap and no limit stopped the run.
+    complete: bool,
+}
+
+impl StateFindings {
+    /// The bounds line without its label, as the generated code names it.
+    pub(crate) fn bounds_text(&self) -> String {
+        let line = self.bounds.to_string();
+        line.strip_prefix("bounds: ").unwrap_or(&line).to_string()
+    }
+
+    /// Keeps the states of a model that passed whole, explored at `bounds` and `caps`, for the
+    /// next run that generates code from it (`generator_cache`).
+    pub(crate) fn keep(&self, program: &ResolvedProgram, bounds: Bounds, caps: Caps) {
+        let Some(reached) = self.reached.as_ref().filter(|_| self.complete) else {
+            return;
+        };
+        if let Some(entry) = Entry::states(program, &CheckRun { bounds, caps }) {
+            entry.write_states(&self.bounds_text(), reached);
+        }
+    }
 }
 
 /// Every diagnostic of the lifecycle views for `scope`: those on an entity view first, then
@@ -163,16 +189,19 @@ pub(crate) fn findings_of(
                 ),
             )
         });
-    let findings = on_views
+    let findings: Vec<Finding> = on_views
         .chain(outside)
         .chain(violations)
         .chain(unattributed)
         .collect();
     let not_checked = report.not_checked(ts, model);
+    let passed = findings.iter().all(|f| f.severity != Severity::Error);
     StateFindings {
         bounds: report.bounds_line(model),
         findings,
         not_checked: (!not_checked.is_empty()).then(|| not_checked.to_string()),
+        reached: (passed && report.scope.is_whole()).then(|| Reached::of(report)),
+        complete: report.complete(),
     }
 }
 
