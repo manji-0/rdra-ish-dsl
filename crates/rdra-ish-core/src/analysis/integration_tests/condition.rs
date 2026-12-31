@@ -364,6 +364,34 @@ fn condition_takes_no_chain_methods() {
     );
 }
 
+/// The version a caller saw is compared with the one a stored row holds, over the whole use case.
+#[test]
+fn a_version_the_caller_saw_guards_updates_of_a_stored_row_alone() {
+    let faults = |lines: &str| {
+        let (_, diags) = with(&format!(
+            "entity Doc \"d\" {{ id: Int @pk  status: Enum(a, b)  version: Int @version }}\n\
+             condition Fresh \"f\"\nholds(Fresh, Doc.version == given(Doc.version))\n{lines}"
+        ));
+        let errors = errors(&diags);
+        let misused = |e: &&&RdraError| matches!(e, RdraError::SeenVersionMisused { .. });
+        assert_eq!(
+            errors.iter().filter(misused).count(),
+            errors.len(),
+            "{diags:?}"
+        );
+        errors.len()
+    };
+    let whole = "applies_to(Fresh, Collect)\n";
+    assert_eq!(faults(&format!("updates(Collect, Doc)\n{whole}")), 0);
+    assert_eq!(faults(&format!("deletes(Collect, Doc)\n{whole}")), 0);
+    assert_eq!(faults(&format!("creates(Collect, Doc)\n{whole}")), 1);
+    let chosen = "updates(Collect, Doc)\nchooses(Collect, Doc.version)\n";
+    assert_eq!(faults(&format!("{chosen}{whole}")), 1);
+    let arm = "transitions(Collect, Doc.status, a -> b).when(Fresh)\n";
+    assert_eq!(faults(arm), 1);
+    assert_eq!(faults(&format!("{arm}chooses(Collect, Doc.version)\n")), 1);
+}
+
 /// Each use case a condition with `given(E.col)` guards takes the value; a rule reads no call.
 #[test]
 fn a_given_value_is_one_the_guarded_use_case_takes() {

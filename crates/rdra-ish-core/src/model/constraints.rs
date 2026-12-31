@@ -173,6 +173,23 @@ impl CrossEntityCondition {
         left.into_iter().chain(right)
     }
 
+    /// The `@version` column that `E.version == given(E.version)` compares with the version the
+    /// caller last saw. The caller may always give the one the row holds, so the comparison
+    /// keeps no step from running: it only refuses a call that saw an older row.
+    pub fn seen_version(&self, model: &super::SemanticModel) -> Option<&QualifiedModelColumnRef> {
+        let CrossEntityCondition::Comparison(CrossComparisonProp {
+            lhs,
+            op: CmpOpModel::Eq,
+            rhs: CrossCmpRhs::Column(rhs),
+        }) = self
+        else {
+            return None;
+        };
+        let one = (lhs.entity, &lhs.column) == (rhs.entity, &rhs.column) && lhs.given != rhs.given;
+        let mut columns = model.entities[lhs.entity].columns.iter();
+        (one && columns.any(|c| c.is_version && c.name == lhs.column)).then_some(lhs)
+    }
+
     /// The condition as a rule of `entity` alone reads it, or `None` when it names another
     /// entity, reads a mark, or reads what a caller gives.
     pub fn on_entity(&self, entity: EntityKey) -> Option<EntityCondition> {

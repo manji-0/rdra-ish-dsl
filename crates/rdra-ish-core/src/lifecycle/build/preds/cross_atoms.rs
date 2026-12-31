@@ -93,6 +93,9 @@ impl Builder<'_> {
         binding: &Binding,
         site: &Site,
     ) -> Pred {
+        if cond.seen_version(self.model).is_some() {
+            return Pred::True;
+        }
         match cond {
             CrossEntityCondition::Equals { column, value } => {
                 let Some(at) = column_at(binding, column) else {

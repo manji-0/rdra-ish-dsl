@@ -565,9 +565,13 @@ pub(crate) fn check_choices(model: &SemanticModel, diags: &mut Vec<Diagnostic>) 
 }
 
 /// After every predicate is processed: each use case that a condition with `given(E.col)`
-/// guards takes the value, by a `chooses` of the column or by creating the row.
+/// guards takes the value, by a `chooses` of the column or by creating the row. One of the
+/// version the caller saw (`CrossEntityCondition::seen_version`) guards the whole use case, which
+/// takes no other value for the version.
 pub(crate) fn check_givens(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
-    let whole = (applied_bodies(model).into_iter()).map(|b| (b.cond, b.usecase));
+    let whole: Vec<_> = (applied_bodies(model).into_iter())
+        .map(|b| (b.cond, b.usecase))
+        .collect();
     let writes = model
         .relations
         .iter()
@@ -576,7 +580,7 @@ pub(crate) fn check_givens(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
             _ => None,
         });
     let mut seen = Vec::new();
-    for (ck, uc) in whole.chain(writes) {
+    for (ck, uc) in whole.iter().copied().chain(writes) {
         let condition = &model.conditions[ck];
         let Some(body) = condition
             .body
@@ -586,11 +590,33 @@ pub(crate) fn check_givens(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
             continue;
         };
         seen.push((ck, uc));
-        let columns = body.conds.iter().flat_map(CrossEntityCondition::columns);
+        let taken = |column: &QualifiedModelColumnRef| {
+            let mut choices = model.column_choices.iter();
+            choices.any(|c| (c.origin, c.entity, &c.column) == (uc, column.entity, &column.column))
+                || model.creators(column.entity).contains(&uc)
+        };
+        for column in body.conds.iter().filter_map(|c| c.seen_version(model)) {
+            if whole.contains(&(ck, uc)) && !taken(column) {
+                continue;
+            }
+            diags.push(Diagnostic {
+                error: RdraError::SeenVersionMisused {
+                    condition: condition.id.clone(),
+                    usecase: model.use_cases[uc].id.clone(),
+                    entity: model.entities[column.entity].id.clone(),
+                    col: column.column.clone(),
+                },
+                is_warning: false,
+                location: body.site.clone(),
+            });
+        }
+        let values = body
+            .conds
+            .iter()
+            .filter(|c| c.seen_version(model).is_none());
+        let columns = values.flat_map(CrossEntityCondition::columns);
         for column in columns.filter(|c| c.given) {
-            let chosen = (model.column_choices.iter())
-                .any(|c| (c.origin, c.entity, &c.column) == (uc, column.entity, &column.column));
-            if chosen || model.creators(column.entity).contains(&uc) {
+            if taken(column) {
                 continue;
             }
             diags.push(Diagnostic {

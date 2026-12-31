@@ -1,0 +1,20 @@
+// A document edited by several people: each edit takes the version its author last saw.
+entity Doc "Document" {
+  id: Int @pk
+  status: Enum(draft, sent) @default(draft)
+  title: String(1..50)
+  version: Int @version
+}
+usecase Write "Write"
+usecase Rename "Rename"
+usecase Send "Send"
+usecase Drop "Drop"
+creates(Write, Doc)
+updates(Rename, Doc)
+chooses(Rename, Doc.title)
+transitions(Send, Doc.status, draft -> sent)
+deletes(Drop, Doc)
+condition Fresh "The caller saw the latest version"
+holds(Fresh, Doc.version == given(Doc.version))
+applies_to(Fresh, Rename)
+applies_to(Fresh, Drop)

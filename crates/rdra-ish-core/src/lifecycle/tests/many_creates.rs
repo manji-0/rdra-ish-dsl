@@ -401,3 +401,20 @@ fn a_condition_on_each_row_reads_a_row_of_the_parent() {
     assert_eq!(conditions(&added), 1);
     assert_eq!(added.params.len(), 4, "{:?}", added.params);
 }
+
+/// A call of several rows takes one version, and each of its rows may update another row.
+#[test]
+fn a_version_the_caller_saw_is_refused_beside_many_rows() {
+    let fresh = r#"
+condition Fresh "f"
+holds(Fresh, Lot.version == given(Lot.version))
+"#;
+    let model = LOTS.replace("free: Bool", "version: Int @version  free: Bool");
+    let refused = |lines: &str| {
+        let model = model_from(&format!("{model}{fresh}{lines}"));
+        let built = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL);
+        (built.diags.iter()).any(|x| matches!(x.diag, StateDiag::UnsupportedMany { .. }))
+    };
+    assert!(!refused("updates(Place, Lot)\n"));
+    assert!(refused("updates(Place, Lot)\napplies_to(Fresh, Place)\n"));
+}

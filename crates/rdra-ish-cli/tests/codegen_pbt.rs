@@ -568,6 +568,22 @@ fn generated_cases_create_rows_in_the_models_order() {
     }
 }
 
+/// The property passes on calls that give another version than the row's, and the model refuses
+/// each such call where the core does.
+#[test]
+fn generated_calls_with_an_older_version_replay_to_the_service() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("seen-version");
+    let model = fixtures().join("seen_version.rdra");
+    project(&model, &dir, &modules);
+    let ran = sampled_cases_replay(&dir, &model, 40);
+    let ran = |start: &str| ran.lines().any(|l| l.starts_with(start));
+    assert!(ran("X Rejected Rename "), "no older version is refused");
+    assert!(ran("C 1 Rename ") || ran("C 2 Rename "), "no version fits");
+}
+
 #[test]
 fn the_model_port_of_a_domain_sample_passes_its_traces() {
     let Some(modules) = fast_check() else {

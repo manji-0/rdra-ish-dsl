@@ -3536,3 +3536,17 @@ chooses(Rename, Doc.title)
         "a number the lifecycle holds stays within what it explored"
     );
 }
+
+/// The traces call a use case with the version its row holds, which counts its updates, and once
+/// with another version, which is refused by the condition that compares them.
+#[test]
+fn the_traces_try_an_older_version_of_a_row() {
+    let model = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/seen_version.rdra");
+    let model = model_from(model);
+    let domain = build_with(&model, Some(&CheckRun::DEFAULT), true, &|_| None).expect("builds");
+    let states = conformance::DEFAULT_STATES;
+    let traces = conformance::traces(&model, &domain, &Bounds::STATES, states, &[]).unwrap();
+    let lines = |start: &str| traces.text.lines().filter(|l| l.starts_with(start)).count();
+    assert!(lines("X Rejected Rename") > 0, "{}", traces.text);
+    assert!(lines("X Rejected Drop") > 0, "{}", traces.text);
+}

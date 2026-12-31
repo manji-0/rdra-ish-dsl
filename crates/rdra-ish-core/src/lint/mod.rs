@@ -17,7 +17,7 @@ use rdra_ish_syntax::ast::Kind;
 
 use self::columns::{
     lint_column_names, lint_enum_attributes, lint_query_indexes, lint_redundant_end_values,
-    lint_unwritten_field_columns,
+    lint_unchecked_versions, lint_unwritten_field_columns,
 };
 use self::conditions::{
     lint_bodiless_guards, lint_condition_anchors, lint_int_comparisons, lint_unguarded_triggered,
@@ -281,6 +281,7 @@ fn collect_findings(model: &SemanticModel) -> Vec<LintIssue> {
     lint_column_names(model, &mut findings);
     lint_enum_attributes(model, &mut findings);
     lint_redundant_end_values(model, &mut findings);
+    lint_unchecked_versions(model, &mut findings);
     lint_query_indexes(model, &mut findings);
     lint_unwritten_field_columns(model, &mut findings);
     lint_condition_anchors(model, &mut findings);

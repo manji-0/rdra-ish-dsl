@@ -235,6 +235,16 @@ impl Builder<'_> {
         kept.insert(row, added.param(e, ParamRole::New));
         added.params[0].via_api = whole.params[usize::from(row)].via_api;
         let totals = totals(&whole, parent, row);
+        let sees = |g: &Guard| {
+            let GuardWhy::Condition { cond, .. } = g.why else {
+                return false;
+            };
+            let body = self.model.conditions[cond].body.as_ref();
+            body.is_some_and(|b| (b.conds.iter()).any(|c| c.seen_version(self.model).is_some()))
+        };
+        if whole.guards.iter().any(sees) {
+            return Err("a condition reads the version the caller saw, which the call takes once, of one row".to_string());
+        }
         self.one_value_per_call(uc, child, (&whole, parent, row), &totals)?;
         // The step writes the parent's mark and its totals, and without either only reads the
         // parent.

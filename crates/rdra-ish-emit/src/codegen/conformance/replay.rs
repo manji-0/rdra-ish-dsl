@@ -104,6 +104,8 @@ struct Case {
 struct CaseTrace {
     line: usize,
     state: String,
+    /// The seed's rows, every column of each, where the case gives them.
+    rows: Vec<String>,
     steps: Vec<Step>,
 }
 
@@ -167,11 +169,17 @@ fn parse(text: &str) -> Result<Case, String> {
                 case.traces.push(CaseTrace {
                     line: n,
                     state: rest.to_string(),
+                    rows: Vec::new(),
                     steps: Vec::new(),
                 });
             }
-            // The seed's rows: the state it names already says what the model sees of them.
-            "R" | "G" => {}
+            // The seed's rows: the state it names already says what the model sees of them, but
+            // for their versions.
+            "R" => {
+                let trace = case.traces.last_mut().ok_or_else(bad)?;
+                trace.rows.push(rest.to_string());
+            }
+            "G" => {}
             "C" | "X" | "I" => {
                 let trace = case.traces.last_mut().ok_or_else(bad)?;
                 let kind = match tag {
@@ -851,6 +859,8 @@ impl<'a> Trace<'a> {
             mut actions,
             mut names,
         } = start;
+        cx.rename = names.clone();
+        cx.see_versions(&self.trace.rows, states.last().expect("a path has a state"));
         for step in &self.trace.steps {
             let read = match &step.kind {
                 StepKind::Call { call, .. } | StepKind::Refused { call, .. } => call,
@@ -1119,7 +1129,11 @@ impl<'a> Trace<'a> {
                 Some(t) if reached != t => {
                     elsewhere.get_or_insert(reached);
                 }
-                _ => return Ok((act, next, renamed)),
+                Some(_) => {
+                    cx.advance(f, &ts.actions()[act.index()], &params);
+                    return Ok((act, next, renamed));
+                }
+                None => return Ok((act, next, renamed)),
             }
         }
         if let Some(why) = open.filter(|_| elsewhere.is_none()) {
@@ -1309,6 +1323,9 @@ impl<'a> Trace<'a> {
         let input = &f.inputs[i];
         if f.clock() == Some(i) {
             return cx.clock_text(&input.ty, post).map_or(Pin::Free, Pin::Exact);
+        }
+        if let Some(row) = input.seen {
+            return Pin::Exact(cx.version(f, row, action, params).to_string());
         }
         // A column of a key over several is a value like any other: `bind_keys` reads the key off
         // the call. The id of a row the call creates may also be written to a row under it, which may

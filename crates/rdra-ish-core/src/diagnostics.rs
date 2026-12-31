@@ -655,6 +655,14 @@ pub enum RdraError {
         col: String,
     },
 
+    #[error("condition {condition} compares {entity}.{col} with the version the caller last saw, and {usecase} creates the row, chooses the version, or picks a value by the condition\n  hint: use the condition as `applies_to({condition}, {usecase})` on a use case that updates or deletes a stored {entity}, without `chooses({usecase}, {entity}.{col})`")]
+    SeenVersionMisused {
+        condition: String,
+        usecase: String,
+        entity: String,
+        col: String,
+    },
+
     #[error("{usecase} both chooses and sets {entity}.{col}\n  hint: keep `chooses({usecase}, {entity}.{col})` for the actor to pick the value, or `sets` to fix it, not both")]
     ChoosesAndSets {
         usecase: String,

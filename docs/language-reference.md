@@ -1064,7 +1064,7 @@ scale above the precision, a longest length below the shortest, or a `DateTime` 
 | `@default(now())`, `@default(uuid())` | A database-computed default: the current date or time on a `Date` / `DateTime`, a random UUID on a `String`. The lifecycle reads such a `@null` column as present at creation, and a date a rule reads as the time of the creation. Another type is `InvalidColumnFunction`. |
 | `@on_update(now())` | Each update writes the current date or time (`Date` / `DateTime`); the SQL export leaves it to a trigger or the application. |
 | `@generated(identity \| uuid \| ulid)` | How a key is made: `identity` (an `Int` the database numbers), `uuid` (a `String` with a random UUID), `ulid` (a `String` the application fills). A key column copies its parent column's type. `verify` takes a set with such a column as unique, unless a use case sets the column ([Unique column sets](./state-derivation.md#unique-column-sets)). A wrong type or value is `InvalidColumnFunction`. |
-| `@version` | An `Int` that counts the updates of a row, as `sets(UC, E.version == E.version + 1)` in every use case that updates it: 1 on a new row, or its `@default`. A use case that writes the column with a line of its own adds nothing. The generated functions add the 1; none compares the version with one a client saw before. The lifecycle holds the column only where a rule reads it. Another type is `InvalidColumnFunction`; a second `@version`, or one on a `@derived` column, is an error. |
+| `@version` | An `Int` that counts the updates of a row, as `sets(UC, E.version == E.version + 1)` in every use case that updates it: 1 on a new row, or its `@default`. A use case that writes the column with a line of its own adds nothing. A condition refuses an update made from an older version: `holds(Fresh, E.version == given(E.version))` ([The value a caller gives](#the-value-a-caller-gives-given)). The lifecycle holds the column only where a rule reads it. Another type is `InvalidColumnFunction`; a second `@version`, or one on a `@derived` column, is an error. |
 | `@label("...")` | The column's display label. |
 | `@soft_delete` | The soft-delete marker (`deleted_at`, `is_deleted`). `deletes` sets it in place of removing the row, unless a use case writes it ([Deleting a parent](#deleting-a-parent)). |
 | `@history` | Part of history or versioning (`valid_from`, `version`). |
@@ -1606,6 +1606,12 @@ applies_to(Higher, RaisePrice)
   step leaves it.
 - As the `.when(Cond)` of a `transitions` arm, a `sets` or a `chooses` value, it picks the arm or the
   value by what the caller gives: `transitions(Settle, Lot.status, open -> sold).when(Enough)`.
+- On a `@version` column, `given(E.version)` is the version the caller last saw, which every use case that updates
+  or deletes the row can ask for without a `chooses`. The one form is
+  `holds(Fresh, Doc.version == given(Doc.version))`: the generated function takes the version and returns `Rejected`
+  when the row has another, so of two people who edit one version the second is refused. The caller can always
+  give the version the row holds, so for `check` and `verify` the comparison is true. The conformance
+  traces try each such call with an old version too. `lint` names the use cases without it (`version-unchecked`).
 - A rule reads rows, not calls, so `forbidden`, `invariant`, `required`, a `property` and a `@check`
   take no `given(..)`, and neither does a `.has(..)`, `.none(..)` or count.
 - `given` is no reserved word: a column may still have the name.
@@ -1613,6 +1619,7 @@ applies_to(Higher, RaisePrice)
 | Diagnostic | When |
 |---|---|
 | `GivenNotTaken` | A use case the condition guards neither `chooses` the column nor creates the row. |
+| `SeenVersionMisused` | A condition on the version the caller last saw picks an arm or a value, or guards a use case that creates the row or `chooses` the version. |
 | `RuleWhenConditionScope` | A rule's `.when(Cond)` names a condition that reads `given(..)`. |
 | `UnsupportedComparison` | A use case of several transactions checks the condition in one that does not write the row; apply it to the API of the one that does. |
 | a syntax error | `given(..)` outside a comparison of `holds`. |

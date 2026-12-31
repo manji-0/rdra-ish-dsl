@@ -36,9 +36,9 @@ use super::actions::{date_marks, reads_a_mark};
 use super::dates::moved;
 use super::ir::{
     AddedRow, Addend, Amount, Arg, ArgCheck, Assigned, CallerDecl, CapabilityDecl, Ceiling,
-    ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput, InputType,
-    Limit, Move, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput, PortMethod, PortRun,
-    RowIds, Scalar, Spelling, Track, VariantDecl,
+    CondGuard, ContractDecl, DomainModel, EntryDecl, Expr, Field, FieldType, FnDecl, FnInput,
+    InputType, Limit, Lit, Move, OutKind, PortArg, PortDecl, PortEntity, PortEvent, PortInput,
+    PortMethod, PortRun, RowIds, Scalar, Spelling, Track, VariantDecl,
 };
 use super::limit::LARGEST_INT;
 use super::service::computed;
@@ -1022,6 +1022,13 @@ impl Writer<'_, '_> {
     ) -> Result<(), CodegenError> {
         let spelled = self.spelled(act, params, pre, post)?;
         self.delete(pre, post);
+        if let Some((_, name)) = &spelled {
+            let mut fns = self.cx.domain.fns.iter();
+            let f = fns.find(|f| f.name == *name);
+            let action = &self.cx.ts.actions()[act.index()];
+            self.cx
+                .advance(f.expect("the function spelled"), action, params);
+        }
         if let Some((call, _)) = spelled {
             let id = self.id(post);
             self.out.calls += 1;
@@ -1639,6 +1646,9 @@ struct Cx<'a> {
     /// The key each deleted row of the trace being written had: a state keeps no column of a
     /// deleted row, and a run mark or a raise may name it still.
     deleted: Mutex<HashMap<(EntId, usize), String>>,
+    /// The version each row of the trace being written holds: a state holds one only where a
+    /// rule reads it, and a call may have to give the one its caller saw.
+    versions: Mutex<HashMap<(EntId, usize), i64>>,
 }
 
 impl<'a> Cx<'a> {
@@ -1667,6 +1677,7 @@ impl<'a> Cx<'a> {
             tracked,
             rename: Vec::new(),
             deleted: Mutex::default(),
+            versions: Mutex::default(),
         }
     }
 }
@@ -1912,7 +1923,10 @@ impl<'a> Cx<'a> {
                 .inputs
                 .iter()
                 .position(|i| i.name == input.name)
-                .and_then(|i| self.input_value(f, i, act, params, post));
+                .and_then(|i| match f.inputs[i].seen {
+                    Some(r) => Some(self.version(f, r, act, params).to_string()),
+                    None => self.input_value(f, i, act, params, post),
+                });
             args.push(value.unwrap_or_else(|| default_input(self.domain, input)));
         }
         for choice in &m.choices {
@@ -2361,6 +2375,11 @@ impl<'a> Cx<'a> {
                 let texts = computed(row(fuzz))
                     .or_else(|| computed(row(0)))
                     .unwrap_or_else(|| row(fuzz));
+                let version = self.version_column(&p.entity);
+                let at = version.and_then(|v| p.columns.iter().position(|c| c.wire == v));
+                if let Some(Ok(n)) = at.map(|i| texts[i].parse()) {
+                    locked(&self.versions).insert((e, slot), n);
+                }
                 let line = format!("{} {}", p.entity, texts.join(" "));
                 lines.push(line);
             }
@@ -2985,7 +3004,7 @@ impl<'a> Cx<'a> {
     /// The calls that give a value the function refuses with `Rejected`: one just outside each
     /// end of a column's limit, one that the use case's `chooses` lines leave out, and, where the
     /// caller gives the amount of a sum (`sets(UC, E.col == E.col - New.amount)`), one more than
-    /// the row holds, or than its ceiling leaves. The model picks them all, so it counts the call
+    /// the row holds, or than its ceiling leaves; and a version other than the row's. The model picks them all, so it counts the call
     /// as one that runs. Some per action still in `methods`; an action
     /// tried here leaves it, and so does one that has none to try in any state.
     fn value_misses(&self, methods: &mut Vec<&PortMethod>, state: &StateSlice) -> Vec<Refused> {
@@ -3003,7 +3022,7 @@ impl<'a> Cx<'a> {
                     given_amount(&c.expr).is_some()
                         || given_value(&c.expr).is_some()
                         || listed_input(&c.expr).is_some()
-                })
+                }) || f.inputs.iter().any(|i| i.seen.is_some())
             };
             if !fns.iter().any(|f| given(f))
                 || (fns.iter()).any(|f| !f.marks_in.is_empty() || f.event_in.is_some())
@@ -3062,6 +3081,23 @@ impl<'a> Cx<'a> {
         let key = |e: EntId, slot: usize| self.key(e, slot, state);
         let args = self.refused_args(m, first, action, params, &key, Some(state));
         let mut out = self.limit_misses(m, f, action, params, state, &args);
+        // A call whose caller saw another version of the row.
+        out.extend(f.inputs.iter().enumerate().filter_map(|(i, input)| {
+            let held = self.version(f, input.seen?, action, params);
+            let at = m.inputs.iter().position(|x| x.name == input.name)?;
+            let mut args = args.clone();
+            let at = args.len() - m.choices.len() - m.inputs.len() + at;
+            args[at] = (held + 1).to_string();
+            let reads = |c: &&CondGuard| replay::reads_input(&c.expr, i);
+            Some(Refused {
+                kind: "Rejected",
+                conditions: (f.conditions.iter().filter(reads))
+                    .map(|c| c.id.clone())
+                    .collect(),
+                action: m.action.clone(),
+                args,
+            })
+        }));
         out.extend((f.conditions.iter()).filter_map(|c| {
             let sum = given_amount(&c.expr)?;
             let p = f.rows[sum.row].param?;
@@ -3203,6 +3239,7 @@ impl<'a> Cx<'a> {
         for (i, input) in f.inputs.iter().enumerate() {
             // The time and a created row's id are the state's, not the caller's to pick.
             if f.clock() == Some(i)
+                || input.seen.is_some()
                 || self.created_by(f, i, action, params).is_some()
                 || !(f.conditions.iter()).any(|c| replay::reads_input(&c.expr, i))
             {
@@ -3274,9 +3311,93 @@ impl<'a> Cx<'a> {
             (entity, usize::from(params[p]))
         });
         let elems = f.elems.iter().map(|x| x.entity.clone()).collect();
-        Rows::new(self.ts, self.model, state, bound.collect(), elems)
+        let mut rows = Rows::new(self.ts, self.model, state, bound.collect(), elems)
             .calculating(&f.locals)
-            .dating(&f.dates)
+            .dating(&f.dates);
+        for (i, input) in f.inputs.iter().enumerate() {
+            if let Some(r) = input.seen {
+                rows.see(r, i, self.version(f, r, action, params));
+            }
+        }
+        rows
+    }
+
+    /// The version that row `r` of `f` holds at `params` in the trace being written.
+    fn version(
+        &self,
+        f: &FnDecl,
+        r: usize,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+    ) -> i64 {
+        let p = f.rows[r].param.expect("a function row binds a param");
+        let row = (action.params[p].entity, usize::from(params[p]));
+        locked(&self.versions).get(&row).copied().unwrap_or(1)
+    }
+
+    /// Starts a trace at `state` with the versions that `rows`, its seed's `R` lines, hold.
+    fn see_versions(&self, rows: &[String], state: &StateSlice) {
+        let mut versions = locked(&self.versions);
+        versions.clear();
+        for row in rows {
+            let mut words = row.split(' ');
+            let port = words.next().and_then(|entity| self.port_entity(entity));
+            let Some(port) = port else { continue };
+            let texts: Vec<&str> = words.collect();
+            let text = |wire: &str| {
+                let at = port.columns.iter().position(|c| c.wire == wire)?;
+                texts.get(at).copied()
+            };
+            let version = self.version_column(&port.entity).and_then(text);
+            let Some(version) = version.and_then(|v| v.parse().ok()) else {
+                continue;
+            };
+            let key: Option<Vec<&str>> = port.key.parts.iter().map(|k| text(&k.wire)).collect();
+            let (Some(key), Some(e)) = (key, self.entity(&port.entity)) else {
+                continue;
+            };
+            let key = key.join(",");
+            let mut slots = 0..self.ts.slots(e);
+            if let Some(slot) =
+                slots.find(|s| state.is_present(self.ts, e, *s) && self.key(e, *s, state) == key)
+            {
+                versions.insert((e, slot), version);
+            }
+        }
+    }
+
+    /// Keeps the version each row holds after `f` ran at `params`.
+    fn advance(&self, f: &FnDecl, action: &rdra_ish_core::lifecycle::Action, params: &[u8]) {
+        for o in &f.outputs {
+            let OutKind::Row { fields, .. } = &o.kind else {
+                continue;
+            };
+            let e = action.params[o.param].entity;
+            let Some(version) = self.version_column(&self.ts.entity(e).id) else {
+                continue;
+            };
+            let Some((_, assigned)) = fields.iter().find(|(f, _)| f.wire == version) else {
+                continue;
+            };
+            let mut versions = locked(&self.versions);
+            let held = versions
+                .entry((e, usize::from(params[o.param])))
+                .or_insert(1);
+            match assigned {
+                super::ir::Assigned::Lit {
+                    lit: Lit::Int(n), ..
+                } => *held = *n,
+                super::ir::Assigned::Sum { k, .. } => *held += k,
+                _ => {}
+            }
+        }
+    }
+
+    /// The `@version` column of `entity`.
+    fn version_column(&self, entity: &str) -> Option<&'a str> {
+        let (_, entity) = self.model.entities.iter().find(|(_, e)| e.id == entity)?;
+        let version = entity.columns.iter().find(|c| c.is_version)?;
+        Some(&version.name)
     }
 
     /// The arguments of a refused call of `m` at `params`, laid out as `first` takes them:
@@ -3310,11 +3431,12 @@ impl<'a> Cx<'a> {
                 args.push(mark_text(self.domain, &input.ty, now));
                 continue;
             }
-            let created = first
-                .inputs
-                .iter()
-                .position(|i| i.name == input.name)
-                .and_then(|i| self.created_by(first, i, action, params));
+            let given = first.inputs.iter().position(|i| i.name == input.name);
+            if let Some(r) = given.and_then(|i| first.inputs[i].seen) {
+                args.push(self.version(first, r, action, params).to_string());
+                continue;
+            }
+            let created = given.and_then(|i| self.created_by(first, i, action, params));
             args.push(created.unwrap_or_else(|| default_input(self.domain, input)));
         }
         for choice in &m.choices {

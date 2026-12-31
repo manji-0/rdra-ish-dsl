@@ -830,6 +830,7 @@ present, else `0`; warnings do not fail.
 | `stage-readiness` | info | Each BUC's stage and the stage after it, as [`next`](#next) decides them: `BucOrder stage 2 (next 3); BucPayment stage 6 (required stages complete)`. |
 | `step-no-cover` | warning | A step that `covers` nothing. |
 | `triggered-usecase-unguarded` | info | A use case only an event or timer starts, that writes, and that no condition guards and no `transitions` gives a from-state. Once the event was raised on a row, the use case may run there in every state its guards allow, as often as they allow. |
+| `version-unchecked` | info | A use case that updates a row with a `@version` column and compares it with no version its caller saw ([`given`](./language-reference.md#the-value-a-caller-gives-given)). One that an event or a timer starts is left out. |
 
 ---
 

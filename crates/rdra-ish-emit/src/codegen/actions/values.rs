@@ -125,6 +125,7 @@ pub(super) fn input_index(
         doc,
         marks: Vec::new(),
         clock: false,
+        seen: None,
         limit: None,
         listed: Vec::new(),
     });

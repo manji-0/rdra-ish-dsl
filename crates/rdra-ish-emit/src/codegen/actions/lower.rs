@@ -6,7 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
-use rdra_ish_core::model::{ColumnChoice, LinkKind, SetValue};
+use rdra_ish_core::model::{ColumnChoice, ConditionKey, LinkKind, SetValue};
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::pred::Given;
@@ -2230,6 +2230,24 @@ impl Frame<'_> {
         Ok(())
     }
 
+    /// The version columns that `cond` compares with what the caller last saw, each with its
+    /// row.
+    fn seen_versions(&self, cond: ConditionKey) -> Result<Vec<(usize, Field)>, Skip> {
+        let cx = self.cx;
+        let body = cx.model.conditions[cond].body.as_ref();
+        let conds = body.map_or(&[][..], |b| &b.conds);
+        (conds.iter())
+            .filter_map(|c| c.seen_version(cx.model))
+            .map(|seen| {
+                let written = (cx.action.params.iter())
+                    .position(|p| cx.ts.entity(p.entity).key == seen.entity && p.role.is_written());
+                let row = written.and_then(|p| self.row_of.get(&p).copied());
+                let field = row.and_then(|r| Some((r, self.field(r, &seen.column)?.clone())));
+                field.ok_or_else(|| unsupported("the version of a row the function does not take"))
+            })
+            .collect()
+    }
+
     /// The guards as conditions and argument checks, and the quantifier elements they bind.
     /// A `.has` / `.none` ranges over a list of related rows, an input.
     fn conditions(
@@ -2536,6 +2554,27 @@ impl Frame<'_> {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
                         let c = &cx.model.conditions[cond];
                         conditions.push(self.condition(guard, c.id.clone(), c.label.clone(), e));
+                    }
+                    for (row, field) in self.seen_versions(cond)? {
+                        let entity = &self.rows[row].entity;
+                        let input = input_index(
+                            inputs,
+                            self.input_name(entity, &field.wire),
+                            InputType::Value(field.ty.clone()),
+                            format!("The {entity}.{} the caller last saw.", field.wire),
+                        );
+                        inputs[input].seen = Some(row);
+                        let c = &cx.model.conditions[cond];
+                        let same = Expr::Compare {
+                            left: Operand::Field { row, field },
+                            op: CmpOp::Eq,
+                            right: Operand::Input {
+                                input,
+                                nullable: false,
+                                ty: Scalar::Int,
+                            },
+                        };
+                        conditions.push(self.condition(guard, c.id.clone(), c.label.clone(), same));
                     }
                 }
                 // A delete the key's children reject: no listed child row names the row.

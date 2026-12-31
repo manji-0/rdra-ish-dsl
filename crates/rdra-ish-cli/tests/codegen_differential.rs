@@ -509,6 +509,10 @@ fn arguments(
             // Of a refusal a value of the test's own, or the one the row holds where a condition
             // compares it: BFS refuses the values of its range alone, and a function may well
             // take one past it.
+            InputType::Value(_) if input.seen.is_some() => {
+                let row: &Json = &args[input.seen.expect("a row")];
+                row["version"].clone()
+            }
             InputType::Value(ty) => {
                 let compared = f.conditions.iter().any(|c| compares_input(&c.expr, i));
                 let held = compared.then_some(pre);
@@ -2172,6 +2176,15 @@ fn printed_code_adds_to_a_column() {
         "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_stock.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_total.rdra".to_string(),
+    ]);
+}
+
+/// A `@version` column starts at 1 and gains 1 on each update, and a function takes the version
+/// its caller saw (tests/fixtures/codegen/seen_version.rdra).
+#[test]
+fn printed_code_advances_a_version() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/seen_version.rdra".to_string(),
     ]);
 }
 

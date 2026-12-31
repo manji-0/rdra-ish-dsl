@@ -784,6 +784,9 @@ pub struct FnInput {
     pub marks: Vec<i64>,
     /// Whether it is the current time ([`FnDecl::clock`]).
     pub clock: bool,
+    /// The version of this row that the caller last saw, which a condition compares with the
+    /// one the row holds.
+    pub seen: Option<usize>,
     /// What every column the function writes it to takes.
     pub limit: Option<Limit>,
     /// The values the use case's `chooses(UC, E.column, value)` lines offer: a condition refuses

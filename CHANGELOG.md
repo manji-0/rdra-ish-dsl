@@ -83,6 +83,12 @@
 
 ### Added
 
+- A condition can refuse an update made from an older version of a row: `holds(Fresh, Doc.version == given(Doc.version))`
+  on a `@version` column. The generated function takes the version its caller last saw and returns `Rejected` when the
+  row has another. The conformance traces call the service with an old version too, and
+  `codegen --replay` counts the versions. `lint` names the use cases that update such a row without
+  it (`version-unchecked`). Where the use case creates the row or `chooses` its version, or the condition picks an arm or a
+  value, it is an error (`SeenVersionMisused`).
 - Rules, conditions and properties read an arithmetic `@derived` column. With
   `amount: Int @derived(qty * price)`, `forbidden(Order, amount > 24)` and
   `holds(Within, Order.amount <= Customer.limit)` are checked by the native checker, TLC and z3, and
@@ -439,7 +445,7 @@
 - A `@version` column counts the updates of its row, as the language reference says: the generated functions start it at
   1, or its `@default`, and add 1 on each update. They asked the caller for its first value and never changed it.
   The function that creates such a row, and its values function, have one argument less: drop it, and generate the code
-  again. Nothing yet refuses an update made from an older version.
+  again.
 - A condition on each row of a `creates(..).many()` call is asked for every row. One that reached another row over
   a join (`holds(ActiveAccount, Account.active == true).along(Line, Balance, Account)`), or counted rows, was asked for the
   first row alone, in `verify` and in the generated code: a call with the closed account on its second line was stored,

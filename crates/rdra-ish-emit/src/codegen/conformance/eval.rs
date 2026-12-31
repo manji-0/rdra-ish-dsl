@@ -66,6 +66,8 @@ pub struct Rows<'a> {
     /// The numbers the function calculates.
     locals: Vec<Local>,
     dates: Vec<DateLocal>,
+    /// The version of each row whose version the caller gives, which the state may not hold.
+    versions: BTreeMap<usize, i64>,
 }
 
 /// `left op right`, as the lifecycle calculates it.
@@ -96,7 +98,14 @@ impl<'a> Rows<'a> {
             inputs: BTreeMap::new(),
             locals: Vec::new(),
             dates: Vec::new(),
+            versions: BTreeMap::new(),
         }
+    }
+
+    /// Has row `row` hold `version`, and the call give it as input `i`: the one it last saw.
+    pub fn see(&mut self, row: usize, i: usize, version: i64) {
+        self.versions.insert(row, version);
+        self.give(i, Some(Given::Number(version)));
     }
 
     /// Has the conditions read the numbers `locals` calculate.
@@ -427,6 +436,9 @@ impl<'a> Rows<'a> {
         let (entity, _) = self.at(row);
         let (_, entity) = self.model.entities.iter().find(|(_, e)| e.id == entity)?;
         let column = entity.columns.iter().find(|c| c.name == column)?;
+        if column.is_version {
+            return Some(Some(*self.versions.get(&row)?));
+        }
         let expr = match column.derived_expr.as_ref()? {
             DerivedExpr::Arith(expr) => expr,
             DerivedExpr::Moved(date) => {

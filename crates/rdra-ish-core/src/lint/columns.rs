@@ -1,8 +1,10 @@
 //! Column and enum attribute lint rules.
 
-use crate::model::{ColumnType, Reader, SemanticModel};
+use crate::analysis::applied_bodies;
+use crate::model::{ColumnType, Reader, SemanticModel, SetValue};
 use rdra_ish_syntax::ast::Kind;
 
+use super::elements::push_element_info;
 use super::naming::is_snake_caseish;
 use super::{push_element_lint, LintIssue, LintSeverity};
 
@@ -117,6 +119,38 @@ pub(super) fn lint_unwritten_field_columns(model: &SemanticModel, issues: &mut V
                 field.id, entity.id, mapping.column
             ),
             "add chooses(UseCase, Entity.column) where the caller gives the value, sets(UseCase, Entity.column == present) where it is always given, or drop the column's @null",
+        );
+    }
+}
+
+/// A use case that updates a row with a `@version` column and compares it with no version its
+/// caller saw writes over what another caller changed in between. One that an event or a timer
+/// starts has no caller who saw the row.
+pub(super) fn lint_unchecked_versions(model: &SemanticModel, issues: &mut Vec<LintIssue>) {
+    let bodies = applied_bodies(model);
+    let started = crate::access::triggered_use_cases(model);
+    for effect in &model.column_effects {
+        let entity = &model.entities[effect.entity];
+        let version = |c: &crate::model::ModelColumn| c.is_version && c.name == effect.column;
+        if effect.value != SetValue::Add(1) || !entity.columns.iter().any(version) {
+            continue;
+        }
+        let checked = bodies.iter().any(|b| {
+            let mut seen = (b.body.conds.iter()).filter_map(|c| c.seen_version(model));
+            b.usecase == effect.origin && seen.any(|c| c.entity == effect.entity)
+        });
+        if checked || started.contains(&effect.origin) {
+            continue;
+        }
+        let (usecase, column) = (
+            &model.use_cases[effect.origin].id,
+            format!("{}.{}", entity.id, effect.column),
+        );
+        push_element_info(model, issues, Kind::UseCase,
+            usecase,
+            "version-unchecked",
+            &format!("{usecase} updates {} whatever version its caller saw", entity.id),
+            &format!("write `holds(<Condition>, {column} == given({column}))` and apply it to {usecase}, or leave it where the last write may win"),
         );
     }
 }

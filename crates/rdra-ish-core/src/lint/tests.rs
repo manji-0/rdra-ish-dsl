@@ -656,3 +656,31 @@ fn a_timer_sweep_warns_unless_the_table_is_small() {
     assert!(missing(" rows 9999").is_empty());
     assert_eq!(missing(" rows 10000").len(), 1);
 }
+
+/// A use case that a caller starts and that updates a versioned row compares no version.
+#[test]
+fn version_unchecked_names_an_update_that_compares_no_version() {
+    let model = model_from(
+        r#"
+entity Doc "Doc" { id: Int @pk  title: String  version: Int @version }
+usecase Write "w"
+usecase Rename "r"
+usecase Retitle "t"
+usecase Tidy "y"
+event Night "n"
+triggers(Night, Tidy)
+creates(Write, Doc)
+updates(Rename, Doc)
+updates(Retitle, Doc)
+updates(Tidy, Doc)
+condition Fresh "f"
+holds(Fresh, given(Doc.version) == Doc.version)
+applies_to(Fresh, Rename)
+"#,
+    );
+    let flagged: Vec<String> = (collect_findings(&model).into_iter())
+        .filter(|issue| issue.rule == "version-unchecked")
+        .map(|issue| issue.subject_id)
+        .collect();
+    assert_eq!(flagged, ["Retitle"]);
+}

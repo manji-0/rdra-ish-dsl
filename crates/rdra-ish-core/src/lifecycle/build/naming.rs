@@ -364,6 +364,9 @@ impl Named {
     }
 
     fn cross(&mut self, model: &SemanticModel, cond: &CrossEntityCondition) {
+        if cond.seen_version(model).is_some() {
+            return;
+        }
         match cond {
             CrossEntityCondition::Equals { column, value } => {
                 self.value(column.entity, &column.column, value)
