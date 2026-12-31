@@ -514,6 +514,11 @@ bounds: 1 instance per entity, Int 0..5, 499..501; no state cap per cone; entiti
   would reach there, a use case it would let run, a deadlock it would end, a rule it would give something to say and a `can_reach` it would meet are then
   warnings that say `at the bound`, with the `--int-range-max` that decides them. An `eventually` or a `leads_to` that
   waits for such a count still fails with a counterexample that stops at the bound: raise the range for it.
+- A rule, an assertion or a property that holds is the warning `AtBound_<name>` where the run lacks a number that may
+  break it. It names the column and one of four reasons: a step calculates the column across numbers the run does not hold, as 300 + 250
+  is no 550 beside a 500; two columns are compared past their constants, where the run has one number, as `second > 500, top > second`
+  needs a 501 and a 502; a product, or a sum with a fixed number in it, is to be exactly a constant, as `qty * 2 == 14` needs a 7; or the neighbours above were left out. `verify` gives none for a rule it
+  proves, which holds for every number. A number in place of 500 that is below 5 shows what the rule does.
 - A literal no run holds is `IntLiteralOutOfBounds`: one below 0, one past 2147483647 (TLC reads no
   greater one), and one that an arithmetic `@derived` column cannot be.
 
@@ -829,6 +834,7 @@ headers of the samples list these names
 | `NoWitness { entity, column, value, into }` | `Witness_<entity>_<column>_<value>` | error | No reachable state holds a state of a state model. Not raised when a cap stopped the cone or `--buc` drops use cases. |
 | `Deadlock { entity, column, value, at, exits, trace }` | `Deadlock_<entity>_<column>_<value>` | error, or warning at the bound | A present instance at a state that is not an end state, from which no path moves it ([Deadlocks](#deadlocks)). Not raised when a cap stopped the cone or `--buc` drops use cases. |
 | `VacuousRule { name, unmet, one_instance, site }` | `Vacuous_<name>` | warning | The rule, assertion, or property holds and no reachable state meets one of its premises ([Rules that hold vacuously](#rules-that-hold-vacuously)). |
+| `HeldAtBound { name, label, site, short }` | `AtBound_<name>` | warning | The rule, assertion, or property holds on a run that lacks a number which may break it ([Constants of the model](#constants-of-the-model)). |
 | `NeverRuns { action, origin, site, why }` | `Runs_<action>` | warning | No edge of any entity cone that keeps the action carries it. `why` is `NoInstance`, `Apart`, `Crowded`, `Guards`, or `Together` ([Use cases that never run](#use-cases-that-never-run)). |
 | `ArmNeverTaken { action, column, from, to, conditions, site }` | `Arm_<action>_<from>_<to>` | warning | A `transitions(..).when(Cond)` arm no edge takes while its action runs and some instance holds its `from`. |
 | `ValueNeverChosen { action, column, value, conditions, site }` | `Choice_<action>_<column>_<value>` | warning | A `chooses(.., value).when(Cond)` value no edge picks while its action runs. |

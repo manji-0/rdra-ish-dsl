@@ -248,6 +248,7 @@ fn has_block(diag: &StateDiag) -> bool {
             diag,
             StateDiag::NoWitness { .. }
                 | StateDiag::VacuousRule { .. }
+                | StateDiag::HeldAtBound { .. }
                 | StateDiag::NeverRuns { .. }
                 | StateDiag::ArmNeverTaken { .. }
                 | StateDiag::ValueNeverChosen { .. }
@@ -665,7 +666,7 @@ fn render_with_evidence(
     if let Some(text) = render_deadlock(program, model, diag, evidence) {
         return Some(text);
     }
-    if let StateDiag::VacuousRule { site, .. } = diag {
+    if let StateDiag::VacuousRule { site, .. } | StateDiag::HeldAtBound { site, .. } = diag {
         return Some(format!(
             "{diag}{}",
             aligned(vec![("  rule:".to_string(), location(program, site))])
@@ -1110,6 +1111,7 @@ violation_message(text, pattern_desc)
         ),
         StateDiag::NoWitness { .. }
         | StateDiag::VacuousRule { .. }
+        | StateDiag::HeldAtBound { .. }
         | StateDiag::NeverRuns { .. }
         | StateDiag::ArmNeverTaken { .. }
         | StateDiag::ValueNeverChosen { .. }

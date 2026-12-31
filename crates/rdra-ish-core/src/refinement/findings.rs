@@ -12,6 +12,7 @@ pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
     match diag {
         StateDiag::ConstraintViolated { site, .. }
         | StateDiag::VacuousRule { site, .. }
+        | StateDiag::HeldAtBound { site, .. }
         | StateDiag::LiftFault { site, .. } => {
             rule_stage(model, &site.fact).unwrap_or(StageId::Lifecycle)
         }

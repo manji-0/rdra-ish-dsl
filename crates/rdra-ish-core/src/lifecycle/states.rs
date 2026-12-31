@@ -433,6 +433,13 @@ pub fn derive_states_checked(
             })
         })
         .collect();
+    let held = (run.targets.iter()).filter(|(target, at)| {
+        run.cones[*at].run.complete && !diags.iter().any(|d| built.ts.reports(*target, &d.diag))
+    });
+    let at_bound: Vec<Diag> = held
+        .filter_map(|(target, _)| built.ts.held_at_bound(*target))
+        .collect();
+    diags.extend(at_bound);
     let report = StatesReport {
         bounds,
         caps,

@@ -864,6 +864,7 @@ mod proofs {
             clock: None,
             s_over_work: Default::default(),
             short: None,
+            crowded: false,
             bit_tables: Default::default(),
         }
     }

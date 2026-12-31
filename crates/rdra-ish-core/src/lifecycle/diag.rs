@@ -282,6 +282,15 @@ pub enum StateDiag {
         /// What the run cannot count up to, which may be why.
         short: Option<Short>,
     },
+    /// A check that holds on a run that lacks a number which may break it.
+    HeldAtBound {
+        /// The name of the rule, the assertion, or the property.
+        name: String,
+        /// The check's `.label("...")`, when it has one.
+        label: Option<String>,
+        site: Site,
+        short: Short,
+    },
     /// A step of the anchor use case ends in a state that fails its `after(..).assert`. Each
     /// assert reports its first violation, with a shortest trace ending in that step.
     AfterAssertViolated {
@@ -762,6 +771,7 @@ impl StateDiag {
                 ..
             } => Self::witness_name(entity, column, value),
             StateDiag::VacuousRule { name, .. } => format!("Vacuous_{name}"),
+            StateDiag::HeldAtBound { name, .. } => format!("AtBound_{name}"),
             StateDiag::NeverRuns { action, .. } => format!("Runs_{action}"),
             StateDiag::ArmNeverTaken {
                 action, from, to, ..
@@ -945,6 +955,7 @@ impl StateDiag {
             | StateDiag::AfterAssertViolated { site, .. }
             | StateDiag::LiftFault { site, .. }
             | StateDiag::VacuousRule { site, .. }
+            | StateDiag::HeldAtBound { site, .. }
             | StateDiag::PropertyViolated { site, .. }
             | StateDiag::GoalUnreachable { site, .. }
             | StateDiag::NeverRuns { site, .. }
@@ -1034,6 +1045,7 @@ impl StateDiag {
     /// What the run cannot count up to, of a finding that something is never reached.
     pub fn short(&self) -> Option<&Short> {
         match self {
+            StateDiag::HeldAtBound { short, .. } => Some(short),
             StateDiag::VacuousRule { short, .. }
             | StateDiag::NoWitness { short, .. }
             | StateDiag::NeverRuns { short, .. }
@@ -1069,6 +1081,7 @@ impl StateDiag {
             | StateDiag::CountAboveBound { .. }
             | StateDiag::NeverRuns { .. }
             | StateDiag::VacuousRule { .. }
+            | StateDiag::HeldAtBound { .. }
             | StateDiag::ArmNeverTaken { .. }
             | StateDiag::ValueNeverChosen { .. }
             | StateDiag::UnjoinedGuardRead { .. }
@@ -1341,6 +1354,11 @@ impl StateDiag {
                 }
                 Ok(())
             }
+            StateDiag::HeldAtBound { name, label, .. } => write!(
+                f,
+                "{}{name} holds for the numbers the run has",
+                label_prefix(label)
+            ),
             StateDiag::AfterAssertViolated {
                 anchor,
                 requireds,

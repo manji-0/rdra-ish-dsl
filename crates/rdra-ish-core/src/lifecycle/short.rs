@@ -2,39 +2,81 @@
 //! model (`build/constants.rs`), and none of the numbers between. A count that goes up by one from
 //! 0 then stops at `int_max`, though the model counts on to its 20. That no state past the 20 is
 //! reached is a fact of the bounds, and no error of the model.
+//!
+//! A rule can hold for the same reason: the number that breaks it is not in the run. So a rule that
+//! holds is asked as well for two numbers past the last constant where it compares two columns, and
+//! for the ones beside a constant that a value had no room for (`TransitionSystem::held_at_bound`).
 
 use std::collections::HashSet;
 use std::fmt;
 
-use super::types::{CmpOp, Effect, Guard, GuardWhy, Pred, Rhs, Start, Term, VarId, VarKind};
+use super::cone::{Cone, Target};
+use super::diag::{Diag, StateDiag};
+use super::types::{
+    ArithOp, CmpOp, Effect, Guard, GuardWhy, Ltl, Pred, Rhs, Start, Term, VarId, VarKind,
+};
 use super::TransitionSystem;
 
-/// A column a step adds to or takes from, and the numbers it stops between.
+/// A column, and the number of it that a run would need and does not hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Short {
     /// `Entity.column`.
     pub column: String,
-    /// The run holds these two numbers of the column and none between.
-    pub below: i64,
-    pub above: i64,
+    pub why: Gap,
+}
+
+/// Which numbers a run lacks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gap {
+    /// A step adds to the column or takes from it, and the run holds these two numbers of it and
+    /// none between.
+    Count { below: i64, above: i64 },
+    /// The column is compared with `other`, an `Entity.column` too, and `most` is the greatest number of either:
+    /// no two different ones are past the constants.
+    Order { other: String, most: i64 },
+    /// A product, or a sum with a fixed number, is compared with `number`: the run holds
+    /// `number` of the column and not the one that gives it.
+    Worked { number: i64 },
+    /// The model names more numbers than a value has room for with the ones beside each, so the
+    /// run holds `number` without them.
+    Alone { number: i64 },
 }
 
 impl fmt::Display for Short {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Short {
-            column,
-            below,
-            above,
-        } = self;
-        write!(
-            f,
-            ", at the bound: {column} is calculated step by step, and the run holds no number of it between {below} and {above}"
-        )?;
-        match u8::try_from(*above) {
-            Ok(top) if top < u8::MAX => write!(f, "; --int-range-max {top} holds them all"),
-            _ => write!(
+        let Short { column, why } = self;
+        write!(f, ", at the bound: ")?;
+        match why {
+            Gap::Count { below, above } => {
+                write!(
+                    f,
+                    "{column} is calculated step by step, and the run holds no number of it between {below} and {above}"
+                )?;
+                match u8::try_from(*above) {
+                    Ok(top) if top < u8::MAX => {
+                        write!(f, "; --int-range-max {top} holds them all")
+                    }
+                    _ => write!(
+                        f,
+                        "; a smaller number in the model shows whether it is reached"
+                    ),
+                }
+            }
+            Gap::Order { other, most } if other == column => write!(
                 f,
-                "; a smaller number in the model shows whether it is reached"
+                "two rows are compared by {column}, and {most} is the only number past its constants; a smaller number in the model shows whether two of them matter"
+            ),
+            Gap::Order { other, most } => write!(
+                f,
+                "{column} is compared with {other}, and {most} is the only number past their constants; a smaller number in the model shows whether two of them matter"
+            ),
+            Gap::Worked { number } => write!(
+                f,
+                "the run may hold no number of {column} that gives {number}; a smaller number in the model shows whether one does"
+            ),
+            Gap::Alone { number } => write!(
+                f,
+                "the model names too many numbers for a run to hold the ones beside each, and {column} takes {number} without them; fewer numbers in the model leave room for them"
             ),
         }
     }
@@ -72,10 +114,189 @@ impl TransitionSystem {
                 })
                 .map(|(below, above)| Short {
                     column: format!("{}.{column}", self.entity(*entity).id),
-                    below,
-                    above,
+                    why: Gap::Count { below, above },
                 })
         })
+    }
+
+    /// The `HeldAtBound` of an invariant or an after-assert that holds: its cone lacks a number that may
+    /// break it. `None` where it lacks none, and for another target.
+    pub fn held_at_bound(&self, target: Target) -> Option<Diag> {
+        let (name, label, site, broken): (_, _, _, Vec<&Pred>) = match target {
+            Target::Invariant(i) => {
+                let inv = &self.invariants[i];
+                (&inv.name, &inv.label, &inv.site, vec![&inv.body])
+            }
+            Target::AfterAssert(i) => {
+                let a = &self.after[i];
+                let posts = a.steps.iter().map(|s| &s.post).collect();
+                (&a.name, &a.label, &a.site, posts)
+            }
+            Target::Entity(_) | Target::Reach(_) => return None,
+        };
+        if self.ints.is_run() {
+            return None;
+        }
+        let read = broken.into_iter().map(|p| (p, false));
+        let short = self.lacks(&self.target_cone(target), read)?;
+        Some(Diag {
+            entities: self.target_entities(target),
+            diag: StateDiag::HeldAtBound {
+                name: name.clone(),
+                label: label.clone(),
+                site: site.clone(),
+                short,
+            },
+        })
+    }
+
+    /// `held_at_bound` of temporal property `i`.
+    pub fn property_at_bound(&self, i: usize) -> Option<Diag> {
+        if self.ints.is_run() {
+            return None;
+        }
+        let p = &self.properties[i];
+        let always = matches!(p.formula, Ltl::Always(_));
+        let both = [false, true].into_iter().take(if always { 1 } else { 2 });
+        let read = both.flat_map(|want| p.formula.preds().map(move |x| (x, want)));
+        let short = self.lacks(&self.property_cone(i), read)?;
+        Some(Diag {
+            entities: (p.binders.iter()).map(|e| self.entity(*e).key).collect(),
+            diag: StateDiag::HeldAtBound {
+                name: p.name.clone(),
+                label: None,
+                site: p.site.clone(),
+                short,
+            },
+        })
+    }
+
+    /// A number that a run of `cone` lacks and that may give a predicate of `read` the truth beside
+    /// it, or let a step of the cone run.
+    fn lacks<'a>(
+        &self,
+        cone: &Cone,
+        read: impl Iterator<Item = (&'a Pred, bool)>,
+    ) -> Option<Short> {
+        let sys = self.restrict_to(&cone.vars, &cone.keep);
+        let mut read = read;
+        (sys.short.clone())
+            .or_else(|| self.alone(cone))
+            .or_else(|| read.find_map(|(p, want)| self.apart(p, want)))
+            .or_else(|| {
+                let guards = sys.actions.iter().flat_map(|a| &a.guards);
+                let mut asks = guards.filter(|g| {
+                    matches!(
+                        g.why,
+                        GuardWhy::Condition { .. } | GuardWhy::ArmCondition { .. }
+                    )
+                });
+                asks.find_map(|g| sys.apart(&g.pred, true))
+            })
+    }
+
+    fn column_text(&self, var: VarId) -> Option<String> {
+        match &self.var(var).kind {
+            VarKind::Column { entity, column, .. } => {
+                Some(format!("{}.{column}", self.entity(*entity).id))
+            }
+            _ => None,
+        }
+    }
+
+    /// A constant a column of `cone` holds without the numbers beside it.
+    fn alone(&self, cone: &Cone) -> Option<Short> {
+        if !self.crowded {
+            return None;
+        }
+        cone.vars.iter().find_map(|&var| {
+            let number = self.past(var).next()?;
+            let column = self.column_text(var)?;
+            Some(Short {
+                column,
+                why: Gap::Alone { number },
+            })
+        })
+    }
+
+    /// The numbers of `var` past the range.
+    fn past(&self, var: VarId) -> impl Iterator<Item = i64> + '_ {
+        let decl = self.var(var);
+        let numbers = decl.numbers.iter().filter_map(|v| decl.domain.number(*v));
+        numbers.filter(|n| *n > i64::from(self.bounds.int_max))
+    }
+
+    /// Two columns `pred` is `want` of only where they differ, each with one number past its
+    /// constants.
+    fn apart(&self, pred: &Pred, want: bool) -> Option<Short> {
+        match pred {
+            Pred::Not(p) => self.apart(p, !want),
+            Pred::And(ps) | Pred::Or(ps) => ps.iter().find_map(|p| self.apart(p, want)),
+            Pred::Forall { body, .. } | Pred::Exists { body, .. } => self.apart(body, want),
+            Pred::Count { body, .. } => {
+                (self.apart(body, true)).or_else(|| self.apart(body, false))
+            }
+            Pred::Cmp(a, CmpOp::Eq, b) if want => self.worked(a, b).or_else(|| self.worked(b, a)),
+            Pred::Cmp(a, CmpOp::Ne, b) if !want => self.worked(a, b).or_else(|| self.worked(b, a)),
+            Pred::In(t, values) if want => values.iter().find_map(|v| self.worked(t, v)),
+            Pred::Cmp(a, op, b) => {
+                let strict = match op {
+                    CmpOp::Lt | CmpOp::Gt | CmpOp::Ne => want,
+                    CmpOp::Le | CmpOp::Ge | CmpOp::Eq => !want,
+                };
+                if !strict {
+                    return None;
+                }
+                let one = |t: &Term| {
+                    t.leaves().find_map(|t| match t {
+                        Term::Slot { var, .. } => Some((*var, self.last_of_line(*var)?)),
+                        _ => None,
+                    })
+                };
+                let ((a, most), (b, other)) = (one(a)?, one(b)?);
+                Some(Short {
+                    column: self.column_text(a)?,
+                    why: Gap::Order {
+                        other: self.column_text(b)?,
+                        most: most.max(other),
+                    },
+                })
+            }
+            Pred::True | Pred::False | Pred::In(..) => None,
+        }
+    }
+
+    /// `t` is a product or has a fixed number in it, and is asked to be the constant `n` past the
+    /// range. A sum of columns alone is `n` where one of them is and the others are 0.
+    fn worked(&self, t: &Term, n: &Term) -> Option<Short> {
+        fn fixed(t: &Term) -> bool {
+            match t {
+                Term::Arith(a) => a.op == ArithOp::Mul || fixed(&a.lhs) || fixed(&a.rhs),
+                Term::Int(_) => true,
+                _ => false,
+            }
+        }
+        let Term::Int(number) = n else { return None };
+        if *number <= i64::from(self.bounds.int_max) || !matches!(t, Term::Arith(_)) || !fixed(t) {
+            return None;
+        }
+        let column = t.leaves().find_map(|t| match t {
+            Term::Slot { var, .. } => self.column_text(*var),
+            _ => None,
+        })?;
+        Some(Short {
+            column,
+            why: Gap::Worked { number: *number },
+        })
+    }
+
+    /// The greatest number of `var`, when it is past the range and the column could be greater:
+    /// no `@range` ends there.
+    fn last_of_line(&self, var: VarId) -> Option<i64> {
+        let most = self.past(var).last()?;
+        let ends = (self.actions.iter().flat_map(|a| &a.guards))
+            .any(|g| g.why == GuardWhy::Range && !within(&g.pred, var, most + 1));
+        (!ends).then_some(most)
     }
 
     fn sources(&self, var: VarId, gap: (i64, i64), from: &mut From, seen: &mut HashSet<VarId>) {
@@ -204,9 +425,10 @@ fn within(pred: &Pred, var: VarId, n: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::diag::Severity;
+    use super::super::diag::{Severity, StateDiag};
     use super::super::tests::{derive_src, system_from};
     use super::super::types::Bounds;
+    use super::Gap;
 
     const SHOP: &str = r#"
 entity Shop "Shop" {
@@ -228,7 +450,10 @@ applies_to(Enough, Trust)
 
     fn short(src: &str) -> Option<(i64, i64)> {
         let gap = system_from(src, Bounds::STATES).gap();
-        gap.map(|s| (s.below, s.above))
+        gap.map(|s| match s.why {
+            Gap::Count { below, above } => (below, above),
+            other => panic!("{other:?}"),
+        })
     }
 
     #[test]
@@ -300,5 +525,130 @@ forbidden(Order, total > 50000)
         for d in bound {
             assert!(d.to_string().contains("--int-range-max 19"), "{d}");
         }
+    }
+
+    /// The names of the rules that hold at the bound, with the numbers the finding gives.
+    fn held(src: &str) -> Vec<(String, Gap)> {
+        let derived = derive_src(src);
+        let of = |d: &super::super::Diag| match &d.diag {
+            StateDiag::HeldAtBound { name, short, .. } => {
+                assert_eq!(d.diag.severity(), Severity::Warning);
+                Some((name.clone(), short.why.clone()))
+            }
+            _ => None,
+        };
+        derived.diags.iter().filter_map(of).collect()
+    }
+
+    /// `second > 500, top > second` needs a 501 and a 502, and the run has one number past 500.
+    #[test]
+    fn a_rule_on_two_columns_past_a_constant_holds_at_the_bound() {
+        let lot = |columns: &str, rule: &str| {
+            format!(
+                r#"
+entity Lot "Lot" {{ id: Int @pk  {columns} }}
+usecase Add "add"
+creates(Add, Lot)
+chooses(Add, Lot.second)
+chooses(Add, Lot.top)
+{rule}
+"#
+            )
+        };
+        let plain = "second: Int  top: Int";
+        let order = |most| Gap::Order {
+            other: "Lot.second".into(),
+            most,
+        };
+        for (columns, rule, want) in [
+            (
+                plain,
+                "forbidden(Lot, second > 500, top > second)",
+                Some(order(501)),
+            ),
+            // Equal numbers break this one, so it is violated.
+            (plain, "forbidden(Lot, second > 500, top >= second)", None),
+            // No constant is past the range.
+            (
+                plain,
+                "forbidden(Lot, second > 9, second < 3, top > second)",
+                Some(order(10)),
+            ),
+            (
+                plain,
+                "forbidden(Lot, second > 4, second < 3, top > second)",
+                None,
+            ),
+            // No number is past the last one either column can be.
+            (
+                "second: Int @range(0..501)  top: Int @range(0..501)",
+                "forbidden(Lot, second > 500, top > second)",
+                None,
+            ),
+        ] {
+            let found = held(&lot(columns, rule));
+            assert_eq!(found.first().map(|(_, g)| g.clone()), want, "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_rule_on_a_sum_the_run_does_not_hold_holds_at_the_bound() {
+        let order = |extra: u32| {
+            format!(
+                r#"
+entity Order "Order" {{ id: Int @pk  base: Int  extra: Int  total: Int @default(0) }}
+usecase Place "place"
+usecase Price "price"
+creates(Place, Order)
+sets(Place, Order.base == 300)
+sets(Place, Order.extra == {extra})
+updates(Price, Order)
+sets(Price, Order.total == Order.base + Order.extra)
+forbidden(Order, total > 500)
+"#
+            )
+        };
+        let gap = Gap::Count {
+            below: 301,
+            above: 499,
+        };
+        assert_eq!(held(&order(250)), [("Forbidden_Order_0".to_string(), gap)]);
+        // 300 + 201 is one of the numbers, and breaks the rule.
+        assert_eq!(held(&order(201)), []);
+    }
+
+    /// 7 times 2 is 14, and the run holds a 14 and no 7.
+    #[test]
+    fn a_rule_on_a_product_the_run_does_not_reach_holds_at_the_bound() {
+        let item = |rule: &str| {
+            format!(
+                "entity Item \"I\" {{ id: Int @pk  qty: Int  price: Int @default(2)  total: Int @derived(qty * price)  both: Int @derived(qty + price) }}\nusecase Add \"a\"\ncreates(Add, Item)\nchooses(Add, Item.qty)\nforbidden(Item, {rule})\n"
+            )
+        };
+        let found = |rule: &str| held(&item(rule)).into_iter().map(|(_, g)| g).next();
+        assert_eq!(found("total == 14"), Some(Gap::Worked { number: 14 }));
+        assert_eq!(found("total in (14, 16)"), Some(Gap::Worked { number: 14 }));
+        // The column takes 15, and twice that is past it.
+        assert_eq!(found("total > 14"), None);
+        assert_eq!(found("both == 14, qty < 3"), None);
+    }
+
+    /// Many numbers on one entity leave the others without the neighbours of their constants.
+    #[test]
+    fn a_rule_without_the_numbers_beside_its_constant_holds_at_the_bound() {
+        let model = |others: usize| {
+            let sets: String = (0..others)
+                .map(|i| {
+                    format!(
+                        "usecase B{i} \"b\"\ncreates(B{i}, B)\nsets(B{i}, B.n == {})\n",
+                        2000 + 10 * i
+                    )
+                })
+                .collect();
+            format!("entity A \"A\" {{ id: Int @pk  k: Int }}\nentity B \"B\" {{ id: Int @pk  n: Int }}\nusecase Add \"a\"\ncreates(Add, A)\nchooses(Add, A.k)\nforbidden(A, k > 1000)\n{sets}")
+        };
+        assert_eq!(held(&model(2)), []);
+        let alone = Gap::Alone { number: 1000 };
+        assert_eq!(held(&model(120)), [("Forbidden_A_0".to_string(), alone)]);
     }
 }

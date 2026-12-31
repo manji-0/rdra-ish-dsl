@@ -2454,6 +2454,7 @@ A condition is `column == value` or a [comparison expression](#comparison-expres
 | `LemmaRequiresNoArguments` | `.lemma(...)` with arguments on a `forbidden` or `invariant`. |
 | `TypeMismatch` | A name or a string where a condition goes: among a rule's conditions, in `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(...)`, `.at_least(...)`, `.exactly(...)` or `.assert(...)`, or after the column and value of an `invariant(E)`'s `.when(column, value)`. A `.when(Cond)` naming a condition is the one place a name stands for one. |
 | `Vacuous_<name>` (warning) | The rule holds and says nothing: no reachable state has the rows it ranges over, its `.when` guards never hold, or one condition of a several-condition `forbidden` is never met; an `after` whose use case never runs; a `property` whose rows never exist or whose `leads_to` trigger never holds. A `forbidden` whose state is unreachable draws none: that is its claim ([Rules that hold vacuously](./state-derivation.md#rules-that-hold-vacuously)). |
+| `AtBound_<name>` (warning) | The rule holds for the numbers the run has, and a number it lacks may break it ([Constants of the model](./state-derivation.md#constants-of-the-model)). |
 
 ### Labelling a rule
 

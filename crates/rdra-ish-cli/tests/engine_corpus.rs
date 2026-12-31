@@ -1169,6 +1169,19 @@ fn a_capped_graph_decides_nothing_the_full_graph_contradicts() {
         let project = load_project(std::slice::from_ref(&case.path), None)
             .unwrap_or_else(|e| panic!("{}: {e}", case.name));
         let ts = TransitionSystem::build(&project.model, case.bounds(), &Scope::default()).ts;
+        let verdicts: Vec<usize> = (0..ts.properties().len())
+            .filter(|&i| {
+                use rdra_ish_core::lifecycle::LtlKind::*;
+                matches!(
+                    ts.properties()[i].formula.kind(),
+                    Always | Eventually | LeadsTo
+                )
+            })
+            .collect();
+        // Nothing to decide on either graph.
+        if verdicts.is_empty() {
+            continue;
+        }
         let full = ts.clone().run(Caps::new(Caps::VERIFY.patterns, 1 << 20));
         assert!(
             full.complete,
@@ -1194,15 +1207,6 @@ fn a_capped_graph_decides_nothing_the_full_graph_contradicts() {
             }),
             false => run.decide_property(i).expect("an always"),
         };
-        let verdicts: Vec<usize> = (0..ts.properties().len())
-            .filter(|&i| {
-                use rdra_ish_core::lifecycle::LtlKind::*;
-                matches!(
-                    ts.properties()[i].formula.kind(),
-                    Always | Eventually | LeadsTo
-                )
-            })
-            .collect();
         for fairness in [Fairness::Plain, Fairness::WfNext] {
             let whole: Vec<bool> = verdicts
                 .iter()

@@ -89,7 +89,7 @@ pub use screen::{
     ScreenAxisSource, ScreenFieldInfo, ScreenNavInfo, ScreenStateView,
 };
 pub use select::{NotChecked, Scope, Selection, UnknownId, Without};
-pub use short::Short;
+pub use short::{Gap, Short};
 pub use states::{
     derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome, CheckRun,
     CheckVerdict, Checked, FindingTally, Rows, StatesReport,
@@ -162,6 +162,9 @@ pub struct TransitionSystem {
     s_over_work: work::SOverWork,
     /// What the cone this system is, or was reduced from, cannot count up to (`short.rs`).
     short: Option<Short>,
+    /// The constants of the model stand without the numbers beside them, for want of room in a
+    /// value (`build/constants.rs`). Read on the whole system alone.
+    crowded: bool,
 }
 
 impl TransitionSystem {
@@ -235,6 +238,7 @@ impl TransitionSystem {
             clock: None,
             s_over_work: work::SOverWork::default(),
             short: None,
+            crowded: false,
         }
     }
 

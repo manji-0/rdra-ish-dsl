@@ -375,3 +375,19 @@ fn tlc_only_counterexample_keeps_its_text_without_steps() {
         .iter()
         .any(|line| line.as_str().unwrap().contains("from TLC")));
 }
+
+/// A rule that holds only because the run lacks a number passes with a warning, and fails the run
+/// under `--deny-undecided`.
+#[test]
+fn a_check_that_holds_at_the_bound_says_so() {
+    let model = "crates/rdra-ish-cli/tests/engine_corpus/z3_product_past_the_range.rdra";
+    let name = "Forbidden_Item_0";
+    let json = report(&[model, "--no-prove"], 0);
+    assert_eq!(json["result"], "ok");
+    assert_eq!(check(&json, name)["verdict"], "ok");
+    let why = check(&json, name)["at_bound"].as_str().unwrap();
+    assert!(why.contains("Item.qty") && why.contains("14"), "{why}");
+    let denied = report(&[model, "--no-prove", "--deny-undecided"], 1);
+    assert_eq!(denied["result"], "not_decided");
+    assert_eq!(denied["undecided"], serde_json::json!([why]));
+}

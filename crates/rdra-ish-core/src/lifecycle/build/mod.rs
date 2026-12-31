@@ -115,6 +115,7 @@ impl<'m> Builder<'m> {
     fn new(model: &'m SemanticModel, bounds: Bounds, named: Named, constants: Constants) -> Self {
         let mut ts = TransitionSystem::empty(bounds.clone());
         ts.ints = constants.ints;
+        ts.crowded = constants.crowded;
         ts.clock = named.clock(model);
         Builder {
             model,

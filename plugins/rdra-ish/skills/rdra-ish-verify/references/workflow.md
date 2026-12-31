@@ -50,6 +50,8 @@ Cone lines:
   and `can_reach`.
 - `warning[Vacuous_<name>]`: the check passed because what it ranges over never happens.
   Its `ok` says nothing about the model.
+- `warning[AtBound_<name>]`: the check passed on the numbers of the run, and it lacks one that may break the rule. Try the model with a
+  smaller constant, below 5, and restore it after.
 
 An invariant or `after` assertion fails with a counterexample in model terms: one step per
 use case run with the rows it binds and its site, and under each step the values it changed.

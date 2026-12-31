@@ -528,7 +528,8 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 300)]
         temporal_budget: u64,
         /// Treat a finding verify leaves undecided (a BFS cone stopped at the state cap or the
-        /// work budget, a temporal property past `--temporal-budget`) as an error (exit 1)
+        /// work budget, a temporal property past `--temporal-budget`), or a check that holds at
+        /// the bound alone (`AtBound_<name>`), as an error (exit 1)
         #[arg(long)]
         deny_undecided: bool,
         /// Compare the built system, and each exact cone, with the semantic reference: an

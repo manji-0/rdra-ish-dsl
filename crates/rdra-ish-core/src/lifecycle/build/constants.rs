@@ -25,6 +25,8 @@ pub struct Constants {
     pub(super) columns: OfColumns,
     /// The numbers of every Int-typed domain: `0..=int_max` and the constants of every column.
     pub ints: Ints,
+    /// A value has no room for the numbers beside the constants, so they are left out.
+    pub crowded: bool,
 }
 
 impl Constants {
@@ -65,6 +67,7 @@ impl Constants {
             let of = |columns| Constants {
                 columns,
                 ints: ints.clone(),
+                crowded: beside == 0,
             };
             (of(l), of(h))
         };
@@ -91,7 +94,11 @@ impl Named {
         let at = |beside: i64| {
             let columns = self.constants_beside(model, int_max, beside, OfColumns::new());
             let ints = Ints::with(int_max, columns.values().flatten().copied());
-            Constants { columns, ints }
+            Constants {
+                columns,
+                ints,
+                crowded: beside == 0,
+            }
         };
         let all = at(1);
         match all.fit() {

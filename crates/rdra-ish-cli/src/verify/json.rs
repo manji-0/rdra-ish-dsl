@@ -124,6 +124,9 @@ pub(super) struct Check {
     transferred_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     escalated_instances: Option<String>,
+    /// Why the check's `ok` rests on the numbers of the run (`at_bound.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at_bound: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -168,6 +171,7 @@ impl Check {
             proof: None,
             transferred_from: None,
             escalated_instances: None,
+            at_bound: None,
         }
     }
 }
@@ -358,6 +362,20 @@ impl VerifyJsonReport {
                 Some(module),
                 native.states,
             ));
+        }
+    }
+
+    /// Marks each check of `held`, the checks that hold at the bound; `deny` leaves them undecided.
+    pub(super) fn at_bound(&mut self, held: &[rdra_ish_core::lifecycle::Diag], deny: bool) {
+        for d in held {
+            let rdra_ish_core::lifecycle::StateDiag::HeldAtBound { name, .. } = &d.diag else {
+                continue;
+            };
+            let checks = self.checks.iter_mut().filter(|c| c.name == *name);
+            checks.for_each(|c| c.at_bound = Some(d.diag.to_string()));
+            if deny {
+                self.undecided.push(d.diag.to_string());
+            }
         }
     }
 

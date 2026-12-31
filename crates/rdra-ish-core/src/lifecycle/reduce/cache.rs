@@ -212,6 +212,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         clock: _,
         s_over_work: _,
         short,
+        crowded: _,
     } = a;
     let same_action = |(x, y): (&Action, &Action)| {
         let Action {

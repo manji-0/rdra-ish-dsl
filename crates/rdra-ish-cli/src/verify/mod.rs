@@ -53,6 +53,7 @@ macro_rules! textln {
     };
 }
 
+mod at_bound;
 mod bfs;
 mod certify;
 mod classes;
@@ -642,6 +643,19 @@ fn run_checks(
             report.transfer(r, run);
         }
     }
+    let proved = match &proof {
+        Ok(Some(run)) => run.proved.clone(),
+        _ => Default::default(),
+    };
+    let at_bound = at_bound::at_bound(&ts, &jobs, &natives, &explored, &proved);
+    for d in &at_bound {
+        if let Some(text) = render_violation(program, model, &d.diag, TraceSource::Bfs) {
+            eprintln!("{}", Finding::new(&d.diag, &[], text));
+        }
+    }
+    if let Some(report) = json.as_deref_mut() {
+        report.at_bound(&at_bound, deny_undecided);
+    }
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
     // its own cone; a counterexample there is an error.
     let (escalated, escalated_faults) = match &proof {
@@ -670,6 +684,7 @@ fn run_checks(
         escalated,
         print_faults: 0,
         unchecked_lemmas: unchecked.len(),
+        at_bound: at_bound.len(),
     };
     // Every module the run printed, with or without TLC, that the print-time checks fault
     // (C35, C36): reported before `result:`, and TLC runs none of them.

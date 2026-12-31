@@ -209,6 +209,7 @@ violation_message(text, pattern_desc)
         | StateDiag::TraceFault { .. }
         | StateDiag::NoWitness { .. }
         | StateDiag::VacuousRule { .. }
+        | StateDiag::HeldAtBound { .. }
         | StateDiag::NeverRuns { .. }
         | StateDiag::ArmNeverTaken { .. }
         | StateDiag::ValueNeverChosen { .. }

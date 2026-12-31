@@ -336,6 +336,15 @@ fn one_of_each() -> Vec<StateDiag> {
             why: "EvPaid is free".into(),
             site: site(),
         },
+        StateDiag::HeldAtBound {
+            name: "Inv_Order_0".into(),
+            label: None,
+            site: site(),
+            short: crate::lifecycle::Short {
+                column: "Order.fee".into(),
+                why: crate::lifecycle::Gap::Alone { number: 500 },
+            },
+        },
         StateDiag::VacuousRule {
             name: "Inv_Order_0".into(),
             label: None,
@@ -382,6 +391,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::TimeBudgetReached { .. }
             | StateDiag::ConstraintViolated { .. }
             | StateDiag::VacuousRule { .. }
+            | StateDiag::HeldAtBound { .. }
             | StateDiag::AfterAssertViolated { .. }
             | StateDiag::LiftFault { .. }
             | StateDiag::TraceFault { .. }

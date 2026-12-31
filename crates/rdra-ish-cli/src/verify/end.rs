@@ -65,6 +65,9 @@ pub(super) struct End {
     /// Lemmas the proof left unproved that no cone of the run checks (`lemmas.rs`): not
     /// decided.
     pub(super) unchecked_lemmas: usize,
+    /// Checks that hold on a run that lacks a number which may break them (`at_bound.rs`): not
+    /// decided under `--deny-undecided` alone.
+    pub(super) at_bound: usize,
 }
 
 impl End {
@@ -80,7 +83,12 @@ impl End {
                 .sum()
         };
         let (tool, failed) = (count(true), count(false));
-        let open = self.open(undecided) + self.unproved_denied();
+        let at_bound = if self.deny_undecided {
+            self.at_bound
+        } else {
+            0
+        };
+        let open = self.open(undecided) + self.unproved_denied() + at_bound;
         match (tool, failed, open) {
             (0, 0, 0) => RunResult::Ok,
             (0, 0, _) => RunResult::NotDecided,
@@ -243,6 +251,16 @@ impl End {
             }
             eprintln!("warning: {what}; the OK line holds only for what was decided (--deny-undecided fails the run)");
         }
+        if self.at_bound > 0 {
+            let what = match self.at_bound {
+                1 => "1 check holds".to_string(),
+                n => format!("{n} checks hold"),
+            };
+            if self.deny_undecided {
+                bail!("verification incomplete: {what} at the bound alone (--deny-undecided)");
+            }
+            eprintln!("warning: {what} at the bound alone, where the run lacks a number that may break them (--deny-undecided fails the run)");
+        }
         match &self.proof {
             Some(p) if p.unproved > 0 && p.deny_unproved => {
                 bail!(
@@ -275,6 +293,7 @@ mod tests {
             escalated: 0,
             print_faults: 0,
             unchecked_lemmas: 0,
+            at_bound: 0,
         }
     }
 

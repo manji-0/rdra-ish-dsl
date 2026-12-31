@@ -14,6 +14,9 @@
 - A finding that something is never reached is the warning `at the bound` where a count stops before a
   constant: `+ 1` from 0 does not reach a 20 in `0..5`. It names the column and the
   `--int-range-max` that decides it.
+- A rule, an assertion or a property that holds where the run lacks a number that may break it is the warning `AtBound_<name>`: a sum
+  such as 300 + 250 against 500, two columns compared past a constant, or a model that names more numbers than a run holds
+  with the ones beside each. The exit status stays 0; `verify --deny-undecided` fails, and `verify --format json` gives the check an `at_bound`.
 - `proved:` lines say `every --int-range-max from 1` where they said from the greatest literal, since each range holds the literals.
 - `check`, the generators and the language server no longer stop at `--max-patterns`: they list no rows, so the error
   `PatternCapReached` of an entity is gone, and `check --max-patterns` is accepted and does nothing. `states` ends the list
