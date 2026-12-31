@@ -17,9 +17,9 @@ pub mod replay;
 
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -859,6 +859,11 @@ pub fn trace_bounds(model: &SemanticModel, checked: &Bounds) -> Bounds {
     bounds
 }
 
+/// What `lock` guards. No code that can panic leaves it half written.
+fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The calls the traces may make: the printed use cases, and a tick where a function reads
 /// the clock.
 struct Rules<'a, 'c> {
@@ -866,9 +871,9 @@ struct Rules<'a, 'c> {
     covers: BTreeSet<ActId>,
     ticks: BTreeSet<ActId>,
     /// The refusals left out, by call and state, so that each counts once.
-    untried: RefCell<Vec<HashSet<UntriedCall>>>,
+    untried: Mutex<Vec<HashSet<UntriedCall>>>,
     /// The actions with a move the generated code does not make ([`Cx::dates_fit`]).
-    unfit: RefCell<BTreeSet<String>>,
+    unfit: Mutex<BTreeSet<String>>,
 }
 
 /// A refusal left out: its action, its binding, and the state.
@@ -889,7 +894,7 @@ impl CallRules for Rules<'_, '_> {
         }
         let makes = self.cx.dates_fit(act, params, pre, post);
         if !makes {
-            let mut out = self.unfit.borrow_mut();
+            let mut out = locked(&self.unfit);
             out.insert(self.cx.ts.actions()[act.index()].name.clone());
         }
         makes
@@ -923,7 +928,7 @@ impl CallRules for Rules<'_, '_> {
         moves: &dyn Fn(&[u8]) -> bool,
     ) -> Vec<Box<[u8]>> {
         (self.cx).refused_bindings(act, state, moves, &mut |why, params| {
-            self.untried.borrow_mut()[why as usize].insert((act, params.into(), state.to_owned()));
+            locked(&self.untried)[why as usize].insert((act, params.into(), state.to_owned()));
         })
     }
 }
@@ -959,7 +964,7 @@ impl Writer<'_, '_> {
             for slot in 0..ts.slots(e) {
                 if pre.is_present(ts, e, slot) && !post.is_present(ts, e, slot) {
                     let key = self.cx.key(e, slot, pre);
-                    self.cx.deleted.borrow_mut().insert((e, slot), key);
+                    locked(&self.cx.deleted).insert((e, slot), key);
                 }
             }
         }
@@ -967,7 +972,7 @@ impl Writer<'_, '_> {
 
     /// Starts a trace: a fresh store that holds `state`.
     fn start(&mut self, state: &State) {
-        self.cx.deleted.borrow_mut().clear();
+        locked(&self.cx.deleted).clear();
         let id = self.id(state);
         self.body.push_str(&format!("T {id}\n"));
         for line in self.cx.seed(self.port, state, self.out.traces) {
@@ -1036,7 +1041,7 @@ impl Writer<'_, '_> {
                 of && state.get(ts, v, slot).0 > 0
             })
         };
-        let deleted = self.cx.deleted.borrow();
+        let deleted = locked(&self.cx.deleted).clone();
         let mut bound = ts.actions()[act.index()].params.iter().zip(params);
         bound.any(|(p, slot)| {
             let (e, slot) = (p.entity, usize::from(*slot));
@@ -1324,8 +1329,8 @@ fn traces_at(
         cx,
         covers: BTreeSet::new(),
         ticks: BTreeSet::new(),
-        untried: RefCell::new(vec![HashSet::new(); 3]),
-        unfit: RefCell::default(),
+        untried: Mutex::new(vec![HashSet::new(); 3]),
+        unfit: Mutex::default(),
     };
     let mut left_out = BTreeSet::new();
     for (act, action) in ts.action_ids().zip(ts.actions()) {
@@ -1358,7 +1363,7 @@ fn traces_at(
         patterns: walk.ran,
         refused_patterns: walk.refused,
         left_out: left_out.into_iter().collect(),
-        unfit: rules.unfit.borrow().iter().cloned().collect(),
+        unfit: locked(&rules.unfit).iter().cloned().collect(),
         complete: capped.is_empty(),
         capped: capped.into_iter().map(str::to_string).collect(),
         cones: cones.cones().len(),
@@ -1371,7 +1376,7 @@ fn traces_at(
         ..Traces::default()
     };
     out.untried = {
-        let untried = rules.untried.borrow();
+        let untried = locked(&rules.untried);
         Untried {
             capped: untried[LeftOut::Capped as usize].len(),
             past_ceiling: untried[LeftOut::PastCeiling as usize].len(),
@@ -1633,7 +1638,7 @@ struct Cx<'a> {
     rename: Vec<Vec<Option<String>>>,
     /// The key each deleted row of the trace being written had: a state keeps no column of a
     /// deleted row, and a run mark or a raise may name it still.
-    deleted: RefCell<HashMap<(EntId, usize), String>>,
+    deleted: Mutex<HashMap<(EntId, usize), String>>,
 }
 
 impl<'a> Cx<'a> {
@@ -1661,7 +1666,7 @@ impl<'a> Cx<'a> {
             ids,
             tracked,
             rename: Vec::new(),
-            deleted: RefCell::default(),
+            deleted: Mutex::default(),
         }
     }
 }
@@ -1705,7 +1710,7 @@ impl<'a> Cx<'a> {
             return name.clone();
         }
         if !state.is_present(self.ts, e, slot) {
-            if let Some(key) = self.deleted.borrow().get(&(e, slot)) {
+            if let Some(key) = locked(&self.deleted).get(&(e, slot)) {
                 return key.clone();
             }
         }

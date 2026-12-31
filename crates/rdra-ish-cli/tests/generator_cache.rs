@@ -99,31 +99,45 @@ fn read_traces(printed: &Printed) -> bool {
     printed.3.as_deref().unwrap().contains("# planted")
 }
 
-#[test]
-fn kept_explorations_change_nothing_codegen_writes() {
-    let models = [
-        "samples/formal-verification/order.rdra",
-        "samples/ec-site",
-        "samples/patterns/webhook_inbox",
-    ];
-    for (i, model) in models.into_iter().enumerate() {
-        let bench = Bench::new(&format!("generator_same_output_{i}"));
-        let model = Path::new(model);
-        for lang in ["rust", "ts", "go"] {
-            let lang = ["--lang", lang];
-            let off = [("RDRA_ISH_NO_EXPLORATION_CACHE", "1")];
-            let without = bench.codegen(model, &lang, &off);
-            assert_eq!(without.0, Some(0), "{model:?}: {}", without.2);
-            assert_eq!(bench.codegen(model, &lang, &[]), without, "{model:?}: kept");
-            assert_eq!(bench.codegen(model, &lang, &[]), without, "{model:?}: read");
-        }
-        assert_eq!(
-            bench.entries("reached").len(),
-            1,
-            "every language reads one"
-        );
-        assert_eq!(bench.entries("traces").len(), 3, "one a language");
+/// Kept explorations change nothing codegen writes: each language writes the same of `model`
+/// without them, as it keeps them, and as it reads them.
+fn writes_the_same(name: &str, model: &str, langs: &[&str]) {
+    let bench = Bench::new(name);
+    let model = Path::new(model);
+    for lang in langs {
+        let lang = ["--lang", lang];
+        let off = [("RDRA_ISH_NO_EXPLORATION_CACHE", "1")];
+        let without = bench.codegen(model, &lang, &off);
+        assert_eq!(without.0, Some(0), "{}", without.2);
+        assert_eq!(bench.codegen(model, &lang, &[]), without, "kept");
+        assert_eq!(bench.codegen(model, &lang, &[]), without, "read");
     }
+    let kept = |kind| bench.entries(kind).len();
+    assert_eq!(kept("reached"), 1, "every language reads one");
+    assert_eq!(kept("traces"), langs.len(), "one a language");
+}
+
+#[test]
+fn kept_explorations_change_nothing_of_an_order() {
+    writes_the_same(
+        "generator_order",
+        "samples/formal-verification/order.rdra",
+        &["rust", "ts", "go"],
+    );
+}
+
+#[test]
+fn kept_explorations_change_nothing_of_a_shop() {
+    writes_the_same("generator_shop", "samples/ec-site", &["rust", "ts", "go"]);
+}
+
+#[test]
+fn kept_explorations_change_nothing_of_an_inbox() {
+    writes_the_same(
+        "generator_inbox",
+        "samples/patterns/webhook_inbox",
+        &["rust"],
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ use super::narrow::id32;
 use super::planted::dropped;
 use super::types::{ActId, Action, Effect, VarId};
 use super::TransitionSystem;
+use crate::parallel::{in_parallel, jobs};
 
 /// The most calls the varied traces make in all, and in one trace.
 const VARIED_CALLS: usize = 16384;
@@ -45,7 +46,7 @@ const RAN: u8 = 1;
 const BESIDE: u8 = 2;
 
 /// What the caller says of the system's actions.
-pub trait CallRules {
+pub trait CallRules: Sync {
     /// Whether the walk may take a move of `act`, and whether its patterns are to be covered.
     fn takes(&self, act: ActId) -> bool;
     fn covers(&self, act: ActId) -> bool;
@@ -397,9 +398,11 @@ impl TransitionSystem {
     ) -> CallCones<'_> {
         let caps = Caps::new(1, cap).without_views();
         let base = self.initial_states().swap_remove(0);
-        let cones = by_vars
-            .into_iter()
-            .map(|(vars, (keep, own))| {
+        // Each cone is a run of its own, so they go side by side, as the cones of `check` do.
+        let cones = in_parallel(
+            by_vars.into_iter().collect(),
+            jobs(),
+            |(vars, (keep, own))| {
                 let run = self
                     .restrict_to(&vars, &keep)
                     .run_checking(caps, Checks::none());
@@ -454,8 +457,8 @@ impl TransitionSystem {
                 };
                 cone.reach();
                 cone
-            })
-            .collect();
+            },
+        );
         CallCones {
             ts: self,
             base,

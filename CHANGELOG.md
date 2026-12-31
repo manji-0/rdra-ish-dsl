@@ -431,6 +431,8 @@
   conformance traces of that run from the user's cache directory. On a ride dispatch
   model, generation goes from 47 s to 33 s, and to under 1 s when repeated. The output does not change. `RDRA_ISH_NO_EXPLORATION_CACHE=1` turns the reading off
   ([Lifecycle errors](docs/cli-reference.md#lifecycle-errors)).
+- `codegen --code` explores the parts of a model its conformance traces need side by side, on up to `RDRA_JOBS`
+  threads. On the same model a first generation goes from 32 s to 20 s, with 7% more memory. The output does not change.
 
 ### Fixed
 
@@ -439,7 +441,9 @@
   first row alone, in `verify` and in the generated code: a call with the closed account on its second line was stored,
   and `check` said nothing. Generate the code again. Such a condition that also looks through the rows of the
   parent's entity is now the error `UnsupportedMany`.
-- A condition over the key that `links` or `relinks` moves reads the new parent, as the language reference says
+  So is a value of each row added to a row above the parent (`Customer.spent + OrderLine.amount` beside `Order`), of which
+  only the first row's was added.
+- A condition over the key that `links` or `relinks` moves reads the new parent, also beside a new row with a key to the same entity, as the language reference says
   (`holds(OpenPlan, Plan.open == true).along(Sub, Price, Plan)` beside `relinks(Change, Sub, Price)`). It compared the
   old key with the new parent, so `verify` let the child move only to the parent it had, and the generated
   code refused every real move.
