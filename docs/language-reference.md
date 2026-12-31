@@ -1608,10 +1608,10 @@ applies_to(Higher, RaisePrice)
   value by what the caller gives: `transitions(Settle, Lot.status, open -> sold).when(Enough)`.
 - On a `@version` column, `given(E.version)` is the version the caller last saw, which every use case that updates
   or deletes the row can ask for without a `chooses`. The one form is
-  `holds(Fresh, Doc.version == given(Doc.version))`: the generated function takes the version and returns `Rejected`
-  when the row has another, so of two people who edit one version the second is refused. Show the version with the row
-  and take it back in the request: the version of the row the use case itself loads always fits, and checks nothing. The caller can always
-  give the version the row holds, so for `check` and `verify` the comparison is true. The conformance
+  `holds(Fresh, Doc.version == given(Doc.version))`: the generated function takes the version as an argument, beside the row's id, and
+  returns `Rejected` when the row has another, so of two people who edit one version the second is refused. Show the
+  version with the row and take it back in the request: that of a row read again for the call always fits, and checks
+  nothing. The caller can always give the version the row holds, so for `check` and `verify` the comparison is true. The conformance
   traces try each such call with an old version too. `lint` names the use cases without it (`version-unchecked`).
 - A rule reads rows, not calls, so `forbidden`, `invariant`, `required`, a `property` and a `@check`
   take no `given(..)`, and neither does a `.has(..)`, `.none(..)` or count.

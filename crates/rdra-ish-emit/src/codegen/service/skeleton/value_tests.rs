@@ -337,7 +337,7 @@ impl TypeScript<'_> {
         let args: Vec<(String, String)> = (spelled(self.domain, m, &case.args)
             .iter()
             .zip(ts_port::params(m)))
-        .filter(|((arg, _), _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+        .filter(|((arg, _), _)| arg.of_call())
         .map(|((arg, texts), (n, _))| (n, literals.arg(arg, texts)))
         .collect();
         let given: String = std::iter::once("db".to_string())
@@ -630,7 +630,7 @@ impl Rust<'_> {
         }];
         given.extend(by(m));
         for (arg, texts) in &spelled(self.domain, m, &case.args) {
-            if !matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
+            if !arg.of_call() {
                 continue;
             }
             given.push(literals.arg(arg, texts));
@@ -658,7 +658,7 @@ impl Rust<'_> {
     pub(super) fn open_values(&self, a: &ActionPlan<'_>, indent: &str) -> String {
         let given = (a.method.args())
             .zip(rust_port::params(a.method))
-            .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
+            .filter(|(arg, _)| !arg.of_call())
             .map(|(_, p)| {
                 let (n, ty) = p.split_once(": ").unwrap_or((&p, ""));
                 let ty = Self::typed(ty).replace([super::OPEN, super::CLOSE], "");
@@ -831,7 +831,7 @@ impl Go<'_> {
         let mut given = vec!["ctx".to_string(), "port.Db".to_string()];
         given.extend(by(m));
         for (arg, texts) in &spelled(self.domain, m, &case.args) {
-            if matches!(arg, PortArg::Id(_) | PortArg::Event(_)) {
+            if arg.of_call() {
                 given.push(literals.arg(arg, texts));
             }
         }

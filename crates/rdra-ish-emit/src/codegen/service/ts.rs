@@ -3,7 +3,7 @@
 
 mod batch;
 
-use super::super::ir::{DomainModel, EventIn, PortArg};
+use super::super::ir::{DomainModel, EventIn};
 use super::super::ts::column_var;
 use super::super::ts::{
     args_type, args_value, dispatcher_params, doc, doc1, fn_name, fn_params, key_of, local,
@@ -412,12 +412,12 @@ fn row_type(a: &ActionPlan<'_>, domain: &DomainModel, r: usize) -> String {
     }
 }
 
-/// The arguments of `execute` for `a`, `(name, type)`: the ids and the event of the port
-/// method, without the values the service gives.
+/// The arguments of `execute` for `a`, `(name, type)`: those of the port method, without the
+/// values the service gives.
 pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
     (a.method.args())
         .zip(params(a.method))
-        .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+        .filter(|(arg, _)| arg.of_call())
         .map(|(_, p)| p)
         .collect()
 }
@@ -426,7 +426,7 @@ pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
 pub(super) fn value_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
     (a.method.args())
         .zip(params(a.method))
-        .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
+        .filter(|(arg, _)| !arg.of_call())
         .map(|(_, p)| p)
         .collect()
 }
@@ -560,6 +560,7 @@ fn print_action(
         db,
         true,
     ));
+    lines.extend(super::seen_docs(a, local));
     lines.extend(super::batch::costs(domain, service, a));
     out.push_str(&doc(&lines, ""));
     let usecase = string_literal(&m.usecase);
@@ -838,7 +839,7 @@ fn prepare_body(
                 column_var(&n)
             } else if given.iter().any(|(g, _)| *g == n) {
                 format!("$given.value.{n}")
-            } else if m.event.as_ref().is_some_and(|e| local(&e.name) == n) {
+            } else if m.args().any(|x| x.of_call() && local(x.name()) == n) && !names.contains(&n) {
                 format!("args.{n}")
             } else {
                 held(&n)

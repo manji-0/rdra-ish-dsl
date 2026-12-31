@@ -3552,17 +3552,37 @@ fn the_traces_try_an_older_version_of_a_row() {
 }
 
 /// The version of the row the use case loads is at hand where the service gives its values, and
-/// always fits: the comment says which version to pass.
+/// always fits. So the version is an argument of the call, and the comment says which to pass.
 #[test]
-fn the_comment_of_a_seen_version_says_to_take_it_from_the_request() {
+fn a_seen_version_is_an_argument_of_the_call() {
     let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/seen_version.rdra");
-    for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {
+    for (lang, rename, values) in [
+        (
+            Lang::TypeScript,
+            "args: Readonly<{ doc: DocId; docVersion: number }>, values:",
+            "export type RenameValues = Readonly<{\n  /** Written to doc.title. Checked by Length_Doc_title (Doc.title has from 1 to 50 characters). */\n  docTitle: string;\n}>;",
+        ),
+        (
+            Lang::Rust,
+            "doc: DocId, doc_version: i64, values:",
+            "pub struct RenameValues {\n    /// Written to doc.title. Checked by Length_Doc_title (Doc.title has from 1 to 50 characters).\n    pub doc_title: ::std::string::String,\n}",
+        ),
+        (
+            Lang::Go,
+            "doc DocId, docVersion int64, values func",
+            "type RenameValues struct {\n\tdocTitle string\n}",
+        ),
+    ] {
         let options = Options {
             skeletons: true,
             ..options("seen_version.rdra", lang)
         };
         let code = generate(&model_from(src), &options, &|_| None).expect("generates");
-        let says = "The version of Doc that the caller was shown: take it from the request.";
+        assert!(code.contains(rename), "{lang:?}: {code}");
+        assert!(code.contains(values), "{lang:?}: {code}");
+        // Nothing else is open in Drop.
+        assert!(!code.contains("DropValues"), "{lang:?}");
+        let says = "is the version of Doc that the caller was shown: take it from the request.";
         assert!(code.contains(says), "{lang:?}");
     }
 }

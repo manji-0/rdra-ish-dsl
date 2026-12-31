@@ -2798,6 +2798,8 @@ pub struct PortInput {
     pub limit: Option<Limit>,
     /// [`FnInput::listed`], the same in every function of the action.
     pub listed: Vec<String>,
+    /// The entity whose row's version it is, as the caller last saw it ([`FnInput::seen`]).
+    pub seen: Option<String>,
 }
 
 /// A port method's argument whose type the IR names.
@@ -2825,6 +2827,17 @@ impl PortArg<'_> {
         match self {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => &a.name,
             PortArg::Input(i) => &i.name,
+        }
+    }
+
+    /// Whether the caller of a use case passes it, as it does an id. The service gives any other
+    /// inside the transaction. There the version of the loaded row is at hand, which always fits,
+    /// so the version the caller saw comes with the call.
+    pub fn of_call(&self) -> bool {
+        match self {
+            PortArg::Id(_) | PortArg::Event(_) => true,
+            PortArg::Input(i) => i.seen.is_some(),
+            PortArg::Choice(_) => false,
         }
     }
 }

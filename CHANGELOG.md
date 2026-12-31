@@ -88,9 +88,9 @@
 ### Added
 
 - A condition can refuse an update made from an older version of a row: `holds(Fresh, Doc.version == given(Doc.version))`
-  on a `@version` column. The generated function takes the version its caller last saw and returns `Rejected` when the
-  row has another. The service passes the version its request carries: that of the row the use case loads always fits, which
-  the generated comments say. The conformance traces call the service with an old version too, and
+  on a `@version` column. The generated function takes the version its caller last saw as an argument, beside the
+  row's id (`rename(db, { doc, docVersion })`), and returns `Rejected` when the row has another. Pass the version the
+  request carries: that of a row read again for the call always fits, which the generated comments say. The conformance traces call the service with an old version too, and
   `codegen --replay` counts the versions. `lint` names the use cases that update such a row without
   it (`version-unchecked`). Where the use case creates the row or `chooses` its version, or the condition picks an arm or a
   value, it is an error (`SeenVersionMisused`).

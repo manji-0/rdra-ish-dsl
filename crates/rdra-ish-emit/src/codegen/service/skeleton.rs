@@ -456,6 +456,13 @@ fn titled(a: &ActionPlan<'_>) -> String {
     )
 }
 
+/// What the comment of the function for `a` says: its title, and the versions its caller passes.
+fn described(a: &ActionPlan<'_>, spelled: fn(&str) -> String) -> Vec<String> {
+    let mut lines = vec![titled(a)];
+    lines.extend(super::seen_docs(a, spelled));
+    lines
+}
+
 // ── Names of the generated code ──────────────────────────────────────────────
 
 const OPEN: char = '\u{1}';
@@ -914,8 +921,8 @@ impl Printer for TypeScript<'_> {
             )
         };
         let body = format!(
-            "/** {} */\nexport function {}({params}): Promise<{}<{}, {}>> {{\n  return {execute}({pass}, {written});\n}}\n",
-            titled(a),
+            "{}export function {}({params}): Promise<{}<{}, {}>> {{\n  return {execute}({pass}, {written});\n}}\n",
+            ts::doc(&described(a, ts::local), ""),
             ts::fn_name(&m.name),
             d("Result"),
             d(&m.write),
@@ -1179,8 +1186,8 @@ impl Printer for Rust<'_> {
             format!("{indent}// Return Ok({values_ty} {{ .. }}) with what the model leaves open, or an error to refuse the call:\n{given}{indent}let _ = (cx, tx);\n{indent}{RS_UNWRITTEN}\n")
         };
         let body = format!(
-            "/// {}\n///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\n{}{call}\n{written}{end}{wait}\n}}\n",
-            titled(a),
+            "{}///\n/// # Errors\n///\n/// The use case's, or your own: return any error that is `From<{}>`.\n{}{call}\n{written}{end}{wait}\n}}\n",
+            rs::doc(&described(a, rs::ident), ""),
             a.contract.error,
             rs_head(
                 &format!("pub {fun} {}", rs::fn_ident(&m.name)),
@@ -1412,8 +1419,11 @@ impl Printer for Go<'_> {
                 self.unwritten()
             )
         };
+        let seen: String = (super::seen_docs(a, super::super::go::local).iter())
+            .map(|l| format!("// {}\n", l.replace('`', "")))
+            .collect();
         let body = format!(
-            "// {function} runs {}.\nfunc {function}({params}) ({}, error) {{\n\treturn {execute}({pass}, func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n{written}\t}})\n}}\n",
+            "// {function} runs {}.\n{seen}func {function}({params}) ({}, error) {{\n\treturn {execute}({pass}, func(ctx context.Context, cx {context}, stores {}) ({values_ty}, error) {{\n{written}\t}})\n}}\n",
             titled(a),
             d(&m.write),
             self.name("Stores"),

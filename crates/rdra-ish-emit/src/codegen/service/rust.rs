@@ -6,7 +6,7 @@
 
 mod batch;
 
-use super::super::ir::{DomainModel, Field, FieldType, PortArg};
+use super::super::ir::{DomainModel, Field, FieldType};
 use super::super::rust::{allow_arguments, clone_of, doc, field_type, fn_ident, ident, key_of};
 use super::super::rust::{sum_from, sum_try_from, variant_ident, OPTION, RESULT, STRING};
 use super::super::rust_port::{declared, entry_name, id_text, implemented, method_names, params};
@@ -532,14 +532,12 @@ impl Cx<'_> {
         ));
     }
 
-    /// The parameters of `a` that name rows and the event: `name: type`, and the names.
+    /// The parameters of `a` that its caller passes: `name: type`, and the names.
     pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> (Vec<String>, Vec<String>) {
         (a.method.args())
             .zip(params(a.method))
-            .filter_map(|(arg, p)| match arg {
-                PortArg::Id(of) | PortArg::Event(of) => Some((p, ident(&of.name))),
-                _ => None,
-            })
+            .filter(|(arg, _)| arg.of_call())
+            .map(|(arg, p)| (p, ident(arg.name())))
             .unzip()
     }
 
@@ -611,9 +609,7 @@ impl Cx<'_> {
             ));
             out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
             out.push_str(&format!("pub struct {values_ty} {{\n"));
-            let given = (m.args())
-                .zip(params(m))
-                .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)));
+            let given = (m.args()).zip(params(m)).filter(|(arg, _)| !arg.of_call());
             for ((_, p), line) in given.zip(super::value_docs(a)) {
                 let (n, ty) = p.split_once(": ").unwrap_or((&p, ""));
                 let ty = if (a.numbered.iter()).any(|x| ident(x.input) == n) {
@@ -731,7 +727,8 @@ impl Cx<'_> {
         );
         let d = self.db_param();
         let rules = super::asked_docs(&asked, db, false);
-        let costs = super::batch::costs(self.domain, &self.service, a);
+        let mut costs = super::seen_docs(a, ident);
+        costs.extend(super::batch::costs(self.domain, &self.service, a));
         let (entry, lines, answer, ask, given) = if open {
             (
                 &execute,
@@ -1054,7 +1051,7 @@ impl Cx<'_> {
                 CoreArg::Mark { name, decl } => {
                     format!("{} {{ id: {} }}", decl.name, place(&ident(name)))
                 }
-                CoreArg::Event(name) => place(&ident(name)),
+                CoreArg::Called(name) => place(&ident(name)),
                 CoreArg::List(l) => format!("&{}", place(&ident(&a.lists[*l].name))),
                 CoreArg::Given(name) if a.numbered_by(name).is_some() => ident(name),
                 CoreArg::Given(name) => format!("given.{}", ident(name)),
@@ -1322,13 +1319,10 @@ impl Cx<'_> {
                 let cx = free("cx", &taken);
                 let given = if a.open() {
                     let given: Vec<String> = (m.args())
-                        .filter_map(|arg| match arg {
-                            PortArg::Input(i) if a.numbered_by(&i.name).is_some() => {
-                                Some(format!("{0}: {OPTION}::Some({0})", ident(&i.name)))
-                            }
-                            PortArg::Input(i) => Some(ident(&i.name)),
-                            PortArg::Choice(c) => Some(ident(&c.name)),
-                            _ => None,
+                        .filter(|arg| !arg.of_call())
+                        .map(|arg| match a.numbered_by(arg.name()) {
+                            Some(_) => format!("{0}: {OPTION}::Some({0})", ident(arg.name())),
+                            None => ident(arg.name()),
                         })
                         .collect();
                     let more = (a.more.iter())

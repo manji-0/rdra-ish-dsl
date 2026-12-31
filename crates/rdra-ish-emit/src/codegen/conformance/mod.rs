@@ -362,6 +362,7 @@ pub(super) fn port(
                         clock,
                         limit: input.limit.clone(),
                         listed: input.listed.clone(),
+                        seen: input.seen.map(|r| f.rows[r].entity.clone()),
                     }),
                 }
             }

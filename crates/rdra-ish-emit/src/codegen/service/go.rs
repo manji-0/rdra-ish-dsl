@@ -515,11 +515,11 @@ impl Cx<'_> {
         ));
     }
 
-    /// The parameters of `a` that name rows and the event, `name type`.
+    /// The parameters of `a` that its caller passes, `name type`.
     pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
         (a.method.args())
             .zip(params(a.method))
-            .filter(|(arg, _)| matches!(arg, PortArg::Id(_) | PortArg::Event(_)))
+            .filter(|(arg, _)| arg.of_call())
             .map(|(_, p)| p)
             .collect()
     }
@@ -528,7 +528,7 @@ impl Cx<'_> {
     pub(super) fn value_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
         (a.method.args())
             .zip(params(a.method))
-            .filter(|(arg, _)| matches!(arg, PortArg::Input(_) | PortArg::Choice(_)))
+            .filter(|(arg, _)| !arg.of_call())
             .map(|(_, p)| p)
             .collect()
     }
@@ -587,14 +587,9 @@ impl Cx<'_> {
         for (r, row) in m.rows.iter().enumerate() {
             field(type_ident(&row.name), self.row_type(a, r).to_string());
         }
-        for (arg, p) in m.args().zip(params(m)) {
-            if let PortArg::Event(e) = arg {
-                field(type_ident(&e.name), type_of(&p).to_string());
-            }
-        }
-        for id in m.args().zip(params(m)).skip(m.rows.len()) {
-            if let (PortArg::Id(of), p) = id {
-                field(type_ident(&of.name), type_of(&p).to_string());
+        for (arg, p) in m.args().zip(params(m)).skip(m.rows.len()) {
+            if arg.of_call() {
+                field(type_ident(arg.name()), type_of(&p).to_string());
             }
         }
         for l in &a.lists {
@@ -716,6 +711,11 @@ impl Cx<'_> {
             lines.push("Each further row the values list runs in the same transaction, and a refused one rolls back the call.".to_string());
         }
         lines.extend(super::asked_docs(&values, &self.db, true).map(|l| l.replace('`', "")));
+        lines.extend(
+            super::seen_docs(a, local)
+                .iter()
+                .map(|l| l.replace('`', "")),
+        );
         lines.extend(super::batch::costs(self.domain, &self.service, a));
         out.push_str(&doc(&execute, &lines, ""));
         let db = free("db", &taken);
@@ -956,16 +956,8 @@ impl Cx<'_> {
         for (r, decl) in m.rows.iter().enumerate() {
             fields.push(format!("{}: {}", type_ident(&decl.name), at[r]));
         }
-        for (i, arg) in m.args().enumerate() {
-            match arg {
-                PortArg::Id(of) if i >= m.rows.len() => {
-                    fields.push(format!("{}: {}", type_ident(&of.name), local(&of.name)));
-                }
-                PortArg::Event(e) => {
-                    fields.push(format!("{}: {}", type_ident(&e.name), local(&e.name)));
-                }
-                _ => {}
-            }
+        for arg in m.args().skip(m.rows.len()).filter(PortArg::of_call) {
+            fields.push(format!("{}: {}", type_ident(arg.name()), local(arg.name())));
         }
         for (i, l) in a.lists.iter().enumerate() {
             fields.push(format!("{}: {}", type_ident(&l.name), list(i)));
@@ -990,7 +982,7 @@ impl Cx<'_> {
             .map(|arg| match arg {
                 CoreArg::Row(r, _) => at[*r].clone(),
                 CoreArg::Mark { name, decl } => format!("{}{{Id: {}}}", decl.name, local(name)),
-                CoreArg::Event(name) => local(name),
+                CoreArg::Called(name) => local(name),
                 CoreArg::List(l) => list(*l),
                 CoreArg::Given(name) if a.numbered_by(name).is_some() => {
                     format!("*{given}.{}", type_ident(&local(name)))

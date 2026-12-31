@@ -426,7 +426,7 @@ impl<'d> ActionPlan<'d> {
 
     /// Whether the store can give every value the model leaves open.
     pub fn all_numbered(&self) -> bool {
-        self.method.choices.is_empty() && self.numbered.len() == self.method.inputs.len()
+        self.method.choices.is_empty() && self.numbered.len() == self.values().count()
     }
 
     /// Whether its call may write, delete or mark a stored row of `e`. A row it creates is not
@@ -523,7 +523,12 @@ impl<'d> ActionPlan<'d> {
 
     /// Whether the service gives values: an input the model leaves open, or a choice.
     pub fn open(&self) -> bool {
-        !self.method.inputs.is_empty() || !self.method.choices.is_empty()
+        self.values().next().is_some() || !self.method.choices.is_empty()
+    }
+
+    /// The inputs the service gives, without the versions the caller saw.
+    fn values(&self) -> impl Iterator<Item = &'d super::ir::PortInput> {
+        self.method.inputs.iter().filter(|i| i.seen.is_none())
     }
 }
 
@@ -587,7 +592,8 @@ pub(super) enum CoreArg<'d> {
         name: &'d str,
         decl: &'d super::ir::MarkDecl,
     },
-    Event(&'d str),
+    /// The event, or the version the caller saw: an argument of the call.
+    Called(&'d str),
     /// A list of related rows, by its index in [`ActionPlan::lists`].
     List(usize),
     /// A value the service gives.
@@ -605,9 +611,11 @@ pub(super) fn core<'d>(domain: &'d DomainModel, a: &ActionPlan<'d>) -> Core<'d> 
                 .expect("a mark argument has a mark type");
             CoreArg::Mark { name, decl }
         } else if first.event_in.as_ref().is_some_and(|e| e.name == name) {
-            CoreArg::Event(name)
+            CoreArg::Called(name)
         } else if let Some(l) = a.lists.iter().position(|l| l.name == name) {
             CoreArg::List(l)
+        } else if (a.method.inputs.iter()).any(|i| i.name == name && i.seen.is_some()) {
+            CoreArg::Called(name)
         } else {
             CoreArg::Given(name)
         }
@@ -1389,12 +1397,18 @@ pub(super) fn written_to(a: &ActionPlan<'_>, input: &str) -> Vec<String> {
     out
 }
 
-/// The entity whose version the caller last saw `input` is.
-fn seen_row<'a>(a: &'a ActionPlan<'_>, input: &str) -> Option<&'a str> {
-    a.fns.iter().find_map(|f| {
-        let input = f.inputs.iter().find(|i| i.name == input)?;
-        Some(f.rows[input.seen?].entity.as_str())
-    })
+/// One line per version the caller saw, which `spelled` names: which one to pass.
+pub(super) fn seen_docs(a: &ActionPlan<'_>, spelled: fn(&str) -> String) -> Vec<String> {
+    (a.method.inputs.iter())
+        .filter_map(|i| {
+            let row = i.seen.as_ref()?;
+            Some(format!(
+                "`{}` is the version of {row} that the caller was shown: take it from the request. The version of a row read for this call always fits, so passing that one checks nothing.{}",
+                spelled(&i.name),
+                checked_by(a, &i.name)
+            ))
+        })
+        .collect()
 }
 
 /// ` Checked by <condition> (<what it says>), ...`: what refuses the call for the value of `input`,
@@ -1680,15 +1694,11 @@ fn open_sample(domain: &DomainModel, column: &Field, k: usize, fine: bool) -> St
 
 /// One line per value the service gives: the columns it is written to, or what it chooses.
 pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
-    let inputs = a.method.inputs.iter().map(|i| {
+    let inputs = a.values().map(|i| {
         let to = written_to(a, &i.name);
         let checked = checked_by(a, &i.name);
         if i.clock {
             "The current time: read the clock once per call.".to_string()
-        } else if let Some(row) = seen_row(a, &i.name) {
-            format!(
-                "The version of {row} that the caller was shown: take it from the request. The version of the row loaded here always fits, so passing that one checks nothing.{checked}"
-            )
         } else if to.is_empty() && checked.is_empty() {
             "Read by the conditions.".to_string()
         } else if to.is_empty() {
