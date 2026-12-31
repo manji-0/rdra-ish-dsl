@@ -680,9 +680,10 @@ fn within(pred: &Pred, var: VarId, n: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::diag::{Severity, StateDiag};
-    use super::super::tests::{derive_src, system_from};
+    use super::super::tests::{derive_src, findings_at, model_from, system_from, Derived};
     use super::super::types::Bounds;
     use super::Gap;
+    use std::num::NonZeroU8;
 
     const SHOP: &str = r#"
 entity Shop "Shop" {
@@ -800,7 +801,10 @@ forbidden(Order, total > 50000)
 
     /// The names of the rules that hold at the bound, with the numbers the finding gives.
     fn held(src: &str) -> Vec<(String, Gap)> {
-        let derived = derive_src(src);
+        held_in(&derive_src(src))
+    }
+
+    fn held_in(derived: &Derived) -> Vec<(String, Gap)> {
         let of = |d: &super::super::Diag| match &d.diag {
             StateDiag::HeldAtBound { name, short, .. } => {
                 assert_eq!(d.diag.severity(), Severity::Warning);
@@ -820,10 +824,10 @@ forbidden(Order, total > 50000)
                 "entity Lot \"Lot\" {{ id: Int @pk  a: Int  b: Int  c: Int }}\nusecase Add \"add\"\ncreates(Add, Lot)\nchooses(Add, Lot.a)\nchooses(Add, Lot.b)\nchooses(Add, Lot.c)\n{rule}\n"
             )
         };
-        let broken = |src: &str| {
-            let diags = derive_src(src).diags;
-            diags.iter().any(|d| d.diag.severity() == Severity::Error)
-        };
+        // `Int` 0..1 beside the constants: the states are the cube of the numbers held.
+        let bounds = Bounds::uniform(NonZeroU8::MIN, 1);
+        let derived = |src: &String| findings_at(&model_from(src), bounds.clone());
+        let broken = |d: &Derived| (d.diags.iter()).any(|d| d.diag.severity() == Severity::Error);
         for rule in [
             "forbidden(Lot, a > 500, b > a)",
             "forbidden(Lot, a > 500, b > a, c > b)",
@@ -831,11 +835,11 @@ forbidden(Order, total > 50000)
             // Broken where `a > b`.
             "required(Lot, a <= b)",
         ] {
-            assert!(broken(&lot(rule)), "{rule}");
+            assert!(broken(&derived(&lot(rule))), "{rule}");
         }
-        let none = lot("forbidden(Lot, a > 500, b > a, a > b)");
+        let none = derived(&lot("forbidden(Lot, a > 500, b > a, a > b)"));
         assert!(!broken(&none));
-        assert_eq!(held(&none), []);
+        assert_eq!(held_in(&none), []);
     }
 
     /// Three rows, or a column written again, can need more numbers than the pairs compared give.

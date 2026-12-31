@@ -370,9 +370,10 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
   although it fits the pool's room alone) or whose peak exceeds that room runs again under
   `pool.with_room(room)`, an explicit room computed from the results before it. A cone whose plan
 (`ConePlan`: its system, reduced as the caller asked, its caps and its checks, compared with `==`)
-equals an earlier cone's takes that cone's run when that run was complete, taken side by side and
-not decided from the symbolic engine's set; the run is a function of the plan, so the cone gets
-the run its own would be (twin `Twin::SharedCone`). The safety and property cones' quotients
+equals an earlier cone's takes that cone's run when that run was complete and taken side by side,
+unless the symbolic engine decided either cone while it was planned; the run is a function of the plan, so the cone gets
+the run its own would be (twin `Twin::SharedCone`). A run decided from the engine's set answers the targets it was asked
+for, and the first cone's run is asked for the targets of every cone with its plan. The safety and property cones' quotients
   are reduced one at a time in target order (`cli/src/verify/jobs.rs`), so what the quotient
   cache holds there is the same on any job count; the entity pass reduces side by side, but
   there a run's result is the one it has alone in its room in cone order, which a cache hit or
@@ -653,7 +654,9 @@ condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
 `unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
 (`targets.rs::TransitionSystem::vacuous_property`), on the symbolic engine's set where it makes
-one; under `check` and `states` a cone that stops leaves the premise undecided, and they say so; `verify` makes that run for every `stable`,
+one. A premise is met when some reachable state meets it, so a run of the first 300,000 states that meets each
+premise settles that the property is not vacuous (`premises_met_early`, twin `Twin::MetEarly`), and only a property it leaves open
+takes the run of the whole cone; under `check` and `states` a cone that stops leaves the premise undecided, and they say so; `verify` makes that run for every `stable`,
 `unchanged` and `precedes` and prints its warning only when the property holds
 (`cli/src/verify/bfs.rs::explored_properties`). It changes no verdict.
 
@@ -807,8 +810,10 @@ name is decided once more on the set closed in another order before the cone is 
 (`symbolic/decide.rs::decide`). Explicit BFS gets a cone only where it can finish it
 (`symbolic/fit.rs`): at most `symbolic::bfs_states()` states, and a store, as
 `explore::store_bytes` models it, within half the room of the command's pool. Both
-are counts, so the route is the same on every machine at the same `--memory`. A cone the cost
-guard stops runs explicitly under the caps that rule sets and the cost cap
+are counts, so the route is the same on every machine at the same `--memory`. An unreduced cone the cost guard
+stops runs explicitly up to `symbolic::try_after()` (300,000) states first, and past them the engine takes it without the guard within
+`symbolic::tried` (8,000,000 units) of work (`targets.rs::ConePlan::short_run`); one it does not decide there, and a reduced cone the cost
+guard stops, runs explicitly under the caps that rule sets and the cost cap
 (`symbolic/fit.rs::cost_cap()`, 8,000,000 states), the time term of a run whose count is
 not known (`targets.rs::guard_capped`), and stops soon after 300,000 states where the engine then counts more than those caps let a run hold (`targets.rs::TransitionSystem::run_capped`), as does one the engine left at its work budget having
 counted more states than explicit BFS can finish, or after such a run had stopped

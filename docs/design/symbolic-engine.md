@@ -675,7 +675,7 @@ case it hands the cone to explicit BFS, which then runs as today.
 | A later pass reads the run: `verify`'s entity cone whose system is a safety or property cone's (`every_check`) | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set, one that has a havoc split included: each broken check carries the engine's trace and each vacuous one the `VacuousRule` the engine read, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph: a property on the system runs on its own, on a set of its own. |
 | A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine decides it as it decides a shared cone (`TransitionSystem::decide_alone`), with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). One the cost guard stops, or one with every check broken, runs explicitly under the guard's caps, and past them the engine decides it (see [where explicit BFS can finish](#where-explicit-bfs-can-finish)). A cone that has a havoc split runs as without the engine, and the properties on its system run on their own. Under `--with-tlc`, TLC does not run such a cone, on which it would not end (a cone of 9,663,774,721 states had not ended after 240 s): a cone run that starts after the count came is not started, and one that started before is stopped once it comes (`run_cfg`). Its `tlc:` line is `not decided (not run: ...)`, which fails nothing. |
 | A reader's projection passes what the memory pool holds (`fallback=gave_up_memory`), or 2^20 rows (`ROW_CAP`) in a run with no pool (`fallback=wide`), which only the tests run: every command charges a pool | Explicit BFS. |
-| A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
+| A later cone with an equal plan (`run_cones`' twins) | It takes the first cone's run, decided from the set or not: the engine is asked for the targets of every cone with that plan at once. A cone the engine decided while it was planned (`cone_decided`) answers its own targets only, and is not shared. |
 | The partition's S runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
 
 The proof's check of its kept set on explored states (`prove/explored.rs`) reads the states
@@ -1076,6 +1076,19 @@ cap of the cost cap or `Room::most_states`, whichever is less, and a pool carved
 with half the command's room. The cost cap is the time term of such a run: the rule cannot
 tell whether explicit BFS ends it, and past 8,000,000 states the engine without the guard
 was the cheaper route on every model measured (below).
+
+**Tried on the way.** The guard compares the engine's work with what explicit BFS spent on the set
+so far. On an unreduced cone of a few million states that stops the engine within 4 ms, though it
+would win: a cone of 12,277,080 states took the engine 2.2 s, after 9.8 s of explicit BFS to the
+cost cap, and cones of 3,035,992 states took it 1.1 s where explicit BFS took 2.8 s (one job,
+2027-01-01). So an unreduced cone the guard stopped runs explicitly up to 300,000 states
+(`symbolic::TRY_AFTER`) first. A run that ends there is the cone's run. Past them the engine takes
+the cone without the guard for at most 8,000,000 units (`symbolic::TRY_WORK`), a count, so the
+route is the same on every machine; a cone it does not decide goes on as below, from the start
+(`targets.rs::ConePlan::short_run`). A reduced cone and an S skip the try. A unit cost 0.7 to 0.9 us
+on insurance-claim-ops' reduced cones, against 0.2 to 0.4 us on unreduced ones, and trying them
+took its `check` at two instances from 5.3 to 9.0 s; lowering the cost cap itself, which an S reads
+too, took it past 20 s. `RDRA_ISH_SYMBOLIC_TRY_AFTER` sets another count of states, for tests.
 
 **Counted on the way.** Once that run holds 300,000 states (`symbolic::COUNT_AFTER`), the engine
 counts the system without its guard for at most 300,000 units of work, half a second at most

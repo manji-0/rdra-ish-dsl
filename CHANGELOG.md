@@ -454,6 +454,10 @@
   unchanged, and 2 run 30 to 36% more. The verdicts do not change. The `Cone_` line of such a cone
   prints the count of the unreduced cone, a counterexample may take other steps, and the closure of
   a cone of more than 1,048,576 states is not checked.
+- `check` is faster on a model with a cone of millions of states, with the same output. The symbolic
+  engine now tries such a cone after its first 300,000 states, in place of 8,000,000, where the cone is not
+  reduced; cones that come to one system share the engine's run; and whether a temporal property can
+  apply at all is read off the first states that show it. A `check` of 8.6 s took about 3.5 s.
 - `verify` is faster on models where many states are stuck, and in the proof. It asked in every stuck
   state whether a wider bound would free it, and read every state for lemmas. It now asks once for
   the states that agree on the cells the answer reads. Over 186 models it runs a fifth fewer

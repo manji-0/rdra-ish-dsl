@@ -101,6 +101,32 @@ pub(crate) fn whole(caps: Caps) -> WorkBudget {
     WorkBudget::of_at_most(work_of(caps), WHOLE)
 }
 
+/// The states of an unreduced cone the cost guard stopped that explicit BFS runs before the
+/// engine tries the cone without the guard: about a quarter of a second's.
+const TRY_AFTER: usize = 300_000;
+
+/// The work the engine may spend on that try. A unit took 0.2 to 0.4 us on the unreduced cones
+/// measured (2027-01-01), so a try that decides nothing costs a few seconds at the most, and
+/// the cone then runs explicitly as before.
+const TRY_WORK: u64 = 8_000_000;
+
+/// `TRY_AFTER`, or the count `RDRA_ISH_SYMBOLIC_TRY_AFTER` names: a test sends a small run past
+/// it.
+pub(crate) fn try_after() -> usize {
+    static AT: OnceLock<usize> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_TRY_AFTER")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(TRY_AFTER)
+    })
+}
+
+/// `TRY_WORK`, or the work budget of a cone under `caps` when it is less.
+pub(crate) fn tried(caps: Caps) -> WorkBudget {
+    WorkBudget::of_at_most(work_of(caps), TRY_WORK)
+}
+
 /// The work budget `caps` set, or the units `RDRA_ISH_SYMBOLIC_WORK` names: a test stops a
 /// run at a small budget.
 fn set_work(caps: Caps) -> Option<u128> {

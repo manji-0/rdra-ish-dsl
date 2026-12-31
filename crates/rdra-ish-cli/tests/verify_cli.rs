@@ -3136,6 +3136,71 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
     );
 }
 
+/// `check` of `model` at two instances and one job, with `vars` set: the exit code and stdout,
+/// and the symbolic engine's lines, in the order the cones ran.
+fn check_on_engine(model: &str, vars: &[(&str, &str)]) -> (Option<i32>, String, Vec<String>) {
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(repo())
+        .env_remove("RDRA_ISH_SYMBOLIC")
+        .env_remove("RDRA_ISH_SHADOW_STATS")
+        .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+        .env("RDRA_JOBS", "1")
+        .envs(vars.iter().copied())
+        .args(["check", "--instance-count", "2", model])
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        engine_lines(&stderr),
+    )
+}
+
+/// An unreduced cone the cost guard stops runs explicitly up to `symbolic::TRY_AFTER` states, and
+/// past them the engine tries it without the guard before explicit BFS goes on. At 1,000 states
+/// (`RDRA_ISH_SYMBOLIC_TRY_AFTER`) a cone of 1,744 in samples/patterns/approval takes that route;
+/// by default it ends as an explicit run. Each prints what the engine-off run prints.
+#[test]
+fn the_symbolic_engine_tries_an_unreduced_cone_past_its_first_states() {
+    let run = |vars: &[_]| check_on_engine("samples/patterns/approval", vars);
+    let off = run(&[("RDRA_ISH_SYMBOLIC", "0")]);
+    let within = run(&[]);
+    let past = run(&[("RDRA_ISH_SYMBOLIC_TRY_AFTER", "1000")]);
+    for (name, got) in [("default", &within), ("1000", &past)] {
+        assert_eq!((got.0, &got.1), (off.0, &off.1), "{name}");
+    }
+    let tried = |lines: &[String]| {
+        (lines.iter())
+            .filter(|l| {
+                l.starts_with("symbolic: decided count=1744 ")
+                    && l.contains(" reduced=false guard=off ")
+            })
+            .count()
+    };
+    assert_eq!(tried(&within.2), 0, "{:?}", within.2);
+    assert!(tried(&past.2) > 0, "{:?}", past.2);
+}
+
+/// Cones that come to one system take one run of the engine, which answers the targets of each:
+/// safety_at_most_bound has six cones to decide and two of them are one system.
+#[test]
+fn equal_cones_share_a_run_decided_from_the_engines_set() {
+    let run = |vars: &[_]| {
+        check_on_engine(
+            "crates/rdra-ish-cli/tests/engine_corpus/safety_at_most_bound.rdra",
+            vars,
+        )
+    };
+    let off = run(&[("RDRA_ISH_SYMBOLIC", "0")]);
+    let on = run(&[]);
+    assert_eq!((on.0, &on.1), (off.0, &off.1));
+    let decided = (on.2.iter())
+        .filter(|l| l.starts_with("symbolic: decided "))
+        .count();
+    assert_eq!(decided, 5, "{:?}", on.2);
+}
+
 /// A safety cone the safety pass runs alone takes the same rule as a cone the entity pass
 /// runs. microblog-oidc's sign-in, sign-out and posts use cases leave
 /// `Cone_AfterAssert_PublishPost_2`, a reduced cone of 1,864 states that the cost guard stops,

@@ -31,7 +31,8 @@
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
 //! | an S the engine gave up on for another quotient key before it learned the set (`QuotientCache::unlearned`) | the engine's attempt on the S again |
 //! | the first order's rounds, not run again after the search for an order when they gave up (`in_turns`, `symbolic/learn.rs`) | the same rounds, counted as `first_rounds` |
-//! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
+//! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone`; a run decided from the engine's set is held to explicit BFS for the targets of every cone that takes it, by the engine's own twin |
+//! | the premises of a temporal property met among the first states of its cone (`premises_met_early` in `targets.rs`) | the whole cone's explicit run, on which the property is not vacuous, counted as `met_early` |
 //! | a cone's run answered by what the engine decided of the cone to choose it unreduced (`ConePlan::run` in `targets.rs`, `cone_decided` in `reduce/whole.rs`) | the engine's run of the cone's own plan, without a pool: the same count, violations and findings, counted as `decided_cone` |
 //! | a safety cone's run answered the same way (`SafetyDecided::run` in `targets.rs`) | the engine's run of the cone, without a pool: the same count, violations and vacuity, counted as `kept_safety` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
@@ -128,6 +129,7 @@ pub(crate) enum Twin {
     BackwardAdjacency,
     Writes,
     SharedCone,
+    MetEarly,
     DecidedCone,
     KeptSafety,
     ReductionRuns,
@@ -200,7 +202,7 @@ pub(crate) enum Twin {
     KeptFaults,
 }
 
-const TWINS: [(Twin, &str); 83] = [
+const TWINS: [(Twin, &str); 84] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -232,6 +234,7 @@ const TWINS: [(Twin, &str); 83] = [
     (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
     (Twin::SharedCone, "shared_cone"),
+    (Twin::MetEarly, "met_early"),
     (Twin::DecidedCone, "decided_cone"),
     (Twin::KeptSafety, "kept_safety"),
     (Twin::ReductionRuns, "reduction_runs"),

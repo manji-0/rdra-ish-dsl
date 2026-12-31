@@ -179,6 +179,17 @@ pub(super) fn derive_scoped(model: &SemanticModel, bounds: Bounds, scope: &Scope
     }
 }
 
+/// What `check` finds at `bounds`: `derive_scoped` without the rows of the views.
+pub(super) fn findings_at(model: &SemanticModel, bounds: Bounds) -> Derived {
+    let caps = Caps::for_instances(1);
+    let (report, _) =
+        super::derive_states_built(model, &Scope::ALL, bounds, caps, super::Rows::Unread);
+    Derived {
+        views: report.views,
+        diags: report.diags,
+    }
+}
+
 /// What `states` derives: `Bounds::STATES`, each view and verdict on its own cone.
 pub(super) fn derive(model: &SemanticModel) -> Derived {
     let report = super::derive_states(model, &Scope::ALL, Caps::for_instances(1));

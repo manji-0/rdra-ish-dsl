@@ -845,7 +845,14 @@ fn a_step_is_every_combination_its_guards_admit() {
         "classes_guarded_choice",
         "safety_column_sums",
     ];
-    let mut systems = vec![build(PINNED)];
+    // Without the copied column, which `classes_copied_column` has: every combination of the five
+    // columns is a million, and of the other four 65,536.
+    let few = PINNED
+        .replace("  shown: Int\n", "")
+        .replace("sets(Fill, Box.shown == Box.gross)\n", "")
+        .replace("forbidden(Box, Box.shown < Box.net)\n", "");
+    assert!(!few.contains("shown"));
+    let mut systems = vec![build(&few)];
     systems.extend(corpus.map(crate::lifecycle::tests::corpus_case));
     let mut dropped = 0;
     for ts in &systems {

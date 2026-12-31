@@ -42,6 +42,10 @@ struct ConePlan {
     checks: Checks,
 }
 
+/// The states read for the premises of a temporal property before its whole cone is explored
+/// (`TransitionSystem::premises_met_early`): about a tenth of a second of explicit BFS.
+const EARLY: usize = 300_000;
+
 /// A cone's run, and what the symbolic engine read of it when it decided it from its set.
 struct Explored {
     run: ComponentRun,
@@ -61,8 +65,10 @@ impl ConePlan {
     /// stats or `shadow`, when the engine left the cone alone (`symbolic::beside`), which
     /// changes nothing the run gives.
     ///
-    /// A cone the engine's cost guard stopped runs explicitly under `guard_capped`, which
-    /// stops it where explicit BFS cannot finish it (`symbolic::Room`). A run that ends
+    /// An unreduced cone the engine's cost guard stopped runs explicitly up to
+    /// `symbolic::TRY_AFTER` states, and past them the engine tries it without the guard, within
+    /// `symbolic::TRY_WORK` (`short_run`). One it does not decide there, and a reduced one,
+    /// runs explicitly under `guard_capped`, which stops it where explicit BFS cannot finish it (`symbolic::Room`). A run that ends
     /// there, or stops for any other reason, is the cone's run. A run the caps stop is
     /// dropped, and the engine decides the cone again without the guard, as one explicit BFS
     /// cannot finish; when it cannot, the cone runs explicitly under its own caps, but for one
@@ -101,6 +107,20 @@ impl ConePlan {
         // A run under `guard_capped` stopped there.
         let mut tried = false;
         if matches!(got, Err(left) if left.why.cost()) {
+            match self.short_run() {
+                Short::Ended(run) => {
+                    return Explored {
+                        run: *run,
+                        set: None,
+                    }
+                }
+                Short::Past => {
+                    if let Ok(decided) = decide(&self, Engine::Tried) {
+                        return self.on_set(decided);
+                    }
+                }
+                Short::Skipped => {}
+            }
             let run = |caps| (self.system.clone()).run_checking(caps, self.checks.clone());
             let Capped { run, past, .. } = self.system.run_capped(self.caps, run);
             let memory = !past && met_memory_limit(&run);
@@ -137,6 +157,10 @@ impl ConePlan {
         let (sys, caps, checks) = (&self.system, self.caps, &self.checks);
         match engine {
             Engine::Guarded => super::symbolic::decide(whole, sys, caps, checks, targets, true),
+            Engine::Tried => {
+                let caps = caps.with_work(Some(super::symbolic::tried(caps)));
+                super::symbolic::decide(whole, sys, caps, checks, targets, false)
+            }
             Engine::Unguarded => super::symbolic::decide(whole, sys, caps, checks, targets, false),
             Engine::MemoryLimit => {
                 super::symbolic::decide_at_memory_limit(whole, sys, caps, checks, targets)
@@ -173,6 +197,26 @@ impl ConePlan {
         }
     }
 
+    /// The explicit run of an unreduced cone up to `symbolic::TRY_AFTER` states, once the
+    /// engine's cost guard stopped it. The guard compares the engine with what explicit BFS
+    /// spent on the set so far, so it stops a cone the engine would win on later. A reduced
+    /// cone goes on as `guard_capped` says: a unit of the engine's work costs several times
+    /// as much there, and explicit BFS most often wins.
+    fn short_run(&self) -> Short {
+        let most = super::symbolic::try_after();
+        let mut capped = guard_capped(&self.system, self.caps);
+        if self.system.reduction().is_some() || capped.states <= most {
+            return Short::Skipped;
+        }
+        capped.states = most;
+        let run = (self.system.clone()).run_checking(capped, self.checks.clone());
+        match stopped_at(&run) {
+            Some(UndecidedWhy::StateCap(_)) => Short::Past,
+            Some(UndecidedWhy::MemoryCap(..)) => Short::Skipped,
+            _ => Short::Ended(Box::new(run)),
+        }
+    }
+
     fn explicit(&self, engine: EngineStop) -> ComponentRun {
         (self.system.clone()).run_after_engine(self.caps, self.checks.clone(), engine)
     }
@@ -191,12 +235,16 @@ impl TransitionSystem {
             checks: Checks::none(),
         };
         plan.route(|plan, engine| {
-            let how = match engine {
-                Engine::Guarded => How::Guarded,
-                Engine::Unguarded => How::Unguarded,
-                Engine::MemoryLimit => How::MemoryLimit,
+            let (how, caps) = match engine {
+                Engine::Guarded => (How::Guarded, plan.caps),
+                Engine::Tried => {
+                    let work = super::symbolic::tried(plan.caps);
+                    (How::Unguarded, plan.caps.with_work(Some(work)))
+                }
+                Engine::Unguarded => (How::Unguarded, plan.caps),
+                Engine::MemoryLimit => (How::MemoryLimit, plan.caps),
             };
-            decide_property(&plan.system, i, plan.caps, how)
+            decide_property(&plan.system, i, caps, how)
         })
         .run
     }
@@ -265,11 +313,25 @@ impl TransitionSystem {
     }
 }
 
+/// What a cone's explicit run of few states came to (`ConePlan::short_run`).
+enum Short {
+    /// The run ended, or stopped for a reason of its own: it is the cone's run.
+    Ended(Box<ComponentRun>),
+    /// The cone has more states.
+    Past,
+    /// No such run was made, or it met the memory limit: the cone goes on as `guard_capped`
+    /// says.
+    Skipped,
+}
+
 /// How `ConePlan::decide` runs the engine.
 #[derive(Clone, Copy)]
 enum Engine {
     /// Under its cost guard.
     Guarded,
+    /// Without it, within `symbolic::tried` work: a cone past `symbolic::TRY_AFTER` states,
+    /// which explicit BFS may still finish.
+    Tried,
     /// Without it, as a cone explicit BFS cannot finish: its run under `guard_capped`
     /// stopped there.
     Unguarded,
@@ -589,6 +651,28 @@ fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
         fresh.complete,
     );
     crate::shadow::compared(crate::shadow::Twin::SharedCone);
+}
+
+/// The twin of a property's premises met among the first states of its cone `system`
+/// (`premises_met_early`): the whole cone's run finds it not vacuous either.
+#[cfg(feature = "shadow")]
+fn shadow_met_early(whole: &TransitionSystem, system: &TransitionSystem, i: usize, caps: Caps) {
+    const SHADOW_CAP: usize = 1_000_000;
+    let caps = Caps {
+        memory: None,
+        ..caps.without_views()
+    };
+    let run = (system.clone()).run(caps.with_states(caps.states.min(SHADOW_CAP)));
+    if !run.complete {
+        crate::shadow::skipped(crate::shadow::Twin::MetEarly, crate::shadow::Skip::OverCap);
+        return;
+    }
+    assert!(
+        whole.property_vacuity(i, &run).is_none(),
+        "shadow: vacuous_property: `{}` is vacuous on its cone, though an early state met its premises",
+        whole.properties[i].name
+    );
+    crate::shadow::compared(crate::shadow::Twin::MetEarly);
 }
 
 /// The twin of an answer a cone kept from its planning (`ConePlan::run`): the engine's run of
@@ -998,18 +1082,29 @@ impl TransitionSystem {
         // Distinct cones can reduce to one system (#296): such a cone is explored once. One
         // the engine decided while it was planned has its answer, for its own targets.
         let twins: Vec<Option<usize>> = (0..planned.len())
-            .map(|i| (0..i).find(|&j| planned[i].3.is_none() && planned[j].2 == planned[i].2))
+            .map(|i| {
+                let open = |k: usize| planned[k].3.is_none();
+                (0..i).find(|&j| open(i) && open(j) && planned[j].2 == planned[i].2)
+            })
             .collect();
+        // By cone: the targets its run answers, its own and those of the cones that take it: a
+        // run decided from the symbolic engine's set answers the targets it was asked alone.
+        let mut asked: Vec<Vec<Target>> = planned.iter().map(|p| p.1.clone()).collect();
+        for (i, first) in twins.iter().enumerate() {
+            if let &Some(first) = first {
+                asked[first].extend(&planned[i].1);
+            }
+        }
         // The cones with a plan of their own run side by side; the runs come back in cone
         // order, and each is what it is alone.
         let ran = in_parallel(
-            planned.into_iter().zip(twins).collect(),
+            planned.into_iter().zip(twins).zip(asked).collect(),
             jobs(),
-            |((cone, shared, plan, decided, planning), twin)| {
+            |(((cone, shared, plan, decided, planning), twin), asked)| {
                 let ran = match twin {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
-                        let (explored, seen) = watch(|| plan.run(self, &shared, decided));
+                        let (explored, seen) = watch(|| plan.run(self, &asked, decided));
                         let crowded = planning.crowded || seen.crowded;
                         let run = (!crowded).then(|| (Arc::new(explored.run), explored.set));
                         Ran::Own(run, seen)
@@ -1034,6 +1129,9 @@ impl TransitionSystem {
         let mut took: Vec<Option<u64>> = Vec::with_capacity(ran.len());
         // By cone: the findings of a released cone, read before its release.
         let mut reads: Reads = HashMap::new();
+        // By cone whose run came from the engine's set: what it read, for the cones that take
+        // the run.
+        let mut sets: Reads = HashMap::new();
         let mut ran = VecDeque::from(ran);
         while let Some((cone, shared, own_ran, planning)) = ran.pop_front() {
             // The run side by side, and the most bytes planning and running it took.
@@ -1041,21 +1139,22 @@ impl TransitionSystem {
                 Ran::Own(run, seen) => (run, planning.peak.max(seen.peak), Some(seen.peak)),
                 // The first cone's run is the run of this cone's system, caps and checks,
                 // when it is the one side by side and complete: a run that stopped may have
-                // been released, and is not one to share. A run decided from the symbolic
-                // engine's set read the first cone's targets alone, so it is not shared.
+                // been released, and is not one to share. One decided from the symbolic
+                // engine's set read this cone's targets too (`asked`).
                 Ran::Twin(first, _plan) => {
                     let run = (took[first].filter(|_| !planning.crowded))
                         .filter(|_| cones[first].run.complete)
-                        .filter(|_| !cones[first].run.decided_from_set())
                         .map(|peak| (Arc::clone(&cones[first].run), peak));
+                    // The engine's own twin held a run decided from its set to explicit BFS.
                     #[cfg(feature = "shadow")]
-                    if let Some((run, _)) = &run {
+                    if let Some((run, _)) = run.as_ref().filter(|(r, _)| !r.decided_from_set()) {
                         shadow_shared_cone(&_plan, run);
                     }
                     let peak = run
                         .as_ref()
                         .map_or(planning.peak, |r| planning.peak.max(r.1));
-                    (run.map(|r| (r.0, None)), peak, None)
+                    let set = || sets.get(&first).cloned().map(|reads| FromSet { reads });
+                    (run.map(|r| (r.0, set())), peak, None)
                 }
             };
             let explore = |caps: Caps| {
@@ -1093,6 +1192,12 @@ impl TransitionSystem {
             if let Some(set) = set {
                 // The trace of a deadlock the engine found, as `read_entity` annotates one.
                 let mut read = set.reads;
+                if ran
+                    .iter()
+                    .any(|r| matches!(r.2, Ran::Twin(first, _) if first == cones.len()))
+                {
+                    sets.insert(cones.len(), read.clone());
+                }
                 for (_, r) in &mut read {
                     for d in &mut r.findings.deadlocks {
                         if let Progress::Stuck { diag, .. } = &mut d.progress {
@@ -1851,6 +1956,11 @@ impl TransitionSystem {
         let name = &self.properties[i].name;
         let (system, _) = self.cone_on_classes(&cone, caps.class_cut);
         let local = (system.properties.iter()).position(|p| p.name == *name);
+        if local.is_some_and(|at| system.premises_met_early(at, caps)) {
+            #[cfg(feature = "shadow")]
+            shadow_met_early(self, &system, i, caps);
+            return Ok(None);
+        }
         let run = system.run_live(caps.without_views());
         let stopped = run.explicit().filter(|run| !run.complete);
         if let Some(why) = stopped.and_then(undecided_at) {
@@ -1864,22 +1974,38 @@ impl TransitionSystem {
         Ok(run.property_vacuity(self, i, local))
     }
 
+    /// Whether the first `EARLY` states explicit BFS reaches meet each premise of property `i`:
+    /// it is then not vacuous, whatever the states after them hold.
+    fn premises_met_early(&self, i: usize, caps: Caps) -> bool {
+        let caps = caps.without_views();
+        let caps = caps.with_states(caps.states.min(EARLY));
+        let run = self.clone().run_checking(caps, Checks::none());
+        matches!(self.unmet_among(&self.properties[i], &run), Ok(None))
+    }
+
     /// The premise of `p`, a property of this system, that no state of `run`, its run, meets;
     /// `None` when each is met, or when the run stopped first.
     pub(super) fn unmet_on_run(&self, p: &Property, run: &impl StoredRun) -> Option<UnmetPremise> {
         if !run.whole() {
             return None;
         }
-        let met = |pred: &Pred| {
-            let absent = Pred::Not(Box::new(pred.clone()));
-            (run.stored().iter())
-                .any(|s| self.find_violation(&p.binders, &absent, &s, &[]).is_some())
-        };
-        let unmet = self.unmet_of_property(p, |pred| Ok::<_, std::convert::Infallible>(met(pred)));
-        match unmet {
+        match self.unmet_among(p, run) {
             Ok(unmet) => unmet,
             Err(never) => match never {},
         }
+    }
+
+    /// The premise of `p`, a property of this system, that no state stored in `run` meets.
+    fn unmet_among(
+        &self,
+        p: &Property,
+        run: &impl StoredRun,
+    ) -> Result<Option<UnmetPremise>, std::convert::Infallible> {
+        self.unmet_of_property(p, |pred| {
+            let absent = Pred::Not(Box::new(pred.clone()));
+            Ok((run.stored().iter())
+                .any(|s| self.find_violation(&p.binders, &absent, &s, &[]).is_some()))
+        })
     }
 
     /// The premise of `p`, a property of this system, that no reachable state meets. `met` says
