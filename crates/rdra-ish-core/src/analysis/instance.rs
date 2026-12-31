@@ -764,6 +764,9 @@ fn ast_column_to_model(
             }
         }
     }
+    if mc.is_version && mc.default_val.is_none() {
+        mc.default_val = Some("1".to_string());
+    }
     match type_detail(&mc.col_type, &col.type_args) {
         Ok(detail) => mc.detail = detail,
         Err(hint) => push_error(
@@ -852,7 +855,6 @@ fn broken_by_default(column: &ModelColumn) -> Option<(String, String)> {
                 let format = column.format.filter(|format| !format.takes(value))?;
                 Some((value.to_string(), format.words().to_string()))
             }),
-        None if column.is_version => number("1".to_string(), &Number::from(1)),
         None => None,
     }
 }
@@ -926,7 +928,7 @@ fn row_estimate(inst: &InstanceDecl, ctx: DiagCtxt, diags: &mut Vec<Diagnostic>)
     parsed
 }
 
-/// One `@version` column per entity: an update checks and advances one version.
+/// One `@version` column per entity: an update advances one version.
 fn report_version_columns(
     inst: &InstanceDecl,
     entity: &Entity,

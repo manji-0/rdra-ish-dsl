@@ -592,8 +592,8 @@ fn case(
     })
 }
 
-/// Opens the columns that the update of a row changes by itself, `@on_update(..)` and `@version`,
-/// in the rows the call names: the functions leave them to the service or its database.
+/// Opens the columns that the update of a row changes by itself, `@on_update(..)`, in the rows
+/// the call names: the functions leave them to the service or its database.
 fn renewed(
     model: &SemanticModel,
     machine: &Machine<'_>,
@@ -608,7 +608,7 @@ fn renewed(
         let entity = model.entities.iter().find(|(_, e)| e.id == *named);
         let renews = |wire: &str| {
             let of = entity.and_then(|(_, e)| e.columns.iter().find(|c| c.name == wire));
-            of.is_some_and(|c| c.on_update.is_some() || c.is_version)
+            of.is_some_and(|c| c.on_update.is_some())
         };
         for (i, text) in rows[at].texts.iter_mut().enumerate() {
             let from = computed::sources(columns, i);

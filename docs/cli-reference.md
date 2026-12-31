@@ -1379,7 +1379,7 @@ The answer has to be:
 | It has no caller, and the API has an `auth` other than `none` | 401 or 403 | Unchanged |
 | The DTO, or a parameter of the path, refuses a value | 400 | Unchanged |
 | The model refuses it | The one of [the refusal](./codegen.md#the-dtos-of-an-api): 404, 409 or 422 | Unchanged |
-| The model runs it | 200 to 299 | The model's. A column that the service fills itself, such as an id or a total, is compared by null or not null alone, and one with `@on_update` or `@version` not at all |
+| The model runs it | 200 to 299 | The model's. A column that the service fills itself, such as an id or a total, is compared by null or not null alone, and one with `@on_update` not at all |
 
 A condition or a `@range` on a value the service picks itself, such as a total that has to be within the credit of the account,
 has no answer in the model. Such a call may run, or be refused for that condition with the rows unchanged. The run counts the

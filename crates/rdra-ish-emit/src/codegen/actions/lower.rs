@@ -6,7 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
-use rdra_ish_core::model::{ColumnChoice, LinkKind};
+use rdra_ish_core::model::{ColumnChoice, LinkKind, SetValue};
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::pred::Given;
@@ -945,6 +945,7 @@ impl ActionCx<'_> {
             }
         }
         self.untracked_choices(&mut writes, &mut choices);
+        self.untracked_versions(&mut writes);
         for (cell, line) in untracked_dates(self.model, ts, self.action) {
             writes.insert(cell, Write::Date(vec![line]));
         }
@@ -1078,6 +1079,43 @@ impl ActionCx<'_> {
                     Write::Input
                 }
             });
+        }
+    }
+
+    /// The start of a `@version` column no rule reads, and the 1 that each update adds to it: the
+    /// system has no var for it. Nothing bounds the number, so it has no ceiling.
+    fn untracked_versions(&self, writes: &mut BTreeMap<(usize, String), Write>) {
+        for (p, param) in self.action.params.iter().enumerate() {
+            if param.role != ParamRole::New {
+                continue;
+            }
+            let entity = &self.model.entities[self.ts.entity(param.entity).key];
+            for column in entity.columns.iter().filter(|c| c.is_version) {
+                let start = column.default_val.as_deref().map(str::parse::<i64>);
+                if let Some(Ok(n)) = start {
+                    let entry = writes.entry((p, column.name.clone()));
+                    entry.or_insert(Write::Lit(Lit::Int(n)));
+                }
+            }
+        }
+        for ce in &self.model.column_effects {
+            let SetValue::Add(k) = ce.value else {
+                continue;
+            };
+            let columns = &self.model.entities[ce.entity].columns;
+            let version = columns.iter().any(|c| c.is_version && c.name == ce.column);
+            if !version || self.model.use_cases[ce.origin].id != self.usecase {
+                continue;
+            }
+            let written = (self.action.params.iter().enumerate()).position(|(p, param)| {
+                self.ts.entity(param.entity).key == ce.entity
+                    && param.role.is_written()
+                    && !self.action.continues(p)
+            });
+            if let Some(p) = written {
+                let entry = writes.entry((p, ce.column.clone()));
+                entry.or_insert(Write::Add(k));
+            }
         }
     }
 

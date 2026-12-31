@@ -4,9 +4,10 @@ use crate::analysis_diag::{push_error, push_error_cmp};
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::DiagCtxt;
 use crate::model::{
-    ColumnType, DerivedExpr, Duration, EffectValue, EntityKey, ModelColumn, Number,
+    ColumnEffect, ColumnType, DerivedExpr, Duration, EffectValue, EntityKey, ModelColumn, Number,
     QualifiedModelColumnRef, SemanticModel, SetValue, TimeBase, Variation, VariationKey,
 };
+use crate::tx::{infer_usecase_transactions, UcWrite, WriteKind};
 use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand, QualifiedColumnRef};
 use slotmap::SlotMap;
 
@@ -483,6 +484,47 @@ pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnosti
             None => Diagnostic::error(err),
         });
     }
+}
+
+/// Each use case that updates a row of an entity with a `@version` column adds 1 to it, as
+/// `sets(UC, E.version == E.version + 1)` does, unless a line of the use case gives the column
+/// a value itself.
+pub(super) fn advance_versions(model: &mut SemanticModel) {
+    let mut advanced = Vec::new();
+    for tx in infer_usecase_transactions(model) {
+        let writes: Vec<&UcWrite> = tx.writes().collect();
+        for e in writes.iter().map(|w| w.entity) {
+            // A row the use case creates starts at the default, and one it deletes is gone.
+            if (writes.iter()).any(|w| w.entity == e && w.kind != WriteKind::Updates) {
+                continue;
+            }
+            let Some(version) = model.entities[e].columns.iter().find(|c| c.is_version) else {
+                continue;
+            };
+            let gives = |uc, entity, column: &str| {
+                (uc, entity, column) == (tx.usecase, e, version.name.as_str())
+            };
+            let given = (model.column_effects.iter())
+                .any(|ce| gives(ce.origin, ce.entity, &ce.column))
+                || (model.column_choices.iter()).any(|c| gives(c.origin, c.entity, &c.column));
+            let added = (tx.usecase, e, version.name.clone());
+            if !given && !advanced.contains(&added) {
+                advanced.push(added);
+            }
+        }
+    }
+    let lines = advanced
+        .into_iter()
+        .map(|(origin, entity, column)| ColumnEffect {
+            origin,
+            entity,
+            column,
+            value: SetValue::Add(1),
+            by: Vec::new(),
+            guard: None,
+            site: None,
+        });
+    model.column_effects.extend(lines);
 }
 
 /// `sets(UC, E.col == 0)` on a column whose `@range` leaves the number out is

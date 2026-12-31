@@ -459,13 +459,7 @@ impl<'m> Script<'m> {
     fn computed(&self, column: &ModelColumn) -> (Option<String>, Option<String>) {
         let pg = self.dialect == Dialect::Postgres;
         if column.is_version {
-            // Optimistic locking: `UPDATE ... SET v = v + 1 WHERE id = ? AND v = ?`.
-            let note = "version: each update checks it and adds 1".to_string();
-            let clause = column
-                .default_val
-                .is_none()
-                .then(|| "DEFAULT 1".to_string());
-            return (clause, Some(note));
+            return (None, Some("version: each update adds 1".to_string()));
         }
         let mut note = column
             .on_update

@@ -3490,3 +3490,49 @@ relate(Bag, Cart, N:1).key(cart_id).optional().on_delete(cascade)"#;
     let leave = "usecase U \"U\"\ndeletes(U, Cart)\nunlinks(U, Bag, Cart)";
     assert_eq!(commit(cascade, leave), ["Bag", "Cart"]);
 }
+
+/// Each update adds 1 to a `@version` column that starts at 1, with no input for it and no
+/// ceiling. The lifecycle holds the column only where a rule reads it.
+#[test]
+fn each_update_adds_one_to_the_version() {
+    use super::ir::{Assigned, Lit, OutKind};
+    let model = r#"
+entity Doc "D" { id: Int @pk  title: String  version: Int @version }
+usecase Write "w"
+usecase Rename "r"
+creates(Write, Doc)
+updates(Rename, Doc)
+chooses(Rename, Doc.title)
+"#;
+    let version = |domain: &DomainModel, usecase: &str| {
+        let f = domain.fns.iter().find(|f| f.usecase == usecase).unwrap();
+        assert!(f.inputs.iter().all(|i| !i.name.contains("version")));
+        let OutKind::Row { fields, .. } = &f.outputs[0].kind else {
+            panic!("a row is written");
+        };
+        let of = fields.iter().find(|(f, _)| f.wire == "version").unwrap();
+        (of.1.clone(), f.conditions.len())
+    };
+    let domain = functions_of(model);
+    let (start, _) = version(&domain, "Write");
+    assert!(
+        matches!(
+            start,
+            Assigned::Lit {
+                lit: Lit::Int(1),
+                ..
+            }
+        ),
+        "{start:?}"
+    );
+    let (next, conditions) = version(&domain, "Rename");
+    assert!(matches!(next, Assigned::Sum { k: 1, .. }), "{next:?}");
+    assert_eq!(conditions, 0);
+    let read = format!("{model}property P \"p\" unchanged(Doc.version)\n");
+    let (next, conditions) = version(&functions_of(&read), "Rename");
+    assert!(matches!(next, Assigned::Sum { k: 1, .. }), "{next:?}");
+    assert_eq!(
+        conditions, 1,
+        "a number the lifecycle holds stays within what it explored"
+    );
+}

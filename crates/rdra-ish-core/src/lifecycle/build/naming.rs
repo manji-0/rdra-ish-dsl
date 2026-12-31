@@ -40,6 +40,12 @@ impl SemanticModel {
     }
 }
 
+/// Whether `ce` writes a `@version` column.
+fn is_version(model: &SemanticModel, ce: &ColumnEffect) -> bool {
+    let columns = &model.entities[ce.entity].columns;
+    (columns.iter()).any(|c| c.is_version && c.name == ce.column)
+}
+
 impl Named {
     /// The marks of the lengths of time that move a date which something reads as a date; `None`
     /// where none does. The other dates have no value in the lifecycle, so their lengths do not
@@ -68,6 +74,8 @@ impl Named {
                         n.typed(model, source.entity, &source.column);
                     }
                 }
+                // Each update advances the version, which no other step sees: read below.
+                SetValue::Add(_) if is_version(model, ce) => {}
                 SetValue::Add(_) => n.typed(model, ce.entity, &ce.column),
                 // A date from the clock names no number: a column that rules only compare with
                 // `null` stays null or present, and needs no clock. One that is never null has
@@ -176,6 +184,15 @@ impl Named {
                 for col in columns {
                     n.name(col.entity, &col.column);
                 }
+            }
+        }
+        for ce in model
+            .column_effects
+            .iter()
+            .filter(|ce| is_version(model, ce))
+        {
+            if n.any.contains(&(ce.entity, ce.column.clone())) {
+                n.typed(model, ce.entity, &ce.column);
             }
         }
         // A read of a `@derived` column reads the columns of its expression, which may name

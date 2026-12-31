@@ -639,7 +639,11 @@ fn table_names_the_entity_and_version_is_one_int_column() {
     assert!(errors.is_empty(), "{errors:?}");
     let e = model.entities.values().next().unwrap();
     assert_eq!(e.table_name(), "es");
-    assert!(e.columns.iter().any(|c| c.name == "v" && c.is_version));
+    let version = e.columns.iter().find(|c| c.is_version).unwrap();
+    assert_eq!(
+        (version.name.as_str(), version.default_val.as_deref()),
+        ("v", Some("1"))
+    );
     for (cols, want) in [
         ("v: String @version", "needs an `Int` column"),
         (
@@ -652,4 +656,35 @@ fn table_names_the_entity_and_version_is_one_int_column() {
         assert_eq!(errors.len(), 1, "{cols}: {errors:?}");
         assert!(errors[0].contains(want), "{cols}: {errors:?}");
     }
+}
+
+/// Each use case that updates the row adds 1 to its version, once, whatever line updates it. One
+/// that creates or deletes the row, or gives the column a value of its own, does not.
+#[test]
+fn each_update_advances_the_version() {
+    let (model, _) = model_errors(
+        r#"
+entity E "E" { id: Int @pk  st: Enum(a, b) @default(a)  title: String  v: Int @version }
+usecase Make "make"
+usecase Touch "touch"
+usecase Name "name"
+usecase Move "move"
+usecase Drop "drop"
+usecase Restore "restore"
+creates(Make, E)
+updates(Touch, E)
+updates(Name, E)
+chooses(Name, E.title)
+transitions(Move, E.st, a -> b)
+deletes(Drop, E)
+updates(Restore, E)
+sets(Restore, E.v == 1)
+"#,
+    );
+    let mut added: Vec<_> = (model.column_effects.iter())
+        .filter(|ce| ce.value == SetValue::Add(1))
+        .map(|ce| (model.use_cases[ce.origin].id.as_str(), ce.column.as_str()))
+        .collect();
+    added.sort_unstable();
+    assert_eq!(added, [("Move", "v"), ("Name", "v"), ("Touch", "v")]);
 }

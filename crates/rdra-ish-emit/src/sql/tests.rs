@@ -414,7 +414,7 @@ fn physical_names_references_and_version_reach_the_schema() {
         "CREATE TABLE \"order_lines\" (",
         "  \"product_sku\" VARCHAR(32) NOT NULL,",
         "ALTER TABLE \"order_lines\" ADD CONSTRAINT \"order_lines_product_sku_fkey\" FOREIGN KEY (\"product_sku\") REFERENCES \"products\" (\"sku\");",
-        "  \"version\" BIGINT NOT NULL DEFAULT 1 /* version: each update checks it and adds 1 */,",
+        "  \"version\" BIGINT NOT NULL DEFAULT 1 /* version: each update adds 1 */,",
     ] {
         assert!(out.contains(line), "missing {line}\n{out}");
     }

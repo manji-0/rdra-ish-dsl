@@ -259,7 +259,7 @@ fn column_note(column: &ModelColumn) -> String {
         notes.push(format!("on update: {}", f.as_str()));
     }
     if column.is_version {
-        notes.push("version: each update checks it and adds 1".to_string());
+        notes.push("version: each update adds 1".to_string());
     }
     notes.join("; ")
 }
