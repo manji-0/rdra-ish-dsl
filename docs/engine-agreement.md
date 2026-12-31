@@ -501,39 +501,41 @@ share its fixture, in a `proofs` module that tests also compile.
 | `a_probe_finds_an_index_past_a_full_group` | `explore/table.rs` | in a table of two groups each filed index is found under its hash, including one filed past a full group | up to 9 indices under any hashes, 16 buckets |
 | `growth_keeps_room_for_one_more` | `explore/table.rs` | the shared table's growth rule is hashbrown's as `Seen::bytes_with` reads it: an insert keeps the capacity while there is room, else moves to a capacity of at least one more item whose buckets are a power of two | every length up to the capacity, buckets from 2^2 to 2^40 |
 | `one_of_admits_what_the_step_forks_on` | `prove/encode.rs` | the term `Enc::one_of` writes for a non-key `Effect::Choose` holds of a value exactly when `each_successor` forks on it within the domain, and, past the top, when the choice is of every number from `from` (`Numbers`) and the value is at least `from`; the choices are those `build/sets.rs` builds, numbers expanded from `from` beside listed values, and an evaluator of `smt.rs` terms (`cfg(kani)`) reads the term. Under Kani a term's nodes are leaked rather than shared through an `Arc` (`smt.rs::Shared`), since CBMC unwinds the drop of an `Arc` through every kind of node | a domain of 1 to 4 values, `from` up to 3, any non-empty set of listed values, every candidate byte |
-| `an_atom_reads_only_its_read_set` | `cone.rs` | two states, and two successors, that agree on the vars `pred_reads` returns give a predicate the same value under `eval`, for any binding: `pred_reads`, from which `plain_reads`, `mark_reads`, `copy_reads` and `check_reads` take each predicate's reads, covers what `eval` reads | `True`, `False`, a comparison and a membership in no term or one, over any term (a slot of a param, of its successor row or of the binder, a literal, an integer, a slot index, the clock), every state, every binding, on a system of two entities of two slots and a clock (11 bytes), under one binder |
-| `a_connective_reads_only_its_read_set` | `cone.rs` | the same | `Not` of a comparison, `And` and `Or` of none or one |
-| `a_quantifier_reads_only_its_read_set` | `cone.rs` | the same | `Forall`, `Exists` and `Count` (any operator, any bound up to 2) of a comparison that reads its binder or the outer one |
-| `a_fold_keyed_by_its_s_row_holds_where_some_t_binding_does` | `reduce/fold.rs` | step (a) of Lemma 6 (theory/cones.md): `Fold::holds` of a `Param` fold keyed by the action's `S` row holds at a slot exactly when some binding of its two `T` parameters satisfies the folded guards, each parameter on a present row when its role needs one (`Existing`, `Parent`, `Triggered`) and on any row for `Earlier`; the spec reads the state's bytes and evaluates the guards itself. A test checks that `fold_of` gives the fold the harness takes. Under Kani the reference twin of `Fold::holds` is left out | an action `A(s, t1, t2)` on two `T` entities of 2 slots each, every pair of roles, the folded guards `t1.c in A`, `t2.c in B` (any sets of a 2-value column) and `t1.c <= t2.c`, every state whose columns hold values, every slot of the key |
-| `a_fold_keyed_by_a_linked_t_row_holds_where_some_t_binding_does` | `reduce/fold.rs` | the same for the fold the link `s.owner = t1` keys by `t1`: the key fixed at the slot, `t2` ranging | the same, on entities of 1 to 3 slots, with `t1.c op t2.c` at every operator |
-| `a_fold_keyed_by_its_s_row_holds_at_every_operator` | `reduce/fold.rs` | the first fold harness's statement at every operator of the third guard | the same action on entities of 2 slots each, with `t1.c op t2.c` at every operator |
+| `an_atom_reads_what_is_named` | `cone/reads.rs` | the evaluator (`expr.rs::eval_on`) asks a state only for cells that `pred_reads`, `pred_cells_at` and `pred_cells_bound` each name. It sees a state through one method, `Cells::cell`, so two states that agree on those cells give it one value: each answer is the same in both, and so is the next cell it asks for. Each answer is any byte, and `compare`, which takes two operands and no state, is stubbed by either result, so the proof reads no `Domain` | a comparison, and a membership in no term or one, over any term (a slot of a param, of its successor row or of the binder, a literal, an integer, a slot index, the clock), every binding, on a system of two entities of two slots and a clock (11 bytes), under one binder |
+| `a_connective_reads_what_is_named` | `cone/reads.rs` | the same | `Not`, `And` and `Or` of one comparison |
+| `a_quantifier_reads_what_is_named` | `cone/reads.rs` | the same | `Forall`, `Exists` and `Count` (at least one) of a comparison that reads its binder or the outer one |
 | `a_node_fold_holds_where_its_row_is_present_and_its_body_holds` | `reduce/fold.rs` | the node fold (`FoldKey::Linked`) of `∃ t ∈ T1: s.owner = t ∧ t.c op 1` on the action `A(s)`: `Fold::holds` at slot `c` holds exactly when row `c` is present and its column stands in `op` to 1. The harness takes the body without the `True` that `node_fold_of` leaves for the link: CBMC does not resolve which kind of `Pred` a conjunct of an `And` is and unwinds `eval` through every kind, which does not finish in 15 minutes | entities of 1 to 3 slots, every operator, every state whose column holds values, every slot |
 
 A result holds up to its bound, and for one thread. Under Kani a state packs one cell at a time (`Packing::by_words`), and the
 `packing` harnesses prove the two paths alike. The domain harnesses prove the encoding and the
 count `admits` gates, not that the build calls them; `build/vars.rs::column_var` does, and
 the `DomainTooLarge` tests cited under claim N2 check that it refuses the columns past a byte.
-The fold harnesses build their `TransitionSystem` by hand, its layout written out; the unit test
-`fold_of_folds_the_harness_action` checks that `fold_of` gives the fold they take and that
+The node fold's harness and the fold tests build their `TransitionSystem` by hand, its layout written out; the unit test
+`fold_of_folds_the_harness_action` checks that `fold_of` gives the fold the tests take and that
 `layout` gives the layout, and `the_spec_is_the_bit` checks the spec against `Fold::holds` on
 sampled sets, operators and states; `fold_of_folds_the_node_and_three_param_harness_actions` checks that `node_fold_of` gives the node harness's action the fold with the link's `True` in its body, and `the_node_and_three_param_specs_are_the_bit` that the harness's fold, without it, holds where that one does and where the spec does; both also cover an action with a third `T` parameter, which has no harness (at 2 slots CBMC does not finish in 10 minutes). Their guards read the system's lists, so the workspace's
 `[workspace.metadata.kani]` passes CBMC `--max-field-sensitivity-array-size 1024` for every
 harness: below that CBMC does not resolve which variant an enum read from a list is, and the
-fold harnesses unwind `eval` through every kind of `Pred`.
+fold harness unwinds `eval` through every kind of `Pred`.
 
-The `cone.rs` harnesses prove `pred_reads` one shape of predicate at a time, with symbolic
-leaves: CBMC unwinds to the bound every walk over a list whose length or kind it cannot fold
-to a constant, so a shape of symbolic kind, a list of two predicates, a box in a box, or a
-quantifier over a symbolic entity does not finish in minutes. A predicate is well typed, as
-the build makes it: a slot term reads a var of the entity of the param or binder it names.
-No harness covers arithmetic (`Term::Arith`): under Kani a walk that meets it is a failed
-assertion (`no_arithmetic`, `types.rs`), so the proofs also show that none is built. That
-`pred_reads` covers it rests on `Term::each_leaf`, read from the code, and on the
-certificates of the corpus case `safety_derived_arith` (`core/tests/certify.rs`). The
-harnesses prove the read set of a predicate, not the split of an action's guards between
-`plain_reads`, `mark_reads` and `copy_reads`, and not a step: a harness over an action's list of
-guards or of effects (`each_successor`) did not finish in minutes, so no harness proves that a
-step changes only `Wr(a)` or that what it writes is a function of `Rd(a) ∪ Wr(a)`.
+The `cone/reads.rs` harnesses prove the read sets one shape of predicate at a time, with symbolic
+leaves: a list of two predicates or a box in a box does not finish in minutes. The tests beside
+them (`cone/reads/tests.rs`) run the evaluator as compiled over about 26,000 predicates, and take the value of a
+cell when it is first asked for, so each runs once per way its evaluation can go. They cover connectives of two
+parts, quantifiers in quantifiers, and arithmetic, over a list of literals and the values of the
+domains. A predicate is well typed, as the build makes it: a slot term reads a var of the entity
+of the param or binder it names. Under Kani a walk that meets arithmetic (`Term::Arith`) is a failed
+assertion (`no_arithmetic`, `types.rs`), so the proofs also show that none is built. No harness proves the
+split of an action's guards between `plain_reads`, `mark_reads` and `copy_reads`, or that a
+step changes only `Wr(a)` or that what it writes is a function of `Rd(a) ∪ Wr(a)`: a harness over an
+action's list of guards or of effects (`each_successor`) did not finish in minutes.
+
+The bit of a `Param` fold, step (a) of Lemma 6 (theory/cones.md), has no harness. The tests `every_fold_*` of `reduce/fold.rs` go
+through its space instead: an action `A(s, t1, t2)` with the folded guards `t1.c in A`, `t2.c in B` and
+`t1.c op t2.c`, at every operator, on entities of 2 slots each where the action's `S` row is the key and of 1 to 3 where the
+linked `t1` is, each `T` parameter with and without the need of a present row, and every state whose bytes are values
+of their domains. At 3 slots each they take one list for each set of values a guard admits. They hold `Fold::holds_fast`
+to a spec that reads the bytes itself. A Kani harness of the same statement took 9 GB and minutes, and stopped finishing when an unrelated type got a field.
 
 ### Running them
 
@@ -545,16 +547,21 @@ downloads CBMC and a nightly toolchain, about 350 MB under `~/.kani` and 1.4 GB 
 ```sh
 cargo install --locked kani-verifier --version 0.68.0
 cargo kani setup
-cargo kani -p rdra-ish-core                                        # every harness
-cargo kani -p rdra-ish-core --harness compare_negates_and_mirrors  # one harness
+cargo kani -Z stubbing -p rdra-ish-core                                        # every harness
+cargo kani -Z stubbing -p rdra-ish-core --harness compare_negates_and_mirrors  # one harness
 ```
 
-`a_quantifier_reads_only_its_read_set` takes 4 to 5 minutes; `an_atom_reads_only_its_read_set` and
-`a_connective_reads_only_its_read_set` about a minute each; the two fold harnesses under two
-minutes each and up to 9 GB; the others under a minute (the two insert and look-up harnesses
+Without `-Z stubbing` no harness of the crate compiles, since `cone/reads.rs` has a stub. The three harnesses
+there take about a minute and 5 to 8 GB each; the others under a minute (the two insert and look-up harnesses
 of `table.rs` 19 s at 1.8 GB and 15 s at 1.2 GB; under Kani the growth check `check_grown` is
 left out of `Writer::insert`, since with it the first ran past 9 minutes and 5 GB, and the
 harness's own look-ups catch a row a growth loses).
+
+### Before a push
+
+`scripts/kani-before-push.sh` proves every harness, three shards side by side, when the commits since `origin/main` change a file on
+the list of `scripts/kani-relevant.sh`: about seven minutes and 20 GB on a Mac of 18 cores. It keeps a mark of the digest
+below under the repository's git directory, and proves no digest twice.
 
 ### In CI
 
@@ -563,8 +570,8 @@ scheduled run (every three hours) whose commit is not the one the last finished 
 `main` checked; a scheduled run on an unchanged `main` skips every job. On a pull request it runs when a
 changed file is on the list in `scripts/kani-relevant.sh`: the files that hold a harness, the
 files whose code the harnesses run, the manifests and the lockfile, and the workflow that pins
-Kani. A harness in a new file adds that file to the list. The job proves the harnesses on six
-runners: `scripts/kani-shard.py K/6` takes one share of the list `cargo kani list` prints, and
+Kani. A harness in a new file adds that file to the list. The job proves the harnesses on three
+runners: `scripts/kani-shard.py K/3` takes one share of the list `cargo kani list` prints, and
 fails unless Kani verified every harness in it and each one reached its last statement. A new
 harness needs no edit there; a time in its `SECONDS` table keeps the shares even.
 

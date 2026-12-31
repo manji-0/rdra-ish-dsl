@@ -619,8 +619,9 @@ impl TransitionSystem {
 /// holds exactly when some binding of the T params, the key at `c` when it is one of them,
 /// puts each param on a candidate slot of its role and makes every folded guard true. The spec
 /// reads the state's bytes and evaluates the folded guards itself, with no call into the
-/// evaluator or the layout. The Kani harnesses prove it for every pick; the tests check that
-/// `fold_of` gives the fold the harnesses take, and the spec against `holds` without Kani.
+/// evaluator or the layout. Tests hold the bit to it at every pick and every state of values
+/// (`every_fold_*`), and check that `fold_of` gives the fold they take; a Kani harness proves the
+/// node fold's.
 #[cfg(any(kani, test))]
 mod proofs {
     use std::num::NonZeroU8;
@@ -1040,24 +1041,10 @@ mod proofs {
             xs[k]
         }
 
-        /// What a harness lets vary: the slots of each T entity (any count up to `most`, or
-        /// `most` itself), and the third guard's operator (any, or `<=`).
-        #[derive(Clone, Copy)]
-        struct Vary {
-            most: u8,
-            any_slots: bool,
-            any_op: bool,
-        }
-
-        fn any_pick(b: Vary) -> Pick {
-            let (n1, n2) = match b.any_slots {
-                true => {
-                    let (n1, n2): (u8, u8) = (kani::any(), kani::any());
-                    kani::assume((1..=b.most).contains(&n1) && (1..=b.most).contains(&n2));
-                    (n1, n2)
-                }
-                false => (b.most, b.most),
-            };
+        /// Any slots of each T entity, any sets, roles and operator.
+        fn any_pick() -> Pick {
+            let (n1, n2): (u8, u8) = (kani::any(), kani::any());
+            kani::assume((1..=T_SLOTS).contains(&n1) && (1..=T_SLOTS).contains(&n2));
             let sets: [[u8; VALUES as usize]; 2] = kani::any();
             for set in &sets {
                 kani::assume(set.iter().all(|v| *v <= VALUES));
@@ -1068,92 +1055,8 @@ mod proofs {
                 n2,
                 roles: [any_of(&roles), any_of(&roles)],
                 sets,
-                op: match b.any_op {
-                    true => any_of(&OPS),
-                    false => CmpOp::Le,
-                },
+                op: any_of(&OPS),
             }
-        }
-
-        /// `holds` of the action's fold at any slot `c` of its key, on any state whose columns
-        /// hold values of their domain, is the spec's bit.
-        ///
-        /// The bound is one past the most bindings `holds` walks. The state's bytes come from
-        /// one `u128` (`WIDTH` is 16), with no loop.
-        fn check(linked: bool, vary: Vary) {
-            let pick = any_pick(vary);
-            let ts = system(&pick, linked);
-            let fold = fold(&pick, linked);
-            let bytes: [u8; WIDTH] = kani::any::<u128>().to_le_bytes();
-            let state = &bytes[..ts.width];
-            let rows = Rows::of(&pick, state);
-            kani::assume(rows.col1.iter().all(|v| *v < VALUES));
-            kani::assume(rows.col2.iter().all(|v| *v < VALUES));
-            let c: u8 = kani::any();
-            kani::assume(usize::from(c) < ts.slots(fold.key_entity(&ts)));
-
-            let held = fold.holds(&ts, StateSlice::new(state), c);
-            assert_eq!(held, rows.bit(&pick, linked, usize::from(c)));
-
-            // A true bit whose every binding is past slot 0 of each free T param, at equal
-            // slot counts of 2 or more (where a wrong radix shows); and one bound to an absent
-            // row by a param whose role needs none.
-            let (n1, n2) = (usize::from(pick.n1), usize::from(pick.n2));
-            let past_0 = (0..n1).all(|i| !rows.binds(&pick, i, 0))
-                && (linked || (0..n2).all(|j| !rows.binds(&pick, 0, j)));
-            kani::cover!(held);
-            kani::cover!(!held);
-            kani::cover!(held && past_0 && n1 == n2 && n1 >= 2);
-            kani::cover!(
-                held && !needs_row(pick.roles[1])
-                    && rows.exists2.iter().all(|e| *e != Value::PRESENT.0)
-            );
-            std::mem::forget(fold);
-            std::mem::forget(ts);
-        }
-
-        /// The key is the acting S row, and both T params range over entities of 2 slots: 4
-        /// bindings, where a wrong radix shows. The bounds keep the run near 9 GB: with 1 or 2
-        /// slots per entity it takes 14 GB, and at 3 CBMC's symbolic execution alone passes ten
-        /// minutes; the linked harness takes the other slot counts and every operator.
-        #[kani::proof]
-        #[kani::unwind(5)]
-        fn a_fold_keyed_by_its_s_row_holds_where_some_t_binding_does() {
-            let vary = Vary {
-                most: 2,
-                any_slots: false,
-                any_op: false,
-            };
-            check(false, vary);
-            kani::cover!(true, "harness end");
-        }
-
-        /// The key is the linked T param, fixed at `c`, and the other T param ranges: up to 3
-        /// bindings, at every operator of the third guard.
-        #[kani::proof]
-        #[kani::unwind(4)]
-        fn a_fold_keyed_by_a_linked_t_row_holds_where_some_t_binding_does() {
-            let vary = Vary {
-                most: T_SLOTS,
-                any_slots: true,
-                any_op: true,
-            };
-            check(true, vary);
-            kani::cover!(true, "harness end");
-        }
-
-        /// The key is the acting S row, as in the first harness, at every operator of the third
-        /// guard: `<`, `=` and `!=` between the two columns among them.
-        #[kani::proof]
-        #[kani::unwind(5)]
-        fn a_fold_keyed_by_its_s_row_holds_at_every_operator() {
-            let vary = Vary {
-                most: 2,
-                any_slots: false,
-                any_op: true,
-            };
-            check(false, vary);
-            kani::cover!(true, "harness end");
         }
 
         /// A node fold (`FoldKey::Linked`): the bit at slot `c` of `T1` is the node with its
@@ -1165,11 +1068,7 @@ mod proofs {
         #[kani::proof]
         #[kani::unwind(4)]
         fn a_node_fold_holds_where_its_row_is_present_and_its_body_holds() {
-            let pick = any_pick(Vary {
-                most: T_SLOTS,
-                any_slots: true,
-                any_op: true,
-            });
+            let pick = any_pick();
             let ts = node_system(&pick);
             let bound = Term::Slot {
                 var: T1_COL,
@@ -1220,7 +1119,101 @@ mod proofs {
             out
         }
 
-        /// The harnesses take the fold `fold_of` gives, on the layout `layout` gives.
+        /// Step (a) of Lemma 6 for a `Param` fold, by enumeration: every operator, whether each
+        /// T param needs a row, every state of the T entities, each byte any value of its domain,
+        /// and every slot of the key. A guard's list is any of two values at up to two slots, and
+        /// one list for each set of values at three. The S bytes take a new value at each state,
+        /// not every value at every state: a fold of T guards names no S cell.
+        fn every_param_fold_is_the_spec(linked: bool, n1: u8, n2: u8) {
+            let lists: Vec<[u8; 2]> = (0..=VALUES)
+                .flat_map(|a| (0..=VALUES).map(move |b| [a, b]))
+                .filter(|[a, b]| n1.max(n2) < T_SLOTS || a < b || [*a, *b] == [VALUES; 2])
+                .collect();
+            let l = lists.len();
+            let needs = [ParamRole::Existing, ParamRole::Earlier { step: 0 }];
+            // The picks do not depend on each other, so each thread takes every `threads`th.
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let run = &|first: usize| {
+                let (mut held, mut all) = (0usize, 0usize);
+                for k in (first..4 * l * l * OPS.len()).step_by(threads) {
+                    let pick = Pick {
+                        n1,
+                        n2,
+                        roles: [needs[k & 1], needs[k >> 1 & 1]],
+                        sets: [lists[k / 4 % l], lists[k / 4 / l % l]],
+                        op: OPS[k / 4 / l / l],
+                    };
+                    let ts = system(&pick, linked);
+                    let fold = fold(&pick, linked);
+                    let sizes: Vec<usize> = (ts.var_ids().take(4))
+                        .flat_map(|v| {
+                            let var = ts.var(v);
+                            // The fixture's `Enum` lists no names; its columns hold `VALUES`.
+                            let of = match var.domain {
+                                Domain::Enum(_) => usize::from(VALUES),
+                                _ => var.domain.size(&ts),
+                            };
+                            vec![of; ts.slots_of(&var.kind)]
+                        })
+                        .collect();
+                    let mut state = vec![0; ts.width];
+                    loop {
+                        state[sizes.len()..].fill((all % 251) as u8);
+                        let rows = Rows::of(&pick, &state);
+                        for c in 0..ts.slots(fold.key_entity(&ts)) {
+                            let got = fold.holds_fast(&ts, StateSlice::new(&state), id8(c));
+                            let want = rows.bit(&pick, linked, c);
+                            assert_eq!(got, want, "{pick:?}, linked {linked}, {state:?}, slot {c}");
+                            held += usize::from(got);
+                            all += 1;
+                        }
+                        let Some(i) =
+                            (0..sizes.len()).find(|&i| usize::from(state[i]) + 1 < sizes[i])
+                        else {
+                            break;
+                        };
+                        state[..i].fill(0);
+                        state[i] += 1;
+                    }
+                }
+                (held, all)
+            };
+            let sum = |(a, b): (usize, usize), (c, d)| (a + c, b + d);
+            let (held, all) = std::thread::scope(|scope| {
+                let runs: Vec<_> = (0..threads).map(|t| scope.spawn(move || run(t))).collect();
+                let done = runs.into_iter().map(|r| r.join().unwrap());
+                done.fold((0, 0), sum)
+            });
+            assert!(0 < held && held < all);
+        }
+
+        #[test]
+        fn every_fold_keyed_by_its_s_row_is_the_spec() {
+            every_param_fold_is_the_spec(false, 2, 2);
+        }
+
+        #[test]
+        fn every_fold_keyed_by_a_linked_t_row_is_the_spec() {
+            for (n1, n2) in [
+                (1, 1),
+                (1, 2),
+                (2, 1),
+                (2, 2),
+                (1, 3),
+                (3, 1),
+                (2, 3),
+                (3, 2),
+            ] {
+                every_param_fold_is_the_spec(true, n1, n2);
+            }
+        }
+
+        #[test]
+        fn every_fold_keyed_by_a_linked_t_row_is_the_spec_at_three_slots() {
+            every_param_fold_is_the_spec(true, 3, 3);
+        }
+
+        /// The tests take the fold `fold_of` gives, on the layout `layout` gives.
         #[test]
         fn fold_of_folds_the_harness_action() {
             for (pick, linked) in picks() {

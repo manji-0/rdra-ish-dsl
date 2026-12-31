@@ -2,6 +2,8 @@
 """Prove one shard of rdra-ish-core's Kani harnesses.
 
     kani-shard.py K/N          prove shard K of N (1 <= K <= N)
+    kani-shard.py --here N     prove them all on this machine, N shards side by side, each in a
+                               target directory of its own (`scripts/kani-before-push.sh`)
     kani-shard.py --plan N     print what each of the N shards holds, and prove nothing
 
 The harnesses are the ones `cargo kani list` names, so a new harness joins a shard without an
@@ -15,29 +17,27 @@ assertion after them is unreachable, and an unsatisfied cover is no failure to K
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PACKAGE = "rdra-ish-core"
+# `cone/reads.rs` stubs `compare`; Kani compiles a stub only under this flag.
+FEATURES = ["-Z", "stubbing"]
 DEFAULT_SECONDS = 60
 # The description of the cover that ends every harness.
 END = "harness end"
 
 # Seconds on the runner (run 51252312499, 2026-12-23), of the harnesses over 10 s.
 SECONDS = {
-    "a_quantifier_reads_only_its_cells": 399,
-    "a_quantifier_reads_only_its_read_set": 338,
-    "an_atom_reads_only_its_cells": 214,
-    "a_fold_keyed_by_a_linked_t_row_holds_where_some_t_binding_does": 191,
+    "an_atom_reads_what_is_named": 90,
+    "a_quantifier_reads_what_is_named": 90,
+    "a_connective_reads_what_is_named": 70,
     "a_cell_across_a_word_reads_back": 184,
-    "a_fold_keyed_by_its_s_row_holds_at_every_operator": 182,
-    "a_connective_reads_only_its_cells": 166,
-    "a_fold_keyed_by_its_s_row_holds_where_some_t_binding_does": 161,
-    "an_atom_reads_only_its_read_set": 138,
     "pack_then_unpack_is_the_state": 137,
-    "a_connective_reads_only_its_read_set": 126,
     "one_of_admits_what_the_step_forks_on": 125,
     "a_push_takes_the_bytes_bytes_with_said_and_reads_back": 58,
     "a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed": 51,
@@ -47,7 +47,6 @@ SECONDS = {
     "a_node_fold_holds_where_its_row_is_present_and_its_body_holds": 21,
     "a_probe_finds_an_index_past_a_full_group": 17,
     "store_bytes_only_grows": 12,
-    "apply_of_a_composition_is_the_composition_of_applies": 12,
     "compare_negates_and_mirrors": 5,
     "store_bytes_never_overflows": 3,
     "edge_bytes_are_at_most_the_model_before": 2,
@@ -76,7 +75,10 @@ def harnesses() -> list[str]:
     out = crate / "kani-list.json"
     try:
         subprocess.run(
-            ["cargo", "kani", "list", "--format", "json"], cwd=crate, check=True, stdout=sys.stderr
+            ["cargo", "kani", "list", *FEATURES, "--format", "json"],
+            cwd=crate,
+            check=True,
+            stdout=sys.stderr,
         )
         listed = json.loads(out.read_text())
     finally:
@@ -125,18 +127,28 @@ def main() -> int:
             for harness in shard:
                 print(f"  {seconds(harness):4} {harness}")
         return 0
+    if len(args) == 2 and args[0] == "--here" and args[1].isdigit() and int(args[1]):
+        plan = split(harnesses(), int(args[1]))
+        with ThreadPoolExecutor(len(plan)) as pool:
+            ends = pool.map(prove, plan, [f"target/kani-{k}" for k in range(1, len(plan) + 1)])
+            return max(ends)
     part = re.fullmatch(r"(\d+)/(\d+)", args[0]) if len(args) == 1 else None
     if not part or not 1 <= int(part[1]) <= int(part[2]):
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    shard = split(harnesses(), int(part[2]))[int(part[1]) - 1]
+    return prove(split(harnesses(), int(part[2]))[int(part[1]) - 1])
+
+
+def prove(shard: list[str], target: str | None = None) -> int:
+    """Proves `shard`, its build in the directory `target` when one is given."""
     if not shard:
         print("kani-shard: no harness in this shard")
         return 0
-    cmd = ["cargo", "kani", "-p", PACKAGE, "--exact"]
+    env = {**os.environ, "CARGO_TARGET_DIR": target} if target else None
+    cmd = ["cargo", "kani", *FEATURES, "-p", PACKAGE, "--exact"]
     for harness in shard:
         cmd += ["--harness", harness]
-    run = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace")
+    run = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace", env=env)
     done = None
     ends = Ends()
     for line in run.stdout:

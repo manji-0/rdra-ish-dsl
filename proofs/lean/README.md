@@ -1341,8 +1341,8 @@ one per slot of a variable and one for the clock.
   function `Nat → Option Nat`, so the moves at a binding form no finite list to give
   `SymCert.Local`. `Bound.local` states the same per choice: the step is enabled alike and its
   write map is equal, which is `Local` for any finite enumeration of the choices.
-- **Not covered.** That the code's `step_cells` computes `stepCells`. The Kani harnesses of
-  `cone.rs` (`reads_only_its_cells`) check `pred_cells_at` against `eval` on a small system,
+- **Not covered.** That the code's `step_cells` computes `stepCells`. The Kani harnesses and
+  the tests of `cone/reads.rs` check `pred_cells_at` against the evaluator on a small system,
   and the `shadow` twin (`Twin::SymbolicGroups`) holds the refined set to the set of one group per
   action on every cone that split, which `RDRA_ISH_FORCE_SPLIT` makes every cone with a large
   enough action.

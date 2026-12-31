@@ -63,9 +63,11 @@ action `a`:
   owner also the existence of its parent.
 
 `Rd`, `Mk` and `Cp` take each guard's reads from `cone.rs::TransitionSystem::pred_reads`. Three
-Kani harnesses in `cone.rs` prove that it covers what `eval` reads: two states, and two
-successors, that agree on `pred_reads(e)` give `e` the same value under any binding, for atoms,
-`Not`, `And` and `Or` of at most one part, and one quantifier, on a system of 11 state bytes
+Kani harnesses in `cone/reads.rs` prove that it covers what `eval` reads: the evaluator sees a state only through
+`Cells::cell`, and asks it only for cells of `pred_reads(e)`, under any binding, for atoms,
+`Not`, `And` and `Or` of one part, and one quantifier, on a system of 11 state bytes. So two states, and two
+successors, that agree on `pred_reads(e)` give `e` the same value: by induction on the cells asked for, each answer is the same
+in both, and so is the next question. Tests beside them take connectives of two parts, nested quantifiers and arithmetic
 ([engine-agreement.md, Kani harnesses](../engine-agreement.md#kani-harnesses)). That a step
 changes only `Wr(a)`, and that what it writes is a function of `Rd(a) ∪ Wr(a)`, has no harness.
 Every build checks each write a step makes against the bytes of `Wr(a)`

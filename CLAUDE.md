@@ -33,7 +33,9 @@ list. Run it only when an item says it is needed, and say which item that was.
    (`scripts/tlc-memo/`) and skips Kani on files already proved; one run a day, or
    `gh workflow run ci.yml -f fresh=true`, reuses nothing. The PR's checks,
    green on a head that contains the latest main, are the merge gate. Do not run these
-   locally to gate a merge. Locally run only what Actions cannot: behaviour that differs on
+   locally to gate a merge, but for one: before a direct push to main run
+   `scripts/kani-before-push.sh`, which proves the Kani harnesses when the push can reach one
+   (about 7 minutes; CI would tell only after the push). Otherwise locally run only what Actions cannot: behaviour that differs on
    macOS (Actions runs on ubuntu).
 2. **Can the change reach it?** Run a check only when a changed file can change its result:
 

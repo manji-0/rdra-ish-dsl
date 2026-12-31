@@ -51,7 +51,10 @@ slow-timeout = "10s"
 # the tests. Without that, the first of them to run paid for it: 12 to 14 s against about 1 s.
 default-filter = """
 not (
-    (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
+    (binary_id(rdra-ish-core) & (
+        test(=lifecycle::reduce::fold::proofs::tests::every_fold_keyed_by_a_linked_t_row_is_the_spec)
+      | test(=lifecycle::reduce::fold::proofs::tests::every_fold_keyed_by_a_linked_t_row_is_the_spec_at_three_slots)))
+  | (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
   | (binary_id(rdra-ish-cli::codegen_differential) & (
         test(=printed_code_agrees_on_the_domain_samples)
       | test(=printed_code_agrees_on_the_small_samples)

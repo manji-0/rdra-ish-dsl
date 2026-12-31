@@ -949,10 +949,10 @@ included, so they are lower bounds on that fraction.
 
 <!-- derived-from ../engine-agreement.md#kani-harnesses -->
 
-**Kani (T13) [read].** There are 33 `#[kani::proof]` harnesses, all in `core`: two in
-`core/expr.rs` (the comparison of D5), three in `core/types.rs` (the value encoding of the domains), five in `core/explore/store.rs`, three in `core/explore/segments.rs`,
-four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core/explore/table.rs`, one in `core/prove/encode.rs` (the z3 encoding of a choice), six in
-`core/cone.rs` (the read set of a predicate and the cells it reads), four in `core/reduce/fold.rs` (the fold bit of Lemma 6, a node fold's among them). Bounded model checking (CBMC, as Kani uses it) proves each
+**Kani (T13) [read].** There are 28 `#[kani::proof]` harnesses, all in `core`: two in
+`core/expr.rs` (the comparison of D5), four in `core/types.rs` (the value encoding of the domains), five in `core/explore/store.rs`, three in `core/explore/segments.rs`,
+four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core/explore/table.rs`, one in `core/prove/encode.rs` (the z3 encoding of a choice), three in
+`core/cone/reads.rs` (the cells a predicate reads), one in `core/reduce/fold.rs` (the bit of a node fold). Bounded model checking (CBMC, as Kani uses it) proves each
 statement for every input up to its bound. For agreement, the two `core/expr.rs` harnesses
 matter: they fix the native reading of null and ordering that `emit/tla/pred.rs::numeric` must
 mirror. Nothing ties `emit/tla/pred.rs` to them except tests. No harness concerns the printer, the

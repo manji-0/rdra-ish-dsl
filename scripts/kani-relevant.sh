@@ -32,6 +32,7 @@ listed() {
     # they build (`mod.rs`: `TransitionSystem::empty` and its fields). `eval` is `expr.rs`,
     # `Pred::each_term` `types.rs`, both listed here.
     crates/rdra-ish-core/src/lifecycle/cone.rs) return 0 ;;
+    crates/rdra-ish-core/src/lifecycle/cone/reads.rs) return 0 ;;
     crates/rdra-ish-core/src/lifecycle/mod.rs) return 0 ;;
     # `one_of`'s harness, its evaluator of `smt.rs` terms, and the choices of `build/sets.rs`
     # (`guarded_set`) that it models.

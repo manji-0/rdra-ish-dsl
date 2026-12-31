@@ -846,14 +846,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.kani == 'true'
     runs-on: ubuntu-latest
-    # The harnesses take about 45 minutes on one runner, the longest under 7. Each shard proves
+    # The harnesses take about 20 minutes on one runner, the longest under 5. Each shard proves
     # its part of the list `cargo kani list` prints (scripts/kani-shard.py, which fails unless
     # Kani verified every harness of the shard). The number of shards is the matrix's length.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3]
     env:
       KANI_VERSION: 0.68.0
     defaults:

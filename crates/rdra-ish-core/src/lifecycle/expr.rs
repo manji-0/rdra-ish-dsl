@@ -40,6 +40,21 @@ impl StateSlice {
     }
 }
 
+/// All the evaluator sees of a state: the byte of one cell at a time. `eval_on` is generic over
+/// it, so by its type it can read a state no other way, and what it gives is a function of the
+/// predicate, the bindings and the cells it asked for. A proof that `pred_cells_at` covers the
+/// cells `eval` reads need therefore watch only what it asks for (`cone/reads.rs`).
+pub(crate) trait Cells {
+    fn cell(&self, at: usize) -> u8;
+}
+
+impl Cells for StateSlice {
+    #[inline]
+    fn cell(&self, at: usize) -> u8 {
+        self.0[at]
+    }
+}
+
 impl std::ops::Deref for State {
     type Target = StateSlice;
 
@@ -81,11 +96,24 @@ impl PartialEq<State> for StateSlice {
 }
 
 /// Bindings a predicate reads: action params and quantifier binders, as slot indices.
-pub(crate) struct Env<'a> {
+pub(crate) type Env<'a> = EnvOn<'a, StateSlice>;
+
+/// `Env` over anything that gives a state's cells.
+pub(crate) struct EnvOn<'a, S: ?Sized> {
     pub params: &'a [u8],
     pub bound: Vec<u8>,
     /// The successor `At::Next` reads.
-    pub next: Option<&'a StateSlice>,
+    pub next: Option<&'a S>,
+}
+
+impl<'a, S: ?Sized> EnvOn<'a, S> {
+    /// The slot a binding or a binder names.
+    fn slot(&self, at: At) -> usize {
+        usize::from(match at {
+            At::Param(p) | At::Next(p) => self.params[usize::from(p)],
+            At::Bound(b) => self.bound[usize::from(b)],
+        })
+    }
 }
 
 impl<'a> Env<'a> {
@@ -95,13 +123,6 @@ impl<'a> Env<'a> {
             bound: Vec::new(),
             next: None,
         }
-    }
-
-    fn slot(&self, at: At) -> usize {
-        usize::from(match at {
-            At::Param(p) | At::Next(p) => self.params[usize::from(p)],
-            At::Bound(b) => self.bound[usize::from(b)],
-        })
     }
 }
 
@@ -121,7 +142,7 @@ thread_local! {
 /// Under Kani the thread's buffer is not used: the compiler does not take a `thread_local!`
 /// whose value needs dropping, and a fresh `Vec` is the same buffer to the harnesses.
 #[cfg(not(kani))]
-fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+fn with_binders<S: ?Sized, R>(env: &mut EnvOn<S>, f: impl FnOnce(&mut EnvOn<S>) -> R) -> R {
     if env.bound.capacity() != 0 {
         return f(env);
     }
@@ -134,7 +155,7 @@ fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
 }
 
 #[cfg(kani)]
-fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+fn with_binders<S: ?Sized, R>(env: &mut EnvOn<S>, f: impl FnOnce(&mut EnvOn<S>) -> R) -> R {
     f(env)
 }
 
@@ -147,6 +168,16 @@ pub(crate) enum Operand<'d> {
 
 impl TransitionSystem {
     pub(crate) fn eval(&self, pred: &Pred, state: &StateSlice, env: &mut Env) -> bool {
+        self.eval_on(pred, state, env)
+    }
+
+    /// `eval` over anything that gives a state's cells.
+    pub(crate) fn eval_on<S: Cells + ?Sized>(
+        &self,
+        pred: &Pred,
+        state: &S,
+        env: &mut EnvOn<S>,
+    ) -> bool {
         match pred {
             Pred::True => true,
             Pred::False => false,
@@ -161,9 +192,9 @@ impl TransitionSystem {
                     .iter()
                     .any(|v| compare(&lhs, CmpOp::Eq, &self.operand(v, state, env)))
             }
-            Pred::Not(inner) => !self.eval(inner, state, env),
-            Pred::And(parts) => parts.iter().all(|p| self.eval(p, state, env)),
-            Pred::Or(parts) => parts.iter().any(|p| self.eval(p, state, env)),
+            Pred::Not(inner) => !self.eval_on(inner, state, env),
+            Pred::And(parts) => parts.iter().all(|p| self.eval_on(p, state, env)),
+            Pred::Or(parts) => parts.iter().any(|p| self.eval_on(p, state, env)),
             Pred::Forall { entity, body } => self.quantify(*entity, body, state, env, true),
             Pred::Exists { entity, body } => self.quantify(*entity, body, state, env, false),
             Pred::Count {
@@ -186,36 +217,42 @@ impl TransitionSystem {
 
     /// The present slots of `entity` for which `body` holds, with the slot as the next
     /// binder.
-    fn count(&self, entity: EntId, body: &Pred, state: &StateSlice, env: &mut Env) -> usize {
+    fn count<S: Cells + ?Sized>(
+        &self,
+        entity: EntId,
+        body: &Pred,
+        state: &S,
+        env: &mut EnvOn<S>,
+    ) -> usize {
         with_binders(env, |env| {
             let mut count = 0;
             for slot in 0..self.slots(entity) {
-                if !state.is_present(self, entity, slot) {
+                if !self.present_on(entity, state, slot) {
                     continue;
                 }
                 env.bound.push(id8(slot));
-                count += usize::from(self.eval(body, state, env));
+                count += usize::from(self.eval_on(body, state, env));
                 env.bound.pop();
             }
             count
         })
     }
 
-    fn quantify(
+    fn quantify<S: Cells + ?Sized>(
         &self,
         entity: EntId,
         body: &Pred,
-        state: &StateSlice,
-        env: &mut Env,
+        state: &S,
+        env: &mut EnvOn<S>,
         all: bool,
     ) -> bool {
         with_binders(env, |env| {
             for slot in 0..self.slots(entity) {
-                if !state.is_present(self, entity, slot) {
+                if !self.present_on(entity, state, slot) {
                     continue;
                 }
                 env.bound.push(id8(slot));
-                let holds = self.eval(body, state, env);
+                let holds = self.eval_on(body, state, env);
                 env.bound.pop();
                 if holds != all {
                     return !all;
@@ -223,6 +260,11 @@ impl TransitionSystem {
             }
             all
         })
+    }
+
+    /// `StateSlice::is_present` over anything that gives a state's cells.
+    fn present_on<S: Cells + ?Sized>(&self, entity: EntId, state: &S, slot: usize) -> bool {
+        Value(state.cell(self.offset(self.entity(entity).exists) + slot)) == Value::PRESENT
     }
 
     /// Which of a rule's binders a premise asks rows of: those `pred` reads, or every one
@@ -336,7 +378,7 @@ impl TransitionSystem {
         }
     }
 
-    fn operand(&self, term: &Term, state: &StateSlice, env: &Env) -> Operand<'_> {
+    fn operand<S: Cells + ?Sized>(&self, term: &Term, state: &S, env: &EnvOn<S>) -> Operand<'_> {
         match term {
             Term::Slot { var, at } => {
                 let read = match at {
@@ -344,7 +386,7 @@ impl TransitionSystem {
                     _ => state,
                 };
                 Operand::Value(
-                    read.get(self, *var, env.slot(*at)),
+                    Value(read.cell(self.offset(*var) + env.slot(*at))),
                     Some(&self.var(*var).domain),
                 )
             }
@@ -353,7 +395,7 @@ impl TransitionSystem {
             Term::Index(at) => Operand::Slot(id8(env.slot(*at))),
             Term::Now => {
                 let now = self.now.expect("predicate reads now without a clock");
-                Operand::Number(i64::from(state.get(self, now, 0).0))
+                Operand::Number(i64::from(state.cell(self.offset(now))))
             }
             #[cfg(kani)]
             Term::Arith(_) => super::types::no_arithmetic(),
