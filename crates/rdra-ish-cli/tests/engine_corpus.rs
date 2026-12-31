@@ -718,6 +718,16 @@ struct Report {
     known: Vec<String>,
 }
 
+/// The calls over a twin's cap that a `shadow` build of the corpus lets pass: the case, the run,
+/// and the twin's `name=compared/skipped/stopped`. The value-class twin runs a cone whole, and
+/// z3_three_free_columns's entity cone has 217 states per row (three free numbers, or no row):
+/// 217^3 at 3 instances. Its runs at 1 and 2 instances are compared.
+const EXPECTED_SKIPS: &[(&str, &str, &str)] = &[(
+    "z3_three_free_columns",
+    "rule 8, unreduced at 3 instances",
+    "value_classes=4/1/0",
+)];
+
 fn check_case(case: &Case, tools: &Tools) -> Report {
     let mut report = Report::default();
     let run_tlc = tools.tlc && !case.tlc_skip;
@@ -750,16 +760,21 @@ fn check_case(case: &Case, tools: &Tools) -> Report {
         false => BTreeMap::new(),
     };
     let fail = |report: &mut Report, msg: String| report.failures.push(msg);
-    // Every corpus case is small enough for every twin to hold every call: a skip is a twin
-    // that stopped checking (claim T14).
+    // Every corpus case is small enough for every twin to hold every call but those of
+    // `EXPECTED_SKIPS`: any other skip is a twin that stopped checking, and one of those that
+    // the twin now holds is to be taken off the list (claim T14).
     let skips = |report: &mut Report, run: &str, observed: &Observed| {
+        let expected: Vec<&str> = (EXPECTED_SKIPS.iter())
+            .filter(|(name, at, _)| *name == case.name && *at == run)
+            .map(|(_, _, counts)| *counts)
+            .collect();
         let unchecked = &observed.shadow_skips;
-        if !unchecked.is_empty() {
+        if cfg!(feature = "shadow") && *unchecked != expected {
             fail(
                 report,
                 format!(
-                    "{run}: a shadow twin let calls over its cap pass unchecked: {}",
-                    unchecked.join(" ")
+                    "{run}: a shadow twin let calls over its cap pass unchecked: {unchecked:?}, \
+                     not {expected:?}"
                 ),
             );
         }
