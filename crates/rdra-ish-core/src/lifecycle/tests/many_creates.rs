@@ -2,7 +2,7 @@
 //! creates. The corpus case `safety_many_rows` holds what the engines decide of it.
 
 use super::*;
-use crate::lifecycle::types::{Effect, GuardWhy, ParamRole};
+use crate::lifecycle::types::{Action, Effect, GuardWhy, ParamRole};
 
 const ORDER: &str = r#"
 variation Kind "k" { gift "g" plain "p" }
@@ -325,4 +325,79 @@ fn a_condition_that_needs_the_last_total_is_refused() {
     ] {
         assert_eq!(why(cond), None, "{cond}");
     }
+}
+
+/// A line of a call takes a `Lot`, which lies in an `Area` that opens once.
+const LOTS: &str = r#"
+entity Area "A" { id: Int @pk  open: Bool @default(false) }
+entity Lot "Lot" { id: Int @pk  free: Bool @default(true) }
+relate(Lot, Area, N:1)
+entity Client "C" { id: Int @pk  vip: Bool @default(true) }
+entity Order "O" { id: Int @pk  status: Enum(open, sent) @default(open) }
+relate(Order, Client, N:1)
+entity Line "L" { id: Int @pk }
+relate(Line, Order, N:1)
+relate(Line, Lot, N:1)
+usecase Open "open"
+updates(Open, Area)
+sets(Open, Area.open == true)
+usecase Place "place"
+creates(Place, Order)
+creates(Place, Line).many()
+condition C "the condition"
+applies_to(C, Place)
+"#;
+
+/// The added step of `Place` in `LOTS` with `lines`, or why there is none.
+fn lots(lines: &str) -> Result<Action, String> {
+    let model = model_from(&format!("{LOTS}{lines}"));
+    let built = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL);
+    if let Some(why) = built.diags.into_iter().find_map(|x| match x.diag {
+        StateDiag::UnsupportedMany { why, .. } => Some(why),
+        _ => None,
+    }) {
+        return Err(why);
+    }
+    Ok((built.ts.actions.into_iter())
+        .find(|a| a.name == "Place_more_Line")
+        .expect("the added step"))
+}
+
+fn conditions(a: &Action) -> usize {
+    (a.guards.iter())
+        .filter(|g| matches!(g.why, GuardWhy::Condition { .. }))
+        .count()
+}
+
+/// Every line is held to a condition on a row it reaches over another, not the first alone.
+#[test]
+fn each_row_asks_a_condition_over_a_join() {
+    let over_a_join = "holds(C, Area.open == true).along(Line, Lot, Area)";
+    assert_eq!(conditions(&lots(over_a_join).unwrap()), 1);
+    // No use case closes an area, so a line in one that is not open was let in there.
+    let rule = "forbidden(Line, Lot, Area, Area.open == false).along(Line, Lot, Area)";
+    let guarded = model_from(&format!("{LOTS}{over_a_join}\n{rule}"));
+    let broken = |m: &SemanticModel| {
+        let names = findings(m).into_iter();
+        (names.filter(|n| n.starts_with("MultiForbidden"))).collect::<Vec<_>>()
+    };
+    assert_eq!(broken(&guarded), Vec::<String>::new());
+    let open = model_from(&format!("{LOTS}holds(C, Lot.free == true)\n{rule}"));
+    assert_eq!(broken(&open).len(), 1, "{:?}", broken(&open));
+}
+
+/// A condition of the whole call is asked once, by its first row: from the second on, a count of
+/// the client's orders has the order of the call in it.
+#[test]
+fn a_condition_that_reads_no_row_of_the_line_is_asked_once() {
+    let count = "holds(C, Client.vip == true).none(Order.status == open).along(Client, Order)";
+    assert_eq!(conditions(&lots(count).unwrap()), 0);
+}
+
+/// A row that the parent has a key to is bound for a condition that compares each line with it.
+#[test]
+fn a_condition_on_each_row_reads_a_row_of_the_parent() {
+    let added = lots("holds(C, Lot.free == Client.vip)").unwrap();
+    assert_eq!(conditions(&added), 1);
+    assert_eq!(added.params.len(), 4, "{:?}", added.params);
 }

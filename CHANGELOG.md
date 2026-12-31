@@ -434,6 +434,15 @@
 
 ### Fixed
 
+- A condition on each row of a `creates(..).many()` call is asked for every row. One that reached another row over
+  a join (`holds(ActiveAccount, Account.active == true).along(Line, Balance, Account)`), or counted rows, was asked for the
+  first row alone, in `verify` and in the generated code: a call with the closed account on its second line was stored,
+  and `check` said nothing. Generate the code again. Such a condition that also looks through the rows of the
+  parent's entity is now the error `UnsupportedMany`.
+- A condition over the key that `links` or `relinks` moves reads the new parent, as the language reference says
+  (`holds(OpenPlan, Plan.open == true).along(Sub, Price, Plan)` beside `relinks(Change, Sub, Price)`). It compared the
+  old key with the new parent, so `verify` let the child move only to the parent it had, and the generated
+  code refused every real move.
 - `verify` checks a model with a `refines(...)` block again when only the model the block names has changed. It printed the
   kept result, with what the refinement decided before the change.
 - `fmt --write` leaves a file as it was when it cannot write all of the new text, on a full disk for example. It left

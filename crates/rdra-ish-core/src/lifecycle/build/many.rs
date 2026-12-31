@@ -295,12 +295,31 @@ impl Builder<'_> {
                 added.effects.push(rebind_effect(eff, &kept));
             }
         }
-        // A limit of a total that another row holds, such as the credit of the order's customer.
-        let limits = (whole.guards.iter())
-            .filter(|g| g.pred.terms().any(|t| is_slot_of(t, &totals)))
-            .flat_map(|g| g.pred.terms().filter_map(row_read));
+        let per_row =
+            |t: &Term| row_read(t).is_some_and(|q| differs_per_row(&whole, parent, row, q));
+        let changed = |t: &Term| per_row(t) || is_slot_of(t, &totals);
+        let bound = |t: &Term| row_read(t).is_none_or(|q| kept.contains_key(&q));
+        // What each guard asks of the step. What the call adds to the parent once is in it when
+        // the first row is.
+        let asked: Vec<(&Guard, Pred)> = (whole.guards.iter())
+            .filter(|g| own_sum(g, parent).is_none_or(|var| totals.contains(&var)))
+            .filter_map(|g| Some((g, asked_of_each(&g.pred, &changed, &bound)?)))
+            .collect();
+        for (_, pred) in &asked {
+            if pred.nodes().any(|p| quantified(p) == Some(parent_entity)) {
+                let parent = &self.ts.entities[parent_entity.index()].id;
+                return Err(format!(
+                    "a condition on each {child_id} row looks for {parent} rows, and from the second row on it would find the one {id} creates"
+                ));
+            }
+        }
+        // A row of the call that a guard reads beside the row the step adds or a total, such as
+        // the credit of the order's customer.
+        let read: Vec<u8> = (asked.iter())
+            .flat_map(|(_, pred)| pred.terms().filter_map(row_read))
+            .collect();
         let mut limited = Vec::new();
-        for q in limits {
+        for q in read {
             if kept.contains_key(&q) {
                 continue;
             }
@@ -316,7 +335,7 @@ impl Builder<'_> {
             });
             let (Some(var), ParamRole::Parent { .. }) = (key, p.role) else {
                 return Err(format!(
-                    "a total of the call is limited by a {} row that the call writes or that the {} it creates has no key to",
+                    "a condition on each row or on a total of the call reads a {} row that the call writes or that the {} it creates has no key to",
                     self.ts.entities[p.entity.index()].id,
                     self.ts.entities[parent_entity.index()].id,
                 ));
@@ -333,34 +352,15 @@ impl Builder<'_> {
                 site: self.ts.vars[var.index()].site.clone(),
             });
         }
-        added.guards = (whole.guards.iter())
-            // What the call adds to the parent once is in it when the first row is.
-            .filter(|g| own_sum(g, parent).is_none_or(|var| totals.contains(&var)))
-            .filter_map(|g| {
-                let binds = |t: &Term| match t {
-                    Term::Slot { at, .. } | Term::Index(at) => match at {
-                        At::Param(p) | At::Next(p) => kept.contains_key(p),
-                        At::Bound(_) => false,
-                    },
-                    _ => true,
-                };
-                let quantified = g.pred.nodes().any(|p| {
-                    matches!(
-                        p,
-                        Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. }
-                    )
-                });
-                // A guard dropped here only lets the step run more often: a row the step does
-                // not bind, or a count of rows, which the call read before it began.
-                (!quantified && g.pred.terms().all(binds)).then(|| Guard {
-                    pred: rebind(&g.pred, &|at| match at {
-                        At::Param(p) => At::Param(kept[&p]),
-                        At::Next(p) => At::Next(kept[&p]),
-                        At::Bound(b) => At::Bound(b),
-                    }),
-                    why: g.why,
-                    site: g.site.clone(),
-                })
+        added.guards = (asked.iter())
+            .map(|(g, pred)| Guard {
+                pred: rebind(pred, &|at| match at {
+                    At::Param(p) => At::Param(kept[&p]),
+                    At::Next(p) => At::Next(kept[&p]),
+                    At::Bound(b) => At::Bound(b),
+                }),
+                why: g.why,
+                site: g.site.clone(),
             })
             .collect();
         added.guards.extend(limited);
@@ -755,7 +755,37 @@ fn unlike_new_row(body: &Pred, a: &Action) -> Pred {
     Pred::Or(parts.collect())
 }
 
-/// `pred`, which has no quantifier, with each slot it reads moved by `at`.
+/// The part of the guard `pred` that a further row of the call asks again: each conjunct that
+/// reads what the step changes (`changed`: a row it adds, a total), and each without a
+/// quantifier that reads only rows the step binds (`bound`). Any other has one answer for the
+/// call, which its first row asked for, before the call wrote a row of its own.
+fn asked_of_each(
+    pred: &Pred,
+    changed: &dyn Fn(&Term) -> bool,
+    bound: &dyn Fn(&Term) -> bool,
+) -> Option<Pred> {
+    if let Pred::And(parts) = pred {
+        let parts: Vec<Pred> = (parts.iter())
+            .filter_map(|p| asked_of_each(p, changed, bound))
+            .collect();
+        return (!parts.is_empty()).then_some(Pred::And(parts));
+    }
+    let asks = pred.terms().any(changed)
+        || pred.nodes().all(|p| quantified(p).is_none()) && pred.terms().all(bound);
+    asks.then(|| pred.clone())
+}
+
+/// The entity whose rows `pred` itself looks through, when it is a quantifier.
+fn quantified(pred: &Pred) -> Option<EntId> {
+    match pred {
+        Pred::Forall { entity, .. } | Pred::Exists { entity, .. } | Pred::Count { entity, .. } => {
+            Some(*entity)
+        }
+        _ => None,
+    }
+}
+
+/// `pred` with each slot it reads moved by `at`.
 fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
     let term = |t: &Term| {
         t.map_leaves(&mut |t| match t {
@@ -774,6 +804,25 @@ fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
         Pred::Not(p) => Pred::Not(Box::new(rebind(p, at))),
         Pred::And(parts) => Pred::And(each(parts)),
         Pred::Or(parts) => Pred::Or(each(parts)),
-        other => other.clone(),
+        Pred::Forall { entity, body } => Pred::Forall {
+            entity: *entity,
+            body: Box::new(rebind(body, at)),
+        },
+        Pred::Exists { entity, body } => Pred::Exists {
+            entity: *entity,
+            body: Box::new(rebind(body, at)),
+        },
+        Pred::Count {
+            entity,
+            body,
+            op,
+            n,
+        } => Pred::Count {
+            entity: *entity,
+            body: Box::new(rebind(body, at)),
+            op: *op,
+            n: *n,
+        },
+        Pred::True | Pred::False => pred.clone(),
     }
 }

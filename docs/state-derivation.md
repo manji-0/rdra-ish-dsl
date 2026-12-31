@@ -194,7 +194,7 @@ would act on one row. The effects apply together to the pre-state:
 | `sets(UC, E.col == A.x + B.y)`, `- B.y` | The same, with both numbers read in the rows a copy of each would read, on a created row too. |
 | `drives(UC, E.col op rhs, bool)` | The comparison variable becomes `bool`. |
 | `links(UC, Child, Parent)` | Guard: the owner is unlinked. Effect: the owner becomes the parent row the step binds (see Relinking). Counts as a write of the child. |
-| `relinks(UC, Child, Parent)` | Guard: the owner is linked (none on a mandatory key). Effect: the owner becomes the parent row the step binds. Counts as a write of the child. |
+| `relinks(UC, Child, Parent)` | Guard: the owner is linked (none on a mandatory key). Effect: the owner becomes the parent row the step binds. Counts as a write of the child. A condition that joins the two rows reads the key after the step. |
 | `unlinks(UC, Child, Parent)` | Guard: the owner is the parent row the step writes (or an earlier step of its run wrote), else linked. Effect: the owner becomes unlinked. Counts as a write of the child. |
 | `transitions(UC, E.col, a -> b)` | Guard `col == a`, effect `col := b`. The arms of one use case on one column make one guard and one effect. Arms from one state to several (`a -> b`, `a -> c`) are a choice. |
 | `transitions(UC, E.col, (a, b) -> z)` | One arm per listed source, as if each were written on its own line; a `.when(Cond)` after the list guards each arm. |
@@ -249,8 +249,11 @@ the same parent. The parent has a run mark, `<Parent>._run_<UC>`: each of the tw
 number of rows up to `--instance-count`.
 
 - The added action applies the child's own effects again: its `sets`, its choices, its keys. It is
-  guarded by the mark, by what the call created the parent with, and by the use case's guards that
-  read only the rows it binds.
+  guarded by the mark, by what the call created the parent with, and by the use case's conditions: each
+  part of one that reads the child, a row of its own such as the product of the line, or a column the
+  children add to, over a join or a count too. A part that reads none of them has one answer for the call,
+  which the first action asked for. A part that reads the child's rows and looks through the parent's entity
+  is `UnsupportedMany`, since it would find the parent the call has just created.
 - A row the use case updates and the child has a key to, such as the product of an order line, is
   one for each child. Each action binds its own and applies the updates to it, so two children of
   one row update it one after the other. When the row of one child refuses the update, no call has

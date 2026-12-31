@@ -227,7 +227,8 @@ impl Builder<'_> {
         }
     }
 
-    /// `owner[child] == parent` for key `fk`, which joins the two bound entities.
+    /// `owner[child] == parent` for key `fk`, which joins the two bound entities: true between
+    /// two rows that the step links (`Builder::moved`).
     pub(super) fn key_link(
         &self,
         fk: FkId,
@@ -237,7 +238,21 @@ impl Builder<'_> {
         let &owner = self.owners.iter().find(|(var, ..)| {
             matches!(self.ts.vars[var.index()].kind, VarKind::Owner { fk: id, .. } if id == fk)
         })?;
-        Self::link_pred(self.ent_of[&a.0], self.ent_of[&b.0], owner, a.1, b.1)
+        let link = Self::link_pred(self.ent_of[&a.0], self.ent_of[&b.0], owner, a.1, b.1)?;
+        // The step links the one row to the other, whatever the key held before it.
+        let by_step = self.moved.contains(&fk)
+            && matches!(
+                &link,
+                Pred::Cmp(
+                    Term::Slot {
+                        at: At::Param(_),
+                        ..
+                    },
+                    _,
+                    Term::Index(At::Param(_))
+                )
+            );
+        Some(if by_step { Pred::True } else { link })
     }
 
     fn link_pred(

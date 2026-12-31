@@ -10,7 +10,8 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, Guard, GuardWhy, ModelRef, Param, ParamRole, Pred, Site};
 use crate::model::{
     along_hops, ApiKey, ConditionKey, CrossConstraintScope, CrossEntityCondition, EntityKey, FkId,
-    HoldsBody, Join, QualifiedModelColumnRef, QuantifierKind, RelatedQuantifier, UseCaseKey,
+    HoldsBody, Join, LinkKind, QualifiedModelColumnRef, QuantifierKind, RelatedQuantifier,
+    UseCaseKey,
 };
 use crate::tx::{UcWrite, WriteKind};
 
@@ -173,8 +174,31 @@ impl<'m> Builder<'m> {
     /// every braced sibling, and each sibling links to that row. Without a path, each witness
     /// links to each bound entity or other witness that one key joins it to. A quantifier's
     /// row links to the rows of the entities the body compares or its path names, not to every
-    /// row the action binds.
+    /// row the action binds. Where the step links or moves a child to the parent it binds, the
+    /// body reads that key as the step leaves it, so it speaks of the parent the child gets.
     pub(in crate::lifecycle::build) fn body_pred(
+        &mut self,
+        uc: UseCaseKey,
+        ck: ConditionKey,
+        params: &[Param],
+        site: &Site,
+    ) -> Pred {
+        let entities = &self.ts.entities;
+        let rows = |ek: EntityKey| {
+            let rows = params.iter();
+            rows.filter(move |p| entities[p.entity.index()].key == ek)
+        };
+        self.moved = (self.model.links.iter())
+            .filter(|l| l.origin == uc && l.kind != LinkKind::Unlinks && l.child != l.parent)
+            .filter(|l| rows(l.child).any(|p| p.role.is_written()) && rows(l.parent).count() == 1)
+            .filter_map(|l| l.key)
+            .collect();
+        let pred = self.read_body(uc, ck, params, site);
+        self.moved.clear();
+        pred
+    }
+
+    fn read_body(
         &mut self,
         uc: UseCaseKey,
         ck: ConditionKey,
@@ -294,6 +318,7 @@ impl<'m> Builder<'m> {
                 .iter()
                 .map(|c| self.cross_atom(c, &binding, site)),
         );
+        parts.retain(|p| *p != Pred::True);
         let depth = id8(witnesses.len());
         // The rows this body reads. A row the action binds for its writes or for another
         // condition is not among them, and links no counted row.

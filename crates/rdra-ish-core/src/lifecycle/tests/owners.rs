@@ -757,6 +757,41 @@ fn a_relinks_moves_a_linked_child_and_an_unlinks_frees_it() {
     )));
 }
 
+/// A condition whose path follows the key that a step moves reads the parent the child gets: an
+/// open plan's price can be taken from any other, and a closed plan's cannot.
+#[test]
+fn a_condition_along_a_moved_key_reads_the_new_parent() {
+    let model = |join: &str| {
+        model_from(&format!(
+            r#"
+entity Plan "P" {{ id: Int @pk  open: Bool @default(false) }}
+entity Price "Pr" {{ id: Int @pk }}
+relate(Price, Plan, N:1)
+entity Sub "S" {{ id: Int @pk  price_id: Int }}
+relate(Sub, Price, N:1).key(price_id)
+usecase Open "open"
+sets(Open, Plan.open == true)
+usecase Change "change"
+relinks(Change, Sub, Price)
+condition OpenPlan "The plan of the new price is open"
+holds(OpenPlan, Plan.open == true){join}
+applies_to(OpenPlan, Change)
+property Fixed "the price never changes"
+  unchanged(Sub.price_id)
+"#
+        ))
+    };
+    let guard = |join: &str| {
+        let ts = TransitionSystem::build(&model(join), Bounds::VERIFY, &Scope::ALL).ts;
+        action(&ts, "Change").guards.clone()
+    };
+    let preds = |join: &str| guard(join).into_iter().map(|g| g.pred).collect::<Vec<_>>();
+    assert_eq!(
+        preds(".along(Sub, Price, Plan)"),
+        preds(".along(Price, Plan)")
+    );
+}
+
 /// The parent the use case writes is the one the child moves to, or is taken from: Reassign
 /// marks the handler it moves the case to busy, and Release frees the case's own handler.
 #[test]

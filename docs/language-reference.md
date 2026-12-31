@@ -1355,6 +1355,11 @@ chooses(PlaceOrder, OrderLine.quantity)
   and a line the stock does not cover refuses the whole call. An order that is cancelled gives its
   stock back in a use case of its own, one line per call
   (`samples/formal-verification/order_stock.rdra`).
+- A condition that reads a row of the line is asked for every line, over a join too:
+  `holds(ActiveAccount, Account.active == true).along(Line, Balance, Account)` refuses a call with one line on a closed
+  account, wherever it is in the list. A condition that reads no row of the line, such as one on the order's
+  customer, is asked once, before the call writes. One on each line that also looks through the rows of the
+  parent's entity is the error `UnsupportedMany`.
 - A value of each line can be added to a column of the parent, which starts at its `@default`:
   `sets(PlaceOrder, Order.total == Order.total + OrderLine.amount)`. The order the call returns and
   stores holds the sum of all its lines. The value may be on another parent of the line, such as
@@ -1577,7 +1582,9 @@ applies_to(Free, Reserve)
 
 #### The value a caller gives: `given`
 
-A condition reads a row that the use case updates as it was before the step. `given(Entity.column)`
+A condition reads a row that the use case updates as it was before the step, but for a key that the step
+[links or moves](#linking-moving-and-unlinking-an-existing-child-links-relinks-unlinks): a join over it leads to
+the new parent. `given(Entity.column)`
 in a comparison of `holds` is the value the caller gives the column in this call:
 
 ```rdra

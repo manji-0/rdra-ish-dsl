@@ -361,6 +361,8 @@ through that API, or the first step when the use case writes nothing through it,
   updated row and in the post-state for a created row; `given(E.c)` reads it in the
   post-state for either, which holds the value a `chooses` gave;
 - an atom on a parent the step only reads follows the join key;
+- where a `links` or `relinks` of `UC` sets `owner[p] := q` and the step binds one row of the parent's entity, a
+  join on that key between `p` and `q` is true, as in the post-state (`Builder::moved`);
 - an atom on any other entity reads one existing row per entity, linked to the step's rows
   by a direct `relate` when there is one and independent otherwise. A row that no chain of
   links reaches is the warning `UnjoinedGuardRead`.
@@ -547,8 +549,12 @@ with `p` for the row of `P` that `UC` creates. Both actions also choose the mark
 - the mark of `p` is `1`;
 - every other variable of `p` but the totals holds a value `UC` can give a row it creates, where that is one value
   or a listed choice (`GuardWhy::AsCreated`);
-- each guard of `UC` with no quantifier that reads only rows `UC_more_C` binds, where a row of another
-  entity that a guard on a total reads is bound as the `Parent` of `p`;
+- each conjunct of a guard of `UC` that reads `c`, a row that is one for each `c` or a total, under a quantifier too,
+  and each without a quantifier that reads only rows `UC_more_C` binds
+  (`build/many.rs::asked_of_each`). A row of another entity that such a conjunct reads is bound as the
+  `Parent` of `p`. Any other conjunct reads what no run of `UC_more_C` in the call changes, or counts rows
+  the call has added to, and `UC` asked for it before the call. A conjunct that reads `c` and quantifies over `P` is
+  the error `UnsupportedMany`;
 - for each unique set over `C` that holds `κ` and a column or key `UC` gives by choice, no present
   row agrees with `c` on the set (`GuardWhy::RowsDiffer`).
 
