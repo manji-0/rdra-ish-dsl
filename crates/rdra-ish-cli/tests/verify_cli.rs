@@ -3098,7 +3098,7 @@ fn engine_lines(stderr: &str) -> Vec<String> {
 /// A cone the symbolic engine's cost guard stops runs explicitly up to the cost cap, where
 /// explicit BFS can finish it; past that the engine decides the cone without the guard.
 /// microblog-oidc's AppSession cone of 4,489 states, which the guard stops, ends within the
-/// cost cap and runs explicitly. When the cost cap is 1,000 states
+/// first states an unreduced cone runs (`symbolic::TRY_AFTER`), so explicitly. When the cost cap is 1,000 states
 /// (`RDRA_ISH_SYMBOLIC_COST_CAP`) the explicit run stops there and the engine decides the
 /// cone from its set. Each prints what the
 /// engine-off run prints, to the byte.
@@ -3119,8 +3119,7 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
     assert!(
         within
             .iter()
-            .any(|l| l.starts_with("symbolic: capped states=8000000 ")
-                && l.ends_with(" ran=4489 past=false")),
+            .any(|l| l == "symbolic: short states=300000 ran=4489 past=false"),
         "{within:?}"
     );
     let past = engine_lines(&past.2);

@@ -1088,7 +1088,8 @@ route is the same on every machine; a cone it does not decide goes on as below, 
 (`targets.rs::ConePlan::short_run`). A reduced cone and an S skip the try. A unit cost 0.7 to 0.9 us
 on insurance-claim-ops' reduced cones, against 0.2 to 0.4 us on unreduced ones, and trying them
 took its `check` at two instances from 5.3 to 9.0 s; lowering the cost cap itself, which an S reads
-too, took it past 20 s. `RDRA_ISH_SYMBOLIC_TRY_AFTER` sets another count of states, for tests.
+too, took it past 20 s. Under `RDRA_ISH_SYMBOLIC_STATS` the first run prints a `short states=… ran=…
+past=…` line. `RDRA_ISH_SYMBOLIC_TRY_AFTER` sets another count of states, for tests.
 
 **Counted on the way.** Once that run holds 300,000 states (`symbolic::COUNT_AFTER`), the engine
 counts the system without its guard for at most 300,000 units of work, half a second at most

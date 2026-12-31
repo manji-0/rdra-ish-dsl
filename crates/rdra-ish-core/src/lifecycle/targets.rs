@@ -210,8 +210,14 @@ impl ConePlan {
         }
         capped.states = most;
         let run = (self.system.clone()).run_checking(capped, self.checks.clone());
-        match stopped_at(&run) {
-            Some(UndecidedWhy::StateCap(_)) => Short::Past,
+        let stopped = stopped_at(&run);
+        let past = matches!(stopped, Some(UndecidedWhy::StateCap(_)));
+        if super::symbolic::stats() {
+            let ran = run.states.len();
+            eprintln!("symbolic: short states={most} ran={ran} past={past}");
+        }
+        match stopped {
+            _ if past => Short::Past,
             Some(UndecidedWhy::MemoryCap(..)) => Short::Skipped,
             _ => Short::Ended(Box::new(run)),
         }
