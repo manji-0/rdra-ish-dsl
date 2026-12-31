@@ -1389,6 +1389,14 @@ pub(super) fn written_to(a: &ActionPlan<'_>, input: &str) -> Vec<String> {
     out
 }
 
+/// The entity whose version the caller last saw `input` is.
+fn seen_row<'a>(a: &'a ActionPlan<'_>, input: &str) -> Option<&'a str> {
+    a.fns.iter().find_map(|f| {
+        let input = f.inputs.iter().find(|i| i.name == input)?;
+        Some(f.rows[input.seen?].entity.as_str())
+    })
+}
+
 /// ` Checked by <condition> (<what it says>), ...`: what refuses the call for the value of `input`,
 /// or nothing.
 fn checked_by(a: &ActionPlan<'_>, input: &str) -> String {
@@ -1677,6 +1685,10 @@ pub(super) fn value_docs(a: &ActionPlan<'_>) -> Vec<String> {
         let checked = checked_by(a, &i.name);
         if i.clock {
             "The current time: read the clock once per call.".to_string()
+        } else if let Some(row) = seen_row(a, &i.name) {
+            format!(
+                "The version of {row} that the caller was shown: take it from the request. The version of the row loaded here always fits, so passing that one checks nothing.{checked}"
+            )
         } else if to.is_empty() && checked.is_empty() {
             "Read by the conditions.".to_string()
         } else if to.is_empty() {

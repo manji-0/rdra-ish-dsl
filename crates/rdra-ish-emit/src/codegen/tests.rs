@@ -3550,3 +3550,19 @@ fn the_traces_try_an_older_version_of_a_row() {
     assert!(lines("X Rejected Rename") > 0, "{}", traces.text);
     assert!(lines("X Rejected Drop") > 0, "{}", traces.text);
 }
+
+/// The version of the row the use case loads is at hand where the service gives its values, and
+/// always fits: the comment says which version to pass.
+#[test]
+fn the_comment_of_a_seen_version_says_to_take_it_from_the_request() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/seen_version.rdra");
+    for lang in [Lang::TypeScript, Lang::Rust, Lang::Go] {
+        let options = Options {
+            skeletons: true,
+            ..options("seen_version.rdra", lang)
+        };
+        let code = generate(&model_from(src), &options, &|_| None).expect("generates");
+        let says = "The version of Doc that the caller was shown: take it from the request.";
+        assert!(code.contains(says), "{lang:?}");
+    }
+}
