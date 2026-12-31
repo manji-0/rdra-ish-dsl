@@ -1223,7 +1223,6 @@ impl<'a> Succ<'a> {
 /// The graph `Refiner` refines a partition by: the silent edges between distinct states, by
 /// target and by source, and the rises by target.
 struct Stutter {
-    n: usize,
     pred: Adj,
     succ: Adj,
     rise_pred: Adj,
@@ -1238,7 +1237,6 @@ impl Stutter {
             || Adj::by_source(n, succ.list.len(), || between(silent).map(|(a, b)| (b, a))),
         );
         Stutter {
-            n,
             pred,
             succ,
             rise_pred,
@@ -1379,7 +1377,6 @@ impl Inert {
         });
         Some(Inert {
             graph: Stutter {
-                n: nodes,
                 pred,
                 succ,
                 rise_pred: Adj::new(nodes, &[]),
@@ -1423,11 +1420,12 @@ impl Inert {
 /// order the splitters come in.
 struct Refiner<'a> {
     graph: &'a Stutter,
+    /// Each state's block, with `MARK` added while a pass of `run` holds the state marked: a
+    /// pass reads both of every predecessor, and one array is one cache line for the two.
     block: Vec<u32>,
     members: Vec<Vec<u32>>,
     queued: Vec<bool>,
     work: VecDeque<u32>,
-    marked: Vec<bool>,
     stack: Vec<u32>,
     touched: Vec<u32>,
     /// Per block, how many touched states it holds, during a pass.
@@ -1437,10 +1435,15 @@ struct Refiner<'a> {
     hit: Vec<u32>,
 }
 
+/// Added to a state's block in `Refiner::block` while the state is marked. A block's number is
+/// below it (`Refiner::new`, `Refiner::fresh`).
+const MARK: u32 = 1 << 31;
+
 impl<'a> Refiner<'a> {
     /// `block`, each node's block, with every block on the list.
     fn new(graph: &'a Stutter, block: Vec<u32>) -> Self {
         let nblocks = block.iter().max().map_or(0, |b| *b as usize + 1);
+        assert!(nblocks <= MARK as usize, "a block's number is below MARK");
         let mut members: Vec<Vec<u32>> = vec![Vec::new(); nblocks];
         for (i, &b) in block.iter().enumerate() {
             members[b as usize].push(id32(i));
@@ -1451,7 +1454,6 @@ impl<'a> Refiner<'a> {
             members,
             queued: vec![true; nblocks],
             work: (0..id32(nblocks)).collect(),
-            marked: vec![false; graph.n],
             stack: Vec::new(),
             touched: Vec::new(),
             count: vec![0; nblocks],
@@ -1529,7 +1531,9 @@ impl<'a> Refiner<'a> {
         self.queued.push(false);
         self.count.push(0);
         self.part.push(u32::MAX);
-        id32(self.members.len() - 1)
+        let b = id32(self.members.len() - 1);
+        assert!(b < MARK, "a block's number is below MARK");
+        b
     }
 
     /// Splits each block some but not all of whose states `touched` holds, each once and
@@ -1577,44 +1581,49 @@ impl<'a> Refiner<'a> {
         while let Some(splitter) = self.work.pop_front() {
             self.queued[splitter as usize] = false;
             // The states outside the splitter that reach it through their block.
-            let (block, marked) = (&self.block, &mut self.marked);
+            let block = &mut self.block;
             let (stack, touched) = (&mut self.stack, &mut self.touched);
             touched.clear();
             for &t in &self.members[splitter as usize] {
                 for &p in graph.pred.of(t) {
-                    if block[p as usize] != splitter && !marked[p as usize] {
-                        marked[p as usize] = true;
+                    let b = &mut block[p as usize];
+                    if *b != splitter && *b < MARK {
+                        *b |= MARK;
                         stack.push(p);
                         touched.push(p);
                     }
                 }
             }
             while let Some(x) = stack.pop() {
+                let of_x = block[x as usize] & !MARK;
                 for &p in graph.pred.of(x) {
-                    if block[p as usize] == block[x as usize] && !marked[p as usize] {
-                        marked[p as usize] = true;
+                    let b = &mut block[p as usize];
+                    // A marked state's entry is no block's number.
+                    if *b == of_x {
+                        *b |= MARK;
                         stack.push(p);
                         touched.push(p);
                     }
                 }
             }
             for &x in touched.iter() {
-                marked[x as usize] = false;
+                block[x as usize] &= !MARK;
             }
             self.split_touched();
             // The states that rise into the splitter, which a silent pass never splits.
-            let (marked, touched) = (&mut self.marked, &mut self.touched);
+            let (block, touched) = (&mut self.block, &mut self.touched);
             touched.clear();
             for &t in &self.members[splitter as usize] {
                 for &p in graph.rise_pred.of(t) {
-                    if !marked[p as usize] {
-                        marked[p as usize] = true;
+                    let b = &mut block[p as usize];
+                    if *b < MARK {
+                        *b |= MARK;
                         touched.push(p);
                     }
                 }
             }
             for &x in touched.iter() {
-                marked[x as usize] = false;
+                block[x as usize] &= !MARK;
             }
             self.split_touched();
         }
