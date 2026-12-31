@@ -658,11 +658,12 @@ fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
 #[cfg(feature = "shadow")]
 fn shadow_met_early(whole: &TransitionSystem, system: &TransitionSystem, i: usize, caps: Caps) {
     const SHADOW_CAP: usize = 1_000_000;
+    // Past the run's own caps, where the first states settled what a stopped run leaves open.
     let caps = Caps {
         memory: None,
-        ..caps.without_views()
+        ..caps.without_views().with_states(SHADOW_CAP)
     };
-    let run = (system.clone()).run(caps.with_states(caps.states.min(SHADOW_CAP)));
+    let run = system.clone().run(caps);
     if !run.complete {
         crate::shadow::skipped(crate::shadow::Twin::MetEarly, crate::shadow::Skip::OverCap);
         return;
