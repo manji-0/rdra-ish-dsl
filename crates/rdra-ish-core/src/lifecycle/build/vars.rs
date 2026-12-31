@@ -156,7 +156,7 @@ impl Builder<'_> {
             | ColumnType::DateTime
                 if self.named.numeric.contains(&key) =>
             {
-                let ints = self.ts.ints.clone();
+                let ints = self.constants.of_column(&key);
                 let domain = match col.is_nullable {
                     true => Domain::NullableInt(ints),
                     false => Domain::Int(ints),
@@ -239,23 +239,11 @@ impl Builder<'_> {
                 .collect();
             self.ts.vars[var.index()].ends = ends;
         }
-        let constants = self
-            .constants
-            .get(&(ek, col.name.clone()))
-            .into_iter()
-            .flatten();
-        let decl = &mut self.ts.vars[var.index()];
-        (decl.numbers).extend(constants.filter_map(|n| decl.domain.of_number(*n)));
+        if self.constants.crowded.contains(&key) {
+            self.ts.crowded.insert(var);
+        }
         self.col_var.insert((e, col.name.clone()), var);
         Some(var)
-    }
-
-    /// The numbers a run explores in a number column.
-    fn numbers_of(&self, ek: EntityKey, column: &str) -> Vec<i64> {
-        let constants = self.constants.get(&(ek, column.to_string())).into_iter();
-        (0..=i64::from(self.bounds.int_max))
-            .chain(constants.flatten().copied())
-            .collect()
     }
 
     /// The integers the steps keep the column `col` of `e` in: its `@range` within the numbers
@@ -268,7 +256,7 @@ impl Builder<'_> {
     ) -> Option<(i64, Option<i64>)> {
         let range = col.range.as_ref()?;
         let int_max = self.bounds.int_max;
-        let explored = range.explored(self.numbers_of(ek, &col.name));
+        let explored = range.explored(self.constants.of_column(&(ek, col.name.clone())).iter());
         let left_out = if explored.is_none() {
             Some(RangeLeftOut::All)
         } else if range.takes_negatives() {
@@ -411,7 +399,7 @@ impl Builder<'_> {
         if self.named.reads_now || self.starts_at_now() {
             let var = self.push_var(
                 VarKind::Now,
-                Domain::Int(self.ts.ints.clone()),
+                Domain::Int(crate::lifecycle::types::Ints::up_to(self.bounds.int_max)),
                 Value(0),
                 Site::bare(ModelRef::Synthesized),
             );

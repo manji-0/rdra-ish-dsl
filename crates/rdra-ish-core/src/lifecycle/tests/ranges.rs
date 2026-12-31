@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::diagnostics::RdraError;
-use crate::lifecycle::types::GuardWhy;
+use crate::lifecycle::types::{GuardWhy, VarDecl, VarKind};
 
 const CART: &str = r#"
 entity Cart "Cart" {
@@ -213,4 +213,37 @@ fn a_literal_outside_the_range_is_an_error_of_its_line() {
         diag.error.to_string(),
         "ValueOutsideRange: Open sets Cart.qty to 0, outside its `@range(1..3)`"
     );
+}
+
+/// Two columns, `Cart.qty` compared with 90 constants and `Cart.price` with 1000; `more` is added.
+fn crowded(more: &str) -> TransitionSystem {
+    let many: Vec<String> = (0..90).map(|i| (2000 + 10 * i).to_string()).collect();
+    let src = CART
+        .replace(" @range(1..3)", "")
+        .replace(" @range(1..*)", "")
+        .replace("Cart.price == 5", "Cart.price > 1000")
+        .replace(
+            "Cart.qty == 5",
+            &format!("Cart.qty in ({})", many.join(", ")),
+        );
+    system_from(&format!("{src}{more}"), Bounds::STATES)
+}
+
+fn column_ints(ts: &TransitionSystem, column: &str) -> String {
+    let is = |v: &&VarDecl| matches!(&v.kind, VarKind::Column { column: c, .. } if c == column);
+    let decl = ts.vars().iter().find(is).expect("the column has a var");
+    decl.ints().expect("a number column").to_string()
+}
+
+/// The constants of a column take no room from one that nothing joins to it.
+#[test]
+fn a_column_leaves_out_numbers_for_its_own_constants_alone() {
+    let ts = crowded("");
+    assert_eq!(column_ints(&ts, "price"), "0..5, 999..1001");
+    let qty = column_ints(&ts, "qty");
+    assert!(qty.starts_with("0..5, 2000, 2010, "), "{qty}");
+    let joined = crowded("forbidden(Cart, Cart.qty > Cart.price)");
+    let qty = column_ints(&joined, "qty");
+    assert!(qty.starts_with("0..5, 1000, 2000, "), "{qty}");
+    assert_eq!(column_ints(&joined, "price"), qty);
 }

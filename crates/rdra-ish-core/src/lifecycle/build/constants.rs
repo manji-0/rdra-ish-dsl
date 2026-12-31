@@ -9,7 +9,7 @@
 //! A calculated column joins the ones it is worked out from: `amount - used` is 500 only where an
 //! amount is.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::naming::Named;
 use crate::lifecycle::types::{Domain, Ints};
@@ -23,10 +23,12 @@ type OfColumns = HashMap<Column, BTreeSet<i64>>;
 pub struct Constants {
     /// The numbers past `int_max` of each number column that has some.
     pub(super) columns: OfColumns,
-    /// The numbers of every Int-typed domain: `0..=int_max` and the constants of every column.
+    /// `0..=int_max` and the constants of every column.
     pub ints: Ints,
-    /// A value has no room for the numbers beside the constants, so they are left out.
-    pub crowded: bool,
+    /// The columns whose values have no room for the numbers beside their constants, which are
+    /// left out.
+    pub(super) crowded: HashSet<Column>,
+    int_max: u8,
 }
 
 impl Constants {
@@ -62,25 +64,42 @@ impl Constants {
                     break;
                 }
             }
-            let all = l.values().chain(h.values()).flatten().copied();
-            let ints = Ints::with(int_max, all);
-            let of = |columns| Constants {
-                columns,
-                ints: ints.clone(),
-                crowded: beside == 0,
-            };
-            (of(l), of(h))
+            (l, h)
         };
-        let all = at(1);
-        match all.0.fit() {
-            true => all,
-            false => at(0),
+        let ((l, h), (alone_l, alone_h)) = (at(1), at(0));
+        let mut both = (
+            Constants::new(l, alone_l, int_max),
+            Constants::new(h, alone_h, int_max),
+        );
+        let all = Ints::with(int_max, both.0.ints.iter().chain(both.1.ints.iter()));
+        both.0.ints = all.clone();
+        both.1.ints = all;
+        both
+    }
+
+    /// The constants of each column with the numbers beside them, and `alone` of a column whose
+    /// values have no room for those. Joined columns have one set, so they take one side together.
+    fn new(mut columns: OfColumns, mut alone: OfColumns, int_max: u8) -> Constants {
+        let mut crowded = HashSet::new();
+        for (column, past) in &mut columns {
+            // Null and each number.
+            if !Domain::admits(1 + usize::from(int_max) + 1 + past.len()) {
+                *past = alone.remove(column).unwrap_or_default();
+                crowded.insert(column.clone());
+            }
+        }
+        Constants {
+            ints: Ints::with(int_max, columns.values().flatten().copied()),
+            columns,
+            crowded,
+            int_max,
         }
     }
 
-    /// Whether a value has room for null and each number.
-    fn fit(&self) -> bool {
-        Domain::admits(self.ints.len() + 1)
+    /// The numbers a run explores in a number column.
+    pub(super) fn of_column(&self, column: &Column) -> Ints {
+        let past = self.columns.get(column).into_iter().flatten();
+        Ints::with(self.int_max, past.copied())
     }
 }
 
@@ -88,23 +107,11 @@ impl Constants {
 const MOST: i64 = i32::MAX as i64;
 
 impl Named {
-    /// The numbers past `int_max` of each number column that has some. Where a value has no room
-    /// for them all, a constant comes without the numbers beside it.
+    /// The numbers past `int_max` of each number column that has some. Where the values of
+    /// a column have no room for them all, its constants come without the numbers beside them.
     pub fn constants(&self, model: &SemanticModel, int_max: u8) -> Constants {
-        let at = |beside: i64| {
-            let columns = self.constants_beside(model, int_max, beside, OfColumns::new());
-            let ints = Ints::with(int_max, columns.values().flatten().copied());
-            Constants {
-                columns,
-                ints,
-                crowded: beside == 0,
-            }
-        };
-        let all = at(1);
-        match all.fit() {
-            true => all,
-            false => at(0),
-        }
+        let at = |beside| self.constants_beside(model, int_max, beside, OfColumns::new());
+        Constants::new(at(1), at(0), int_max)
     }
 
     /// The integers the model writes: beside a number column, or as its `@default`.

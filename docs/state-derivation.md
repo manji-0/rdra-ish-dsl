@@ -509,7 +509,7 @@ bounds: 1 instance per entity, Int 0..5, 499..501; no state cap per cone; entiti
   of 50,001. A `@derived` column shares them with the columns it is worked out from: a rule on `amount - used >= 500` gives
   `amount` its 499, 500 and 501. No other column takes more values.
 - A state holds 256 values of a column. Where the constants and their neighbours do not fit, the
-  neighbours are left out; where the constants alone do not, the column is `DomainTooLarge`.
+  neighbours are left out of that column and the ones joined to it; where the constants alone do not, the column is `DomainTooLarge`.
 - A run holds no number between. A count that goes up by one stops at 5, before its 20. A state it
   would reach there, a use case it would let run, a deadlock it would end, a rule it would give something to say and a `can_reach` it would meet are then
   warnings that say `at the bound`, with the `--int-range-max` that decides them. An `eventually` or a `leads_to` that

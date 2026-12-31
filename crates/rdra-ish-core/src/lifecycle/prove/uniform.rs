@@ -56,7 +56,6 @@ pub fn same_up_to_bound(a: &TransitionSystem, b: &TransitionSystem) -> Result<()
         VarDecl {
             base: Value::NULL,
             domain,
-            numbers: Vec::new(),
             ..v.clone()
         }
     };
@@ -122,7 +121,8 @@ fn same_action(
                 let sum = g.sum();
                 g.site == h.site
                     && sum == h.sum()
-                    && sum.is_some_and(|s| g.pred == s.pred(&a.ints) && h.pred == s.pred(&b.ints))
+                    && sum
+                        .is_some_and(|s| g.pred == s.pred(s.ints(a)) && h.pred == s.pred(s.ints(b)))
             }
             _ => g == h,
         };
@@ -235,9 +235,8 @@ fn rooms_of_additions(ts: &TransitionSystem, x: &Action) -> bool {
 /// in `ts` whose sum it has, in order, one site and no conditions.
 fn is_addition(ts: &TransitionSystem, var: VarId, arms: &[Arm], k: i64) -> bool {
     let decl = ts.var(var);
-    let expected = (decl.numbers.iter()).filter_map(|from| Some((*from, decl.plus(*from, k)?)));
     let site = arms.first().map(|x| &x.site);
-    arms.iter().map(|x| (x.from, x.to)).eq(expected)
+    arms.iter().map(|x| (x.from, x.to)).eq(decl.sums(k))
         && arms
             .iter()
             .all(|x| Some(&x.site) == site && x.conds.is_empty())

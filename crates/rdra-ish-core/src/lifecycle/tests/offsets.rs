@@ -297,7 +297,7 @@ fn a_sum_is_one_equation_at_every_range() {
         .collect::<Vec<_>>();
     assert_eq!(sums.len(), 2);
     for (sum, pred) in sums {
-        assert_eq!(sum.pred(&a.ints), pred);
+        assert_eq!(sum.pred(sum.ints(&a)), pred);
     }
     crate::lifecycle::prove::same_up_to_bound(&a, &b).unwrap();
     for g in b.actions.iter_mut().flat_map(|x| &mut x.guards) {

@@ -94,6 +94,49 @@ struct From {
 }
 
 impl TransitionSystem {
+    /// Two number columns that a predicate copies, compares or sums and that hold other numbers. A
+    /// value of the one would then be another number of the other: `Named::joined` lacks the pair.
+    pub(super) fn joined_apart(&self) -> Option<[VarId; 2]> {
+        fn pairs(p: &Pred, f: &mut impl FnMut(&Term, &Term)) {
+            match p {
+                Pred::Cmp(a, _, b) => f(a, b),
+                Pred::In(a, bs) => bs.iter().for_each(|b| f(a, b)),
+                Pred::Not(x) => pairs(x, f),
+                Pred::And(xs) | Pred::Or(xs) => xs.iter().for_each(|x| pairs(x, f)),
+                Pred::Forall { body, .. }
+                | Pred::Exists { body, .. }
+                | Pred::Count { body, .. } => pairs(body, f),
+                Pred::True | Pred::False => {}
+            }
+        }
+        let mut apart = None;
+        let mut see = |a: &Term, b: &Term| {
+            for a in a.leaves() {
+                for b in b.leaves() {
+                    let (Term::Slot { var: a, .. }, Term::Slot { var: b, .. }) = (a, b) else {
+                        continue;
+                    };
+                    if let (Some(x), Some(y)) = (self.var(*a).ints(), self.var(*b).ints()) {
+                        if x != y {
+                            apart = Some([*a, *b]);
+                        }
+                    }
+                }
+            }
+        };
+        for g in self.actions.iter().flat_map(|a| &a.guards) {
+            pairs(&g.pred, &mut see);
+            if let Some(sum) = g.sum() {
+                see(&sum.before, &sum.after);
+                see(&sum.amount, &sum.after);
+            }
+        }
+        (self.invariants.iter()).for_each(|i| pairs(&i.body, &mut see));
+        (self.after.iter().flat_map(|a| &a.steps)).for_each(|s| pairs(&s.post, &mut see));
+        (self.properties.iter().flat_map(|p| p.formula.preds())).for_each(|p| pairs(p, &mut see));
+        apart
+    }
+
     /// The first gap in the numbers of a column that its steps would count across, one by one.
     pub(super) fn gap(&self) -> Option<Short> {
         if self.ints.is_run() {
@@ -206,10 +249,8 @@ impl TransitionSystem {
 
     /// A constant a column of `cone` holds without the numbers beside it.
     fn alone(&self, cone: &Cone) -> Option<Short> {
-        if !self.crowded {
-            return None;
-        }
-        cone.vars.iter().find_map(|&var| {
+        let mut crowded = (cone.vars.iter()).filter(|var| self.crowded.contains(var));
+        crowded.find_map(|&var| {
             let number = self.past(var).next()?;
             let column = self.column_text(var)?;
             Some(Short {
@@ -221,8 +262,11 @@ impl TransitionSystem {
 
     /// The numbers of `var` past the range.
     fn past(&self, var: VarId) -> impl Iterator<Item = i64> + '_ {
-        let decl = self.var(var);
-        let numbers = decl.numbers.iter().filter_map(|v| decl.domain.number(*v));
+        let numbers = self
+            .var(var)
+            .ints()
+            .into_iter()
+            .flat_map(|ints| ints.iter());
         numbers.filter(|n| *n > i64::from(self.bounds.int_max))
     }
 
@@ -307,10 +351,9 @@ impl TransitionSystem {
         let mut gives = |n| gives_to(from, gap, n);
         match decl.start {
             Start::Base => gives(decl.domain.number(decl.base)),
-            _ => decl
-                .numbers
-                .iter()
-                .for_each(|v| gives(decl.domain.number(*v))),
+            _ => {
+                (decl.ints().into_iter().flat_map(|ints| ints.iter())).for_each(|n| gives(Some(n)))
+            }
         }
         for action in &self.actions {
             let pins = |g: &&Guard| {
@@ -633,22 +676,27 @@ forbidden(Order, total > 500)
         assert_eq!(found("both == 14, qty < 3"), None);
     }
 
-    /// Many numbers on one entity leave the others without the neighbours of their constants.
+    /// Many numbers on one column leave it without the neighbours of its constants, and no other.
     #[test]
     fn a_rule_without_the_numbers_beside_its_constant_holds_at_the_bound() {
-        let model = |others: usize| {
-            let sets: String = (0..others)
+        let model = |many: usize, column: &str| {
+            let sets: String = (0..many)
                 .map(|i| {
                     format!(
-                        "usecase B{i} \"b\"\ncreates(B{i}, B)\nsets(B{i}, B.n == {})\n",
+                        "usecase B{i} \"b\"\ncreates(B{i}, {})\nsets(B{i}, {column} == {})\n",
+                        &column[..1],
                         2000 + 10 * i
                     )
                 })
                 .collect();
-            format!("entity A \"A\" {{ id: Int @pk  k: Int }}\nentity B \"B\" {{ id: Int @pk  n: Int }}\nusecase Add \"a\"\ncreates(Add, A)\nchooses(Add, A.k)\nforbidden(A, k > 1000)\n{sets}")
+            format!("entity A \"A\" {{ id: Int @pk  k: Int }}\nentity B \"B\" {{ id: Int @pk  n: Int }}\nusecase Add \"a\"\ncreates(Add, A)\nsets(Add, A.k == 1)\nforbidden(A, k > 5000)\n{sets}")
         };
-        assert_eq!(held(&model(2)), []);
-        let alone = Gap::Alone { number: 1000 };
-        assert_eq!(held(&model(120)), [("Forbidden_A_0".to_string(), alone)]);
+        assert_eq!(held(&model(2, "A.k")), []);
+        let alone = Gap::Alone { number: 2000 };
+        assert_eq!(
+            held(&model(120, "A.k")),
+            [("Forbidden_A_0".to_string(), alone)]
+        );
+        assert_eq!(held(&model(120, "B.n")), []);
     }
 }

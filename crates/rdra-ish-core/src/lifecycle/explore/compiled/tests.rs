@@ -235,8 +235,8 @@ fn a_compiled_sum_says_what_its_cases_do() {
                 let compiled = Compiled::guard(&ts, guard);
                 assert!(matches!(compiled.0, Body::Node(Node::Sum { .. })));
                 assert_eq!(
-                    sum.cases(&ts.ints),
-                    sum.pred(&ts.ints)
+                    sum.cases(sum.ints(&ts)),
+                    sum.pred(sum.ints(&ts))
                         .nodes()
                         .filter(|p| matches!(p, Pred::And(_)))
                         .count()

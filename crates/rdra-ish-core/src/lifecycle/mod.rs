@@ -139,7 +139,7 @@ pub struct TransitionSystem {
     properties: Vec<Property>,
     reach: Vec<Reach>,
     now: Option<VarId>,
-    /// The numbers of every Int-typed domain.
+    /// `0..=int_max` and the constants of every number column.
     ints: types::Ints,
     offsets: Vec<usize>,
     width: usize,
@@ -162,9 +162,9 @@ pub struct TransitionSystem {
     s_over_work: work::SOverWork,
     /// What the cone this system is, or was reduced from, cannot count up to (`short.rs`).
     short: Option<Short>,
-    /// The constants of the model stand without the numbers beside them, for want of room in a
-    /// value (`build/constants.rs`). Read on the whole system alone.
-    crowded: bool,
+    /// The number columns whose constants stand without the numbers beside them, for want of room
+    /// in a value (`build/constants.rs`). Read on the whole system alone.
+    crowded: std::collections::BTreeSet<VarId>,
 }
 
 impl TransitionSystem {
@@ -200,12 +200,11 @@ impl TransitionSystem {
 
     /// The greatest number a run has in `var`.
     pub(crate) fn most_number(&self, var: VarId) -> i64 {
-        let decl = self.var(var);
-        let most = decl.numbers.last().and_then(|v| decl.domain.number(*v));
-        most.unwrap_or(i64::from(self.bounds.int_max))
+        let ints = self.var(var).ints();
+        ints.map_or(i64::from(self.bounds.int_max), types::Ints::most)
     }
 
-    /// The numbers of every Int-typed domain.
+    /// `0..=int_max` and the constants of every number column.
     pub fn ints(&self) -> &types::Ints {
         &self.ints
     }
@@ -238,7 +237,7 @@ impl TransitionSystem {
             clock: None,
             s_over_work: work::SOverWork::default(),
             short: None,
-            crowded: false,
+            crowded: Default::default(),
         }
     }
 

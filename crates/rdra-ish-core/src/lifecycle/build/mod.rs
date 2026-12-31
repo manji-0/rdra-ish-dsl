@@ -17,7 +17,7 @@ mod syntax_dump;
 mod transitions;
 mod vars;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use super::diag::{Diag, StateDiag};
 use super::types::{
@@ -66,8 +66,7 @@ struct Builder<'m> {
     model: &'m SemanticModel,
     bounds: Bounds,
     named: Named,
-    /// The numbers past `int_max` that a run explores in each number column.
-    constants: HashMap<(EntityKey, String), BTreeSet<i64>>,
+    constants: Constants,
     /// Whether the semantic reference reads what the builder does.
     refers: bool,
     ts: TransitionSystem,
@@ -114,14 +113,13 @@ struct Builder<'m> {
 impl<'m> Builder<'m> {
     fn new(model: &'m SemanticModel, bounds: Bounds, named: Named, constants: Constants) -> Self {
         let mut ts = TransitionSystem::empty(bounds.clone());
-        ts.ints = constants.ints;
-        ts.crowded = constants.crowded;
+        ts.ints = constants.ints.clone();
         ts.clock = named.clock(model);
         Builder {
             model,
             bounds,
             named,
-            constants: constants.columns,
+            constants,
             refers: true,
             ts,
             ent_of: HashMap::new(),
@@ -148,6 +146,7 @@ impl<'m> Builder<'m> {
     fn finish(mut self, scope: &Scope) -> Built {
         self.ts.layout();
         self.ts.short = self.ts.gap();
+        debug_assert_eq!(self.ts.joined_apart(), None, "columns with other numbers");
         #[cfg(test)]
         self.plant_syntax_fault();
         #[cfg(any(test, feature = "shadow"))]
@@ -465,8 +464,6 @@ impl<'m> Builder<'m> {
 
     fn push_var(&mut self, kind: VarKind, domain: Domain, base: Value, site: Site) -> VarId {
         let id = VarId::at(self.ts.vars.len());
-        let range = (0..=i64::from(self.bounds.int_max)).filter_map(|n| domain.of_number(n));
-        let numbers = range.collect();
         self.ts.vars.push(VarDecl {
             kind,
             domain,
@@ -474,7 +471,6 @@ impl<'m> Builder<'m> {
             start: Start::Base,
             site,
             ends: Vec::new(),
-            numbers,
         });
         id
     }

@@ -733,7 +733,6 @@ mod proofs {
             start: Start::Base,
             site: Site::bare(ModelRef::Synthesized),
             ends: Vec::new(),
-            numbers: Vec::new(),
         };
         let column = |entity: EntId| VarKind::Column {
             entity,
@@ -865,7 +864,7 @@ mod proofs {
             clock: None,
             s_over_work: Default::default(),
             short: None,
-            crowded: false,
+            crowded: Default::default(),
             bit_tables: Default::default(),
         }
     }

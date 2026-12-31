@@ -7,7 +7,7 @@
 - A run explores the numbers the model names beside `0..5`. `fee >= 500` or `sets(UC, E.fee == 500)`, which was the error
   `IntLiteralOutOfBounds`, gives the column 499, 500 and 501; a `@default` past the range gives itself, and a
   `@range(10..30)` 10, 11 and 30 in place of the numbers 0 to 5 it can never hold. Columns that a copy, a comparison or a sum
-  joins share them, and so do a `@derived` column and the ones it is worked out from ([Constants of the model](docs/state-derivation.md#constants-of-the-model)). The numbers print as `Int 0..5, 499..501`.
+  joins share them, and so do a `@derived` column and the ones it is worked out from; the constants of any other column take no room from them ([Constants of the model](docs/state-derivation.md#constants-of-the-model)). The numbers print as `Int 0..5, 499..501`.
   A model that names a 5, the top of the range, gets a 6 too, so a rule `qty > 5` that passed can now
   fail, with the step that breaks it. A model whose numbers are all below 5 gives what it gave. The error stays for
   a number below 0, one past 2147483647, and one an arithmetic `@derived` column cannot be.

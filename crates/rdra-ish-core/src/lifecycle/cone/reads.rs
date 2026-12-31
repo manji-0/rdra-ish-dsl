@@ -41,7 +41,6 @@ fn system() -> TransitionSystem {
         start: Start::Base,
         site: site(),
         ends: Vec::new(),
-        numbers: Vec::new(),
     };
     let column = || VarKind::Column {
         entity: E,

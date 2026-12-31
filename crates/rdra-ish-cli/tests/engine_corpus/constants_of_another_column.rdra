@@ -1,0 +1,43 @@
+// trap: the numbers one column leaves no room for are left out of another.
+// A value has room for 256 numbers. The 90 constants of `Lot.size` do not fit there with the ones
+// beside each, so `size` holds them alone. `Box.weight`, which nothing joins to it, holds 999,
+// 1000 and 1001 all the same.
+// - Forbidden_Box_0 (weight > 1000): 1001 alone breaks it.
+// - Forbidden_Box_1 (`sealed`, weight < 1000): `Seal` runs at 1000 or more alone.
+// - Forbidden_Lot_0 (`closed`, size == 2890): the greatest constant is held.
+// expect Forbidden_Box_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Box_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Lot_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+entity Box "Box" {
+  id: Int @pk
+  weight: Int
+  status: Enum(open, sealed) @default(open) @end(open, sealed)
+}
+entity Lot "Lot" {
+  id: Int @pk
+  size: Int @default(0)
+  status: Enum(open, closed) @default(open) @end(open, closed)
+}
+usecase Pack "pack"
+usecase Seal "seal"
+usecase Start "start"
+usecase Fill "fill"
+usecase Close "close"
+creates(Pack, Box)
+chooses(Pack, Box.weight)
+condition Heavy "heavy"
+holds(Heavy, Box.weight >= 1000)
+updates(Seal, Box)
+transitions(Seal, Box.status, open -> sealed)
+applies_to(Heavy, Seal)
+creates(Start, Lot)
+updates(Fill, Lot)
+sets(Fill, Lot.size == 2890)
+condition Known "a known size"
+holds(Known, Lot.size in (2000, 2010, 2020, 2030, 2040, 2050, 2060, 2070, 2080, 2090, 2100, 2110, 2120, 2130, 2140, 2150, 2160, 2170, 2180, 2190, 2200, 2210, 2220, 2230, 2240, 2250, 2260, 2270, 2280, 2290, 2300, 2310, 2320, 2330, 2340, 2350, 2360, 2370, 2380, 2390, 2400, 2410, 2420, 2430, 2440, 2450, 2460, 2470, 2480, 2490, 2500, 2510, 2520, 2530, 2540, 2550, 2560, 2570, 2580, 2590, 2600, 2610, 2620, 2630, 2640, 2650, 2660, 2670, 2680, 2690, 2700, 2710, 2720, 2730, 2740, 2750, 2760, 2770, 2780, 2790, 2800, 2810, 2820, 2830, 2840, 2850, 2860, 2870, 2880, 2890))
+updates(Close, Lot)
+transitions(Close, Lot.status, open -> closed)
+applies_to(Known, Close)
+forbidden(Box, weight > 1000)
+forbidden(Box, status == sealed, weight < 1000)
+forbidden(Lot, status == closed, size == 2890)

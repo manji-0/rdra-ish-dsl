@@ -548,13 +548,13 @@ impl Compiled {
             }
             _ => None,
         };
-        let sum = (guard.sum()).filter(|s| s.pred(&ts.ints) == guard.pred);
+        let sum = (guard.sum()).filter(|s| s.pred(s.ints(ts)) == guard.pred);
         let node = sum.and_then(|s| {
             let cells = [int(&s.before)?.0, int(&s.amount)?.0, int(&s.after)?.0];
             Some(Node::Sum {
                 cells,
                 minus: s.minus,
-                ints: ts.ints.clone(),
+                ints: s.ints(ts).clone(),
             })
         });
         match node {
@@ -631,7 +631,7 @@ pub(super) fn eval_guard(
     // `TransitionSystem::with_more_ints` widens the range of one action's guards alone: the cases
     // of another's sum are those of the narrower range.
     let (sum, cases) = match (guard.sum(), &guard.pred) {
-        (Some(sum), Pred::Or(cases)) if cases.len() == sum.cases(&ts.ints) => (sum, cases),
+        (Some(sum), Pred::Or(cases)) if cases.len() == sum.cases(sum.ints(ts)) => (sum, cases),
         _ => return ts.eval(&guard.pred, state, &mut env),
     };
     let read = |t: &Term| match t {
@@ -645,7 +645,7 @@ pub(super) fn eval_guard(
         } => next.get(ts, *var, usize::from(params[usize::from(*p)])),
         _ => panic!("a sum reads slots of the step's rows"),
     };
-    let case = sum.case(read(&sum.before).0, read(&sum.amount).0, &ts.ints);
+    let case = sum.case(read(&sum.before).0, read(&sum.amount).0, sum.ints(ts));
     case.is_some_and(|i| ts.eval(&cases[i], state, &mut env))
 }
 

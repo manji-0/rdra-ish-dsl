@@ -190,7 +190,7 @@ pub(crate) fn describe_slot(
 
 pub(super) fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis {
     let decl = ts.var(var);
-    let ints = || decl.ints().expect("an Int-typed column");
+    let ints = || decl.ints().expect("an Int-typed column").clone();
     let kind = match (&decl.kind, &decl.domain) {
         (VarKind::Prop { key, .. }, _) => AxisKind::Proposition {
             axis_key: key.clone(),

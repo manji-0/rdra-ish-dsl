@@ -152,8 +152,8 @@ variation column only such lines mention is read by nothing, and has no variable
 - the constants of each column that a copy, a comparison or a sum joins to `c`, through any number of
   joins; a `@derived` column that something reads is joined to each column of its expression.
 
-A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of every column together are more
-than 256 values, a literal `k` gives `k` alone. The two models of a refinement take the constants of the columns the
+A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of `c` together are more
+than 256 values, a literal `k` gives `k` alone to `c` and to the columns joined to it. The two models of a refinement take the constants of the columns the
 block maps from both ([refinement.md](./refinement.md)). `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
 
 A state is an assignment `s` of a domain value to every component. Some columns have no

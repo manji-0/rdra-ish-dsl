@@ -439,6 +439,24 @@ impl WideExit {
     }
 }
 
+/// The numbers past `top` that one more run of an action whose steps add `by` may need in a column
+/// of `held`: those it has, and what the steps make of them, as many as a byte holds beside
+/// `0..=top`.
+fn sums_past(held: &Ints, by: &[i64], top: u8) -> Vec<i64> {
+    if by.is_empty() && held.is_run() {
+        return Vec::new();
+    }
+    let wanted = |n: &i64| *n > i64::from(top) && *n < i64::from(i32::MAX);
+    let mut past: Vec<i64> = held.iter().filter(wanted).collect();
+    for n in by.iter().flat_map(|k| held.iter().map(move |n| n + k)) {
+        let fits = Domain::admits(usize::from(top) + 3 + past.len());
+        if wanted(&n) && fits && !past.contains(&n) {
+            past.push(n);
+        }
+    }
+    past
+}
+
 impl TransitionSystem {
     pub(crate) fn failed_checks<'a>(&'a self, act: ActId, s: &StateSlice) -> FailedAction<'a> {
         let action = &self.actions[act.index()];
@@ -676,16 +694,21 @@ impl TransitionSystem {
         Some(room)
     }
 
-    /// Every Int-typed domain holds `ints`: what the vars and `act` hold is the same numbers.
-    fn widen(&mut self, ints: Ints, act: ActId) {
+    /// Every number column holds `0..=top` and what `sums_past` gives for its numbers: what the
+    /// vars and `act` hold is the same numbers. Joined columns still have the same ones.
+    fn widen(&mut self, top: u8, act: ActId) {
+        let steps = self.steps_past(act);
         let old = self.vars.clone();
         for (var, old) in self.vars.iter_mut().zip(&old) {
             if let Domain::Int(held) | Domain::NullableInt(held) = &mut var.domain {
-                *held = ints.clone();
+                // A read of the clock takes its value for the number.
+                *held = match var.kind {
+                    crate::lifecycle::VarKind::Now => Ints::up_to(top),
+                    _ => Ints::with(top, sums_past(held, &steps, top)),
+                };
             }
             let to = |v: &mut Value| *v = old.domain.value_in(*v, &var.domain);
             to(&mut var.base);
-            var.numbers.iter_mut().for_each(to);
         }
         let vars = &self.vars;
         let to = |var: &VarId, v: &mut Value| {
@@ -712,13 +735,16 @@ impl TransitionSystem {
                 _ => {}
             }
         }
-        self.ints = ints;
+        let all = self
+            .vars
+            .iter()
+            .filter_map(|v| v.ints())
+            .flat_map(Ints::iter);
+        self.ints = Ints::with(top, all);
     }
 
-    /// The numbers past `top` that one more run of `act` may need where the model has constants:
-    /// the constants, and what the additions and sums of `act` make of the numbers there are, as
-    /// many as a byte holds beside `0..=top`.
-    fn sums_past(&self, act: ActId, top: u8) -> Vec<i64> {
+    /// What the additions and sums of `act` add to a number where the model has constants.
+    fn steps_past(&self, act: ActId) -> Vec<i64> {
         if self.ints.is_run() {
             return Vec::new();
         }
@@ -729,17 +755,13 @@ impl TransitionSystem {
         });
         let mut by: Vec<i64> = offsets.collect();
         for sum in action.guards.iter().filter_map(Guard::sum) {
-            by.extend(self.ints.iter().map(|n| if sum.minus { -n } else { n }));
+            by.extend(
+                sum.ints(self)
+                    .iter()
+                    .map(|n| if sum.minus { -n } else { n }),
+            );
         }
-        let wanted = |n: &i64| *n > i64::from(top) && *n < i64::from(i32::MAX);
-        let mut past: Vec<i64> = self.ints.iter().filter(wanted).collect();
-        for n in by.iter().flat_map(|k| self.ints.iter().map(move |n| n + k)) {
-            let fits = Domain::admits(usize::from(top) + 3 + past.len());
-            if wanted(&n) && fits && !past.contains(&n) {
-                past.push(n);
-            }
-        }
-        past
+        by
     }
 
     /// The system with an Int range wide enough for one more run of `act` from any state of
@@ -800,15 +822,16 @@ impl TransitionSystem {
         room.reduction = None;
         let widest = calculated.iter().map(|c| c.1).fold(top, u8::max);
         room.bounds.int_max = widest;
-        room.widen(Ints::with(widest, self.sums_past(act, widest)), act);
+        room.widen(widest, act);
+        let sums: Vec<Option<Pred>> = (room.actions[act.index()].guards.iter())
+            .map(|g| g.sum().map(|sum| sum.pred(sum.ints(&room))))
+            .collect();
         let action = &mut room.actions[act.index()];
+        for (g, sum) in action.guards.iter_mut().zip(sums) {
+            g.pred = sum.unwrap_or_else(|| g.pred.clone());
+        }
         // The range now holds every sum of the step's columns.
         action.guards.retain(|g| g.why != GuardWhy::Room);
-        for g in &mut action.guards {
-            if let Some(sum) = g.sum() {
-                g.pred = sum.pred(&room.ints);
-            }
-        }
         for eff in &mut action.effects {
             match eff {
                 Effect::Transition {
@@ -821,7 +844,7 @@ impl TransitionSystem {
                         continue;
                     };
                     let domain = &room.vars[var.index()].domain;
-                    *arms = (self.ints.iter())
+                    *arms = (self.var(*var).ints().into_iter().flat_map(Ints::iter))
                         .filter_map(|n| {
                             Some(Arm {
                                 from: domain.of_number(n)?,
@@ -845,7 +868,13 @@ impl TransitionSystem {
                     let offered: Vec<Value> = values.iter().map(|c| c.value).collect();
                     values.extend(
                         (i64::from(self.bounds.int_max) + 1..=i64::from(top))
-                            .chain(room.ints.iter().filter(|n| *n > i64::from(widest)))
+                            .chain(
+                                domain
+                                    .ints()
+                                    .into_iter()
+                                    .flat_map(Ints::iter)
+                                    .filter(|n| *n > i64::from(widest)),
+                            )
                             .filter_map(|n| domain.of_number(n))
                             .filter(|v| !offered.contains(v))
                             .map(|value| Choice {

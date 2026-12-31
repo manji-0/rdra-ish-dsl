@@ -136,39 +136,33 @@ pub struct VarDecl {
     pub site: Site,
     /// `@end(..)` values of a column: a slot may stay at one for good.
     pub ends: Vec<Value>,
-    /// The numbers of an Int-typed column, in order and without null: `0..=int_max` and the
-    /// constants the model compares it with or writes to it (`build/constants.rs`). A choice of
-    /// any number offers these, and a sum ends in one of them. Its domain, which every such
-    /// column shares, holds the constants of the others too.
-    pub numbers: Vec<Value>,
 }
 
 impl VarDecl {
-    /// The values a choice of any value offers: of an Int-typed column its own numbers and null,
-    /// not the constants of other columns.
-    pub fn offered<'a>(&'a self, ts: &super::TransitionSystem) -> impl Iterator<Item = Value> + 'a {
-        let own = |v: &Value| self.domain.number(*v).is_none() || self.numbers.contains(v);
-        (0..self.domain.size(ts)).map(Value::at).filter(own)
+    /// The values a choice of any value offers.
+    pub fn offered(&self, ts: &super::TransitionSystem) -> impl Iterator<Item = Value> {
+        (0..self.domain.size(ts)).map(Value::at)
     }
 
     /// The numbers of an Int-typed column.
-    pub fn ints(&self) -> Option<Ints> {
-        let numbers = self.numbers.iter().filter_map(|v| self.domain.number(*v));
-        Some(Ints::with(self.domain.ints()?.top, numbers))
+    pub fn ints(&self) -> Option<&Ints> {
+        self.domain.ints()
     }
 
-    /// The number `k` more than `from`, where the column has it.
-    pub fn plus(&self, from: Value, k: i64) -> Option<Value> {
-        let sum = self.domain.number(from)?.checked_add(k)?;
-        let to = self.domain.of_number(sum)?;
-        self.numbers.contains(&to).then_some(to)
+    /// Each number of an Int-typed column, by value, and the value `k` more, where the column has it.
+    pub fn sums(&self, k: i64) -> impl Iterator<Item = (Value, Value)> + '_ {
+        let numbers = self.ints().into_iter().flat_map(Ints::iter);
+        numbers.filter_map(move |n| {
+            let to = self.domain.of_number(n.checked_add(k)?)?;
+            Some((self.domain.of_number(n)?, to))
+        })
     }
 
     /// The guard that the column in `slot` has a number `k` more than its own: `col <= int_max -
     /// k` over `0..=int_max`, and the numbers past it one by one. `None` where every number it has
     /// from `-k` up does.
     pub fn room(&self, k: i64, slot: &Term, int_max: u8) -> Option<Pred> {
-        let numbers = || self.numbers.iter().filter_map(|v| self.domain.number(*v));
+        let numbers = || self.ints().into_iter().flat_map(Ints::iter);
         let top = i64::from(int_max);
         let past: Vec<i64> = numbers().filter(|n| *n > top).collect();
         if k == 0 || (k < 0 && past.is_empty()) {
@@ -280,9 +274,9 @@ pub enum Domain {
     NullableBool,
     /// null | present
     Nullable,
-    /// The numbers a run explores.
+    /// The numbers a run explores in the column.
     Int(Ints),
-    /// null | the numbers a run explores
+    /// null | the numbers a run explores in the column
     NullableInt(Ints),
     /// A slot of the parent entity; `optional` adds `null` (not linked) as value 0.
     Instance {
@@ -291,16 +285,15 @@ pub enum Domain {
     },
 }
 
-/// The numbers a run explores, in order, so that one value of an Int-typed domain is below
-/// another exactly when its number is: `0..=top` and then `beyond`, the numbers past it. Every
-/// Int-typed domain of a system has the same ones, so two columns are compared by their values.
+/// The numbers a run explores in a column, in order, so that one value of an Int-typed domain is
+/// below another exactly when its number is: `0..=top` and then `beyond`, the constants past it
+/// that the model compares the column with or writes to it (`build/constants.rs`). Columns that a
+/// copy, a comparison or a sum joins have the same ones, so a value is copied as it is
+/// (`TransitionSystem::joined_apart`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ints {
     top: u8,
-    /// `None` where there are none. Kani's build has no table: this pointer in a `Domain` that a
-    /// proof picks out of several takes CBMC past the memory of CI's runner. What reads the table
-    /// is `number_at` and `place_of`, which are proved over one.
-    #[cfg(not(kani))]
+    /// `None` where there are none.
     beyond: Option<std::sync::Arc<[i64]>>,
 }
 
@@ -327,21 +320,11 @@ fn place_of(top: u8, beyond: &[i64], n: i64) -> Option<usize> {
 impl Ints {
     /// `0..=top`.
     pub const fn up_to(top: u8) -> Ints {
-        Ints {
-            top,
-            #[cfg(not(kani))]
-            beyond: None,
-        }
+        Ints { top, beyond: None }
     }
 
-    #[cfg(not(kani))]
     fn beyond(&self) -> &[i64] {
         self.beyond.as_deref().unwrap_or_default()
-    }
-
-    #[cfg(kani)]
-    fn beyond(&self) -> &[i64] {
-        &[]
     }
 
     /// `0..=top` and those of `more` past it.
@@ -351,11 +334,8 @@ impl Ints {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
-        #[cfg(kani)]
-        assert!(past.is_empty(), "Kani's build has no table");
         Ints {
             top,
-            #[cfg(not(kani))]
             beyond: (!past.is_empty()).then(|| past.into()),
         }
     }
@@ -367,15 +347,8 @@ impl Ints {
     }
 
     /// The `i`-th number. Past the last, one more than it for each: no value of the domain is.
-    #[cfg(not(kani))]
     pub(crate) fn at(&self, i: usize) -> i64 {
         number_at(self.top, self.beyond(), i)
-    }
-
-    /// `number_at` with no table, by the last assertion of `a_number_past_the_range_reads_back`.
-    #[cfg(kani)]
-    pub(crate) fn at(&self, i: usize) -> i64 {
-        i as i64
     }
 
     /// Where `n` is in them.
@@ -919,6 +892,17 @@ pub struct Sum {
 }
 
 impl Sum {
+    /// The numbers of its columns, which it joins.
+    pub fn ints<'a>(&self, ts: &'a super::TransitionSystem) -> &'a Ints {
+        match &self.after {
+            Term::Slot { var, .. } => ts
+                .var(*var)
+                .ints()
+                .expect("a sum goes into a number column"),
+            _ => unreachable!("a sum goes into a slot"),
+        }
+    }
+
     /// Whether it adds what two columns hold, and no calculated number.
     pub fn of_slots(&self) -> bool {
         !matches!(self.before, Term::Arith(_)) && !matches!(self.amount, Term::Arith(_))

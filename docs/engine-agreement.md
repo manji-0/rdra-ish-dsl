@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 125 cases with 325 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 126 cases with 328 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -240,6 +240,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `cone_rise_names_a_dropped_new_row` | A rise whose guard names, by index alone, a created row the extended sub-lifecycle drops, which goes with that guard |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
 | `cone_rise_param_on_a_stub` | A rise with a `Parent` param on an entity the reduction stubs, which must bind there for the T step to have its rise |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex, TLC none |
 | `cone_triggered_param_on_a_stub` | A folded handler with a `Triggered` param beside its key, on an entity the reduction stubs, which must bind there for the reduced cone to find the violation the cone has |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
+| `constants_of_another_column` | A column with more constants than a value has room for, and one nothing joins to it: the second keeps the numbers beside its own |  |
 | `constants_past_the_range` | A rule, a guard and a `@default` past the range: the column holds each constant and the numbers beside it, and a copied column the constants of its source |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_2`, `Forbidden_Order_3` cex, z3 refuted, BFS cex/cex/cex |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |
 | `fair_creating_use_case` | A fair use case that creates (a `New` parameter) and runs out of slots |  | `PendingPays` cex; `BillPays` ok |
@@ -494,7 +495,7 @@ share its fixture, in a `proofs` module that tests also compile.
 | `a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed` | `explore/packing.rs` | a cell's mask (`mark_cell`) meets the bits in which two packings differ (`admission::changed`) exactly when the two states differ in that cell, so the admission check skips a rule only where every cell it reads is unchanged (#710) | the same 11 cells, every pair of states that fit, every cell |
 | `lanes_are_exactly_the_equal_bytes` | `explore/table.rs` | the 8-lane tag match of the shared table sets the top bit of exactly the bytes equal to the tag | every 64-bit word, every tag |
 | `a_number_reads_back_and_never_wraps` | `types.rs` | `Domain::of_number` maps each number of `0..=int_max` to one value of an Int or nullable Int domain, below the domain's size, that `Domain::number` reads back as that number, whenever `Domain::admits` admits the domain's `Domain::column_values`; no other number has a value, and no two numbers share one | every `int_max`, every `i64`, with and without null |
-| `a_number_past_the_range_reads_back` | `types.rs` | with two constants of the model past the range, `number_at` and `place_of` are inverse, keep the order of the numbers, and give no other number a place; with none, `number_at` is the place itself, as `Ints::at` is in Kani's build, which has no table | every range up to 255, every pair of constants, every number |
+| `a_number_past_the_range_reads_back` | `types.rs` | with two constants of the model past the range, `number_at` and `place_of` are inverse, keep the order of the numbers, and give no other number a place; with none, `number_at` is the place itself | every range up to 255, every pair of constants, every number |
 | `a_variant_reads_back_and_never_wraps` | `types.rs` | in an Enum or Bool domain, with or without null, that `Domain::admits` admits, each declared value has a value below the domain's size that `Domain::variant` reads back, never null, and no two share one; past a byte a declared value has no value | every declared count up to 65,535, every index |
 | `an_owner_value_names_its_slot` | `types.rs` | `Domain::slot` reads back the slot `Domain::of_slot` made an owner value from, and an optional owner's null names no slot | every slot below 255, optional or not |
 | `every_filed_index_is_found_through_growth` | `explore/table.rs` | the shared table finds each index it filed under its hash, by a probe that accepts that index alone, in the current table and in the generation current after any later insert, and a probe that accepts no index finds none | up to 4 indices under any hashes, equal hashes and tags included, through the growths to 3 and to 7 items |

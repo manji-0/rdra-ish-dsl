@@ -237,15 +237,12 @@ impl<'m> Builder<'m> {
                 continue;
             }
             let decl = &self.ts.vars[var.index()];
-            let arms: Vec<Arm> = (decl.numbers.iter())
-                .filter_map(|&from| {
-                    let to = decl.plus(from, k)?;
-                    Some(Arm {
-                        from,
-                        to,
-                        site: site.clone(),
-                        conds: Vec::new(),
-                    })
+            let arms: Vec<Arm> = (decl.sums(k))
+                .map(|(from, to)| Arm {
+                    from,
+                    to,
+                    site: site.clone(),
+                    conds: Vec::new(),
                 })
                 .collect();
             let slot = Term::Slot {
@@ -396,7 +393,7 @@ impl<'m> Builder<'m> {
                         after: target,
                         minus: *minus,
                     };
-                    let pred = sum.pred(&self.ts.ints);
+                    let pred = sum.pred(sum.ints(&self.ts));
                     if let Pred::Cmp(_, _, total) = &pred {
                         if total.span(&self.ts).is_none() {
                             let of = (ce.value.sources())

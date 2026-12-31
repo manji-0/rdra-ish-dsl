@@ -3471,13 +3471,20 @@ impl Said {
 /// no integer in `0..=m` its two lowest and its highest. It is worked out here from the columns
 /// outward, and calls nothing of `build/constants.rs`.
 fn constants(m: &SemanticModel, said: &Said, top: i64) -> HashMap<(EntityKey, String), Vec<i64>> {
-    let all = constants_beside(m, said, top, true);
-    let past: HashSet<i64> = all.values().flatten().copied().collect();
-    // Null, `0..=top` and these have to fit the 256 values of a variable.
-    match top + 2 + past.len() as i64 <= 256 {
-        true => all,
-        false => constants_beside(m, said, top, false),
+    let mut out = constants_beside(m, said, top, true);
+    // Null, `0..=top` and its own have to fit the 256 values of a variable.
+    let full: Vec<_> = (out.iter())
+        .filter(|(_, past)| top + 2 + past.len() as i64 > 256)
+        .map(|(c, _)| c.clone())
+        .collect();
+    if !full.is_empty() {
+        let alone = constants_beside(m, said, top, false);
+        for c in full {
+            let past = alone.get(&c).cloned().unwrap_or_default();
+            out.insert(c, past);
+        }
     }
+    out
 }
 
 fn constants_beside(
