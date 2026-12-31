@@ -184,14 +184,20 @@ impl<'m> Builder<'m> {
         site: &Site,
     ) -> Pred {
         let entities = &self.ts.entities;
-        let rows = |ek: EntityKey| {
-            let rows = params.iter();
-            rows.filter(move |p| entities[p.entity.index()].key == ek)
+        let row = |ek: EntityKey, is: &dyn Fn(ParamRole) -> bool| {
+            let at =
+                (params.iter()).position(|p| entities[p.entity.index()].key == ek && is(p.role));
+            at.map(id8)
         };
+        // The rows `Builder::link_effects` links.
         self.moved = (self.model.links.iter())
             .filter(|l| l.origin == uc && l.kind != LinkKind::Unlinks && l.child != l.parent)
-            .filter(|l| rows(l.child).any(|p| p.role.is_written()) && rows(l.parent).count() == 1)
-            .filter_map(|l| l.key)
+            .filter_map(|l| {
+                let key = l.key?;
+                let parent = row(l.parent, &|r| r.is_row())
+                    .or_else(|| row(l.parent, &|r| r == ParamRole::Parent { key }))?;
+                Some((key, row(l.child, &|r| r.is_written())?, parent))
+            })
             .collect();
         let pred = self.read_body(uc, ck, params, site);
         self.moved.clear();

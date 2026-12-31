@@ -227,8 +227,8 @@ impl Builder<'_> {
         }
     }
 
-    /// `owner[child] == parent` for key `fk`, which joins the two bound entities: true between
-    /// two rows that the step links (`Builder::moved`).
+    /// `owner[child] == parent` for key `fk`, which joins the two bound entities. Where the
+    /// step gives the child another parent (`Builder::moved`), the key names that one.
     pub(super) fn key_link(
         &self,
         fk: FkId,
@@ -239,20 +239,24 @@ impl Builder<'_> {
             matches!(self.ts.vars[var.index()].kind, VarKind::Owner { fk: id, .. } if id == fk)
         })?;
         let link = Self::link_pred(self.ent_of[&a.0], self.ent_of[&b.0], owner, a.1, b.1)?;
-        // The step links the one row to the other, whatever the key held before it.
-        let by_step = self.moved.contains(&fk)
-            && matches!(
-                &link,
-                Pred::Cmp(
-                    Term::Slot {
-                        at: At::Param(_),
-                        ..
-                    },
-                    _,
-                    Term::Index(At::Param(_))
-                )
-            );
-        Some(if by_step { Pred::True } else { link })
+        let Pred::Cmp(
+            Term::Slot {
+                at: At::Param(c), ..
+            },
+            _,
+            Term::Index(parent),
+        ) = &link
+        else {
+            return Some(link);
+        };
+        let Some((.., q)) = (self.moved.iter()).find(|(key, child, _)| (*key, child) == (fk, c))
+        else {
+            return Some(link);
+        };
+        Some(match *parent == At::Param(*q) {
+            true => Pred::True,
+            false => Pred::Cmp(Term::Index(At::Param(*q)), CmpOp::Eq, Term::Index(*parent)),
+        })
     }
 
     fn link_pred(

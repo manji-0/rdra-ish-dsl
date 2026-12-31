@@ -361,8 +361,8 @@ through that API, or the first step when the use case writes nothing through it,
   updated row and in the post-state for a created row; `given(E.c)` reads it in the
   post-state for either, which holds the value a `chooses` gave;
 - an atom on a parent the step only reads follows the join key;
-- where a `links` or `relinks` of `UC` sets `owner[p] := q` and the step binds one row of the parent's entity, a
-  join on that key between `p` and `q` is true, as in the post-state (`Builder::moved`);
+- where a `links` or `relinks` of `UC` sets `owner[p] := q`, a join on that key reads `q` for `owner[p]`, as in
+  the post-state (`Builder::moved`), also in the body of a `.when`;
 - an atom on any other entity reads one existing row per entity, linked to the step's rows
   by a direct `relate` when there is one and independent otherwise. A row that no chain of
   links reaches is the warning `UnjoinedGuardRead`.

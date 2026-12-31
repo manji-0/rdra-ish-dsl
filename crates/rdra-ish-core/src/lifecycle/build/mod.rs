@@ -81,9 +81,9 @@ struct Builder<'m> {
     /// The entity each `holds` body on a split use case reads before the later transaction
     /// group that writes it (`GuardReadsLaterStep`), for the guard's `Runs_` row.
     later_reads: HashMap<(UseCaseKey, ConditionKey), EntityKey>,
-    /// The keys on which the step whose condition is being read links its child to the parent it
-    /// binds (`Builder::body_pred`): between those two rows the key holds after the step.
-    moved: Vec<FkId>,
+    /// The keys the step whose condition is being read links or moves (`Builder::body_pred`), each
+    /// with the params of its child and of the parent the child gets.
+    moved: Vec<(FkId, u8, u8)>,
     /// `EventOverflow_<E>_<Ev>_<UC>` of each counted mark, which follow the model's rules.
     overflows: Vec<super::types::Invariant>,
     /// Each `Entity.column` a predicate read through `read_slot` with no var for it (claim F4

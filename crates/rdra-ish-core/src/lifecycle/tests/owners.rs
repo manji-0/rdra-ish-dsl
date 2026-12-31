@@ -792,6 +792,38 @@ property Fixed "the price never changes"
     );
 }
 
+/// So does one whose step also writes a row with a key of its own to the parent's entity, which
+/// binds a second row of it.
+#[test]
+fn a_condition_along_a_moved_key_tells_the_new_parent_from_a_log_rows() {
+    let model = |log: &str| {
+        model_from(&format!(
+            r#"
+entity Item "I" {{ id: Int @pk  open: Bool @default(true) }}
+entity Place "P" {{ id: Int @pk }}
+relate(Place, Item, N:1).optional()
+entity Log "L" {{ id: Int @pk }}
+relate(Log, Item, N:1)
+usecase Create "create"
+creates(Create, Item)
+creates(Create, Place)
+usecase Move "move"
+relinks(Move, Place, Item)
+{log}
+condition Open "the parent is open"
+holds(Open, Item.open == true).along(Place, Item)
+applies_to(Open, Move)
+"#
+        ))
+    };
+    let runs = |log: &str| {
+        let found = derive_scoped(&model(log), Bounds::VERIFY, &Scope::ALL).diags;
+        !found.iter().any(|x| x.diag.name(&[]) == "Runs_Move")
+    };
+    assert!(runs(""));
+    assert!(runs("creates(Move, Log)"));
+}
+
 /// The parent the use case writes is the one the child moves to, or is taken from: Reassign
 /// marks the handler it moves the case to busy, and Release frees the case's own handler.
 #[test]
