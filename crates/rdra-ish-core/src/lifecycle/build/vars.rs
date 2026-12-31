@@ -239,8 +239,8 @@ impl Builder<'_> {
                 .collect();
             self.ts.vars[var.index()].ends = ends;
         }
-        if self.constants.crowded.contains(&key) {
-            self.ts.crowded.insert(var);
+        if let Some(cut) = self.constants.cut.get(&key) {
+            self.ts.cut.insert(var, *cut);
         }
         self.col_var.insert((e, col.name.clone()), var);
         Some(var)

@@ -7,7 +7,8 @@
 - A run explores the numbers the model names beside `0..5`. `fee >= 500` or `sets(UC, E.fee == 500)`, which was the error
   `IntLiteralOutOfBounds`, gives the column 499, 500 and 501; a `@default` past the range gives itself, and a
   `@range(10..30)` 10, 11 and 30 in place of the numbers 0 to 5 it can never hold. Columns that a copy, a comparison or a sum
-  joins share them, and so do a `@derived` column and the ones it is worked out from; the constants of any other column take no room from them ([Constants of the model](docs/state-derivation.md#constants-of-the-model)). The numbers print as `Int 0..5, 499..501`.
+  joins share them, and so do a `@derived` column and the ones it is worked out from; the constants of any other column take no room from them ([Constants of the model](docs/state-derivation.md#constants-of-the-model)). Columns that are compared
+  with each other have more numbers beside a constant, so that `second > 500, top > second` has a 501 and a 502. The numbers print as `Int 0..5, 499..501`.
   A model that names a 5, the top of the range, gets a 6 too, so a rule `qty > 5` that passed can now
   fail, with the step that breaks it. A model whose numbers are all below 5 gives what it gave. The error stays for
   a number below 0, one past 2147483647, and one an arithmetic `@derived` column cannot be.
@@ -15,7 +16,7 @@
   constant: `+ 1` from 0 does not reach a 20 in `0..5`. It names the column and the
   `--int-range-max` that decides it.
 - A rule, an assertion or a property that holds where the run lacks a number that may break it is the warning `AtBound_<name>`: a sum
-  such as 300 + 250 against 500, two columns compared past a constant, or a model that names more numbers than a run holds
+  such as 300 + 250 against 500, columns of several rows compared past a constant, or a model that names more numbers than a run holds
   with the ones beside each. The exit status stays 0; `verify --deny-undecided` fails, and `verify --format json` gives the check an `at_bound`.
 - `proved:` lines say `every --int-range-max from 1` where they said from the greatest literal, since each range holds the literals.
 - `check`, the generators and the language server no longer stop at `--max-patterns`: they list no rows, so the error

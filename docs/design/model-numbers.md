@@ -31,7 +31,8 @@ columns compared with each other past a constant. Three choices follow:
 |---|---|---|
 | Threshold or equality on a chosen or copied number | `fee >= 500` | Exactly, at the printed instances |
 | Threshold on a `@derived` column | `amount - used >= 500` | Where one operand can be the constant |
-| Two columns in order past a constant | `second > 500, top > second` | No: 501 is there and 502 is not. `AtBound` |
+| Columns of one row in order past a constant | `second > 500, top > second` | Exactly, where each is written once |
+| The same over several rows, or written again | each bid passes the last | Up to as many steps as there are numbers past the constant. `AtBound` |
 | Written numbers, then added | `300 + 250` against 500 | No: 550 is not there. `AtBound` |
 | Total of chosen numbers against a constant | `total >= 500` | A violation that one number can cause; not one that needs several |
 | Count up to a constant | `tries >= 20` from 0 | Not reached. A warning `at the bound`, but a false violation for `eventually` and `leads_to` |

@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 126 cases with 328 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 127 cases with 330 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -240,6 +240,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `cone_rise_names_a_dropped_new_row` | A rise whose guard names, by index alone, a created row the extended sub-lifecycle drops, which goes with that guard |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
 | `cone_rise_param_on_a_stub` | A rise with a `Parent` param on an entity the reduction stubs, which must bind there for the T step to have its rise |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex, TLC none |
 | `cone_triggered_param_on_a_stub` | A folded handler with a `Triggered` param beside its key, on an entity the reduction stubs, which must bind there for the reduced cone to find the violation the cone has |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
+| `constants_in_order` | Two columns past one constant, in order: the run holds two different numbers on each side of it |  |
 | `constants_of_another_column` | A column with more constants than a value has room for, and one nothing joins to it: the second keeps the numbers beside its own |  |
 | `constants_past_the_range` | A rule, a guard and a `@default` past the range: the column holds each constant and the numbers beside it, and a copied column the constants of its source |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_2`, `Forbidden_Order_3` cex, z3 refuted, BFS cex/cex/cex |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |

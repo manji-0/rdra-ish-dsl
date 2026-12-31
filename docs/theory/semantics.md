@@ -144,17 +144,18 @@ variation column only such lines mention is read by nothing, and has no variable
 | `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` that `UC` reads |
 | a predicate reads `now` | `now`, one global component | `[m+1]` | always |
 
-**The numbers of a column.** `N_c(m)`, for a column `c` read as a number, is `[m+1]` and the *constants* of `c` past `m`:
+**The numbers of a column.** A copy, a comparison or a sum joins two columns, and a `@derived` column that something
+reads is joined to each column of its expression. The columns that joins connect are one group `G`, and
+in a refinement a column and the one the block maps it to are joined too ([refinement.md](./refinement.md)). `N_c(m)`, for a
+column `c` of `G` read as a number, is `[m+1]` and the *constants* of `G`, which are past `m` and at most `2^31 - 1`:
 
-- `k - 1`, `k` and `k + 1` for each integer literal `k ≥ m` a `sets` writes to `c` or a predicate compares `c` with;
-- the integer `@default` of `c`;
-- for a `@range` of `c` with no integer in `[m+1]`, its two lowest integers and its highest;
-- the constants of each column that a copy, a comparison or a sum joins to `c`, through any number of
-  joins; a `@derived` column that something reads is joined to each column of its expression.
+- the integers from `k - d` to `k + d` for each integer literal `k ≥ m` that a `sets` writes to a column of `G` or a predicate
+  compares one with. `d` is 1 and one more for each pair of columns of `G` that a comparison joins, a column whose
+  rows a quantifier compares (`.same`, `.above`, `.below`) being a pair of itself;
+- the integer `@default` of each column of `G`;
+- for a `@range` of a column of `G` with no integer in `[m+1]`, its two lowest integers and its highest.
 
-A constant is past `m` and at most `2^31 - 1`. Where null, `[m+1]` and the constants of `c` together are more
-than 256 values, a literal `k` gives `k` alone to `c` and to the columns joined to it. The two models of a refinement take the constants of the columns the
-block maps from both ([refinement.md](./refinement.md)). `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
+Where null, `[m+1]` and the constants of `G` together are more than 256 values, `d` is 1; where they still are, `d` is 0. `core/build/constants.rs` finds them, and the semantic reference on its own (`crates/rdra-ish-core/src/semref/interp.rs::constants`).
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a

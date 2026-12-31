@@ -4,16 +4,18 @@
 //! reached is a fact of the bounds, and no error of the model.
 //!
 //! A rule can hold for the same reason: the number that breaks it is not in the run. So a rule that
-//! holds is asked as well for two numbers past the last constant where it compares two columns, and
+//! holds is asked as well for more numbers past the last constant than the run has where it compares columns of several rows, and
 //! for the ones beside a constant that a value had no room for (`TransitionSystem::held_at_bound`).
 
 use std::collections::HashSet;
 use std::fmt;
 
+use super::build::constants::Cut;
 use super::cone::{Cone, Target};
 use super::diag::{Diag, StateDiag};
 use super::types::{
-    ArithOp, CmpOp, Effect, Guard, GuardWhy, Ltl, Pred, Rhs, Start, Term, VarId, VarKind,
+    ArithOp, At, CmpOp, Effect, Guard, GuardWhy, Ltl, ParamRole, Pred, Rhs, Start, Term, VarId,
+    VarKind,
 };
 use super::TransitionSystem;
 
@@ -32,7 +34,7 @@ pub enum Gap {
     /// none between.
     Count { below: i64, above: i64 },
     /// The column is compared with `other`, an `Entity.column` too, and `most` is the greatest number of either:
-    /// no two different ones are past the constants.
+    /// the rows or the steps may need more different ones than are past the constants.
     Order { other: String, most: i64 },
     /// A product, or a sum with a fixed number, is compared with `number`: the run holds
     /// `number` of the column and not the one that gives it.
@@ -64,11 +66,11 @@ impl fmt::Display for Short {
             }
             Gap::Order { other, most } if other == column => write!(
                 f,
-                "two rows are compared by {column}, and {most} is the only number past its constants; a smaller number in the model shows whether two of them matter"
+                "two rows are compared by {column}, and the run holds none past {most}; a smaller number in the model shows whether one matters"
             ),
             Gap::Order { other, most } => write!(
                 f,
-                "{column} is compared with {other}, and {most} is the only number past their constants; a smaller number in the model shows whether two of them matter"
+                "{column} is compared with {other}, and the run holds none past {most}; a smaller number in the model shows whether one matters"
             ),
             Gap::Worked { number } => write!(
                 f,
@@ -94,13 +96,13 @@ struct From {
 }
 
 impl TransitionSystem {
-    /// Two number columns that a predicate copies, compares or sums and that hold other numbers. A
-    /// value of the one would then be another number of the other: `Named::joined` lacks the pair.
-    pub(super) fn joined_apart(&self) -> Option<[VarId; 2]> {
-        fn pairs(p: &Pred, f: &mut impl FnMut(&Term, &Term)) {
+    /// Calls `f` with each two terms that a predicate of the system compares, copies or sums, and
+    /// whether a calculated number stands between them.
+    fn beside_each_other(&self, f: &mut impl FnMut(&Term, &Term, bool)) {
+        fn pairs(p: &Pred, f: &mut impl FnMut(&Term, &Term, bool)) {
             match p {
-                Pred::Cmp(a, _, b) => f(a, b),
-                Pred::In(a, bs) => bs.iter().for_each(|b| f(a, b)),
+                Pred::Cmp(a, _, b) => leaves(a, b, f),
+                Pred::In(a, bs) => bs.iter().for_each(|b| leaves(a, b, f)),
                 Pred::Not(x) => pairs(x, f),
                 Pred::And(xs) | Pred::Or(xs) => xs.iter().for_each(|x| pairs(x, f)),
                 Pred::Forall { body, .. }
@@ -109,32 +111,110 @@ impl TransitionSystem {
                 Pred::True | Pred::False => {}
             }
         }
-        let mut apart = None;
-        let mut see = |a: &Term, b: &Term| {
+        fn leaves(a: &Term, b: &Term, f: &mut impl FnMut(&Term, &Term, bool)) {
+            let worked = [a, b].iter().any(|t| matches!(t, Term::Arith(_)));
             for a in a.leaves() {
-                for b in b.leaves() {
-                    let (Term::Slot { var: a, .. }, Term::Slot { var: b, .. }) = (a, b) else {
-                        continue;
-                    };
-                    if let (Some(x), Some(y)) = (self.var(*a).ints(), self.var(*b).ints()) {
-                        if x != y {
-                            apart = Some([*a, *b]);
-                        }
+                b.leaves().for_each(|b| f(a, b, worked));
+            }
+        }
+        for g in self.actions.iter().flat_map(|a| &a.guards) {
+            pairs(&g.pred, f);
+            if let Some(sum) = g.sum() {
+                leaves(&sum.before, &sum.after, f);
+                leaves(&sum.amount, &sum.after, f);
+            }
+        }
+        (self.invariants.iter()).for_each(|i| pairs(&i.body, f));
+        (self.after.iter().flat_map(|a| &a.steps)).for_each(|s| pairs(&s.post, f));
+        (self.properties.iter().flat_map(|p| p.formula.preds())).for_each(|p| pairs(p, f));
+    }
+
+    /// Two number columns that a predicate copies, compares or sums and that hold other numbers. A
+    /// value of the one would then be another number of the other: `Named::joined` lacks the pair.
+    pub(super) fn joined_apart(&self) -> Option<[VarId; 2]> {
+        let mut apart = None;
+        self.beside_each_other(&mut |a, b, _| {
+            let (Term::Slot { var: a, .. }, Term::Slot { var: b, .. }) = (a, b) else {
+                return;
+            };
+            if let (Some(x), Some(y)) = (self.var(*a).ints(), self.var(*b).ints()) {
+                if x != y {
+                    apart = Some([*a, *b]);
+                }
+            }
+        });
+        apart
+    }
+
+    /// Whether `var` and the columns it is compared with can be in every order the model allows.
+    /// The numbers of a group (`build/constants.rs`) are one more between two constants than the
+    /// pairs it compares, so columns of one row, each written once, find room for every order of
+    /// theirs. More rows, or a column written again, can need a longer chain.
+    fn every_order(&self, var: VarId) -> bool {
+        let mut near: Vec<(VarId, VarId)> = Vec::new();
+        // The columns read with another row, or in a calculated number.
+        let mut beyond: HashSet<VarId> = HashSet::new();
+        self.beside_each_other(&mut |a, b, worked| {
+            for t in [a, b] {
+                match t {
+                    Term::Slot { var, .. } if worked => beyond.insert(*var),
+                    _ => false,
+                };
+            }
+            let (Term::Slot { var: a, at: x }, Term::Slot { var: b, at: y }) = (a, b) else {
+                return;
+            };
+            if self.var(*a).ints().is_none() || self.var(*b).ints().is_none() {
+                return;
+            }
+            near.push((*a, *b));
+            let row = |at: &At| match at {
+                At::Param(p) | At::Next(p) => (true, *p),
+                At::Bound(b) => (false, *b),
+            };
+            if row(x) != row(y) {
+                beyond.extend([*a, *b]);
+            }
+        });
+        let mut all = vec![var];
+        let mut i = 0;
+        while let Some(&at) = all.get(i) {
+            for (a, b) in &near {
+                for (x, y) in [(a, b), (b, a)] {
+                    if *x == at && !all.contains(y) {
+                        all.push(*y);
                     }
                 }
             }
-        };
-        for g in self.actions.iter().flat_map(|a| &a.guards) {
-            pairs(&g.pred, &mut see);
-            if let Some(sum) = g.sum() {
-                see(&sum.before, &sum.after);
-                see(&sum.amount, &sum.after);
-            }
+            i += 1;
         }
-        (self.invariants.iter()).for_each(|i| pairs(&i.body, &mut see));
-        (self.after.iter().flat_map(|a| &a.steps)).for_each(|s| pairs(&s.post, &mut see));
-        (self.properties.iter().flat_map(|p| p.formula.preds())).for_each(|p| pairs(p, &mut see));
-        apart
+        let entity = |v: VarId| match self.var(v).kind {
+            VarKind::Column { entity, .. } => Some(entity),
+            _ => None,
+        };
+        let once = |v: VarId| {
+            let sums = (self.actions.iter().flat_map(|a| &a.guards)).filter_map(Guard::sum);
+            let summed = sums.flat_map(|s| [s.before, s.amount, s.after]);
+            !summed
+                .flat_map(|t| t.leaves().cloned().collect::<Vec<_>>())
+                .any(|t| is_var(&t, v))
+                && self.actions.iter().all(|a| {
+                    let new = |p: u8| a.params[usize::from(p)].role == ParamRole::New;
+                    a.effects.iter().all(|e| match e {
+                        Effect::Assign { var, param, .. }
+                        | Effect::Choose { var, param, .. }
+                        | Effect::Transition { var, param, .. } => *var != v || new(*param),
+                        _ => true,
+                    })
+                })
+        };
+        all.iter().all(|v| {
+            entity(*v).is_some()
+                && entity(*v) == entity(var)
+                && !beyond.contains(v)
+                && !self.cut.contains_key(v)
+                && once(*v)
+        })
     }
 
     /// The first gap in the numbers of a column that its steps would count across, one by one.
@@ -249,8 +329,8 @@ impl TransitionSystem {
 
     /// A constant a column of `cone` holds without the numbers beside it.
     fn alone(&self, cone: &Cone) -> Option<Short> {
-        let mut crowded = (cone.vars.iter()).filter(|var| self.crowded.contains(var));
-        crowded.find_map(|&var| {
+        let mut alone = (cone.vars.iter()).filter(|var| self.cut.get(var) == Some(&Cut::Beside));
+        alone.find_map(|&var| {
             let number = self.past(var).next()?;
             let column = self.column_text(var)?;
             Some(Short {
@@ -270,8 +350,8 @@ impl TransitionSystem {
         numbers.filter(|n| *n > i64::from(self.bounds.int_max))
     }
 
-    /// Two columns `pred` is `want` of only where they differ, each with one number past its
-    /// constants.
+    /// Two columns `pred` is `want` of only where they differ, with too few numbers past their
+    /// constants for every order of the rows.
     fn apart(&self, pred: &Pred, want: bool) -> Option<Short> {
         match pred {
             Pred::Not(p) => self.apart(p, !want),
@@ -298,6 +378,9 @@ impl TransitionSystem {
                     })
                 };
                 let ((a, most), (b, other)) = (one(a)?, one(b)?);
+                if self.every_order(a) {
+                    return None;
+                }
                 Some(Short {
                     column: self.column_text(a)?,
                     why: Gap::Order {
@@ -583,7 +666,45 @@ forbidden(Order, total > 50000)
         derived.diags.iter().filter_map(of).collect()
     }
 
-    /// `second > 500, top > second` needs a 501 and a 502, and the run has one number past 500.
+    /// The numbers past a constant are one more than the pairs compared, so a step breaks a rule on
+    /// one row that some numbers break, and one that none break holds without a warning.
+    #[test]
+    fn a_rule_on_columns_of_one_row_has_a_number_for_every_order() {
+        let lot = |rule: &str| {
+            format!(
+                "entity Lot \"Lot\" {{ id: Int @pk  a: Int  b: Int  c: Int }}\nusecase Add \"add\"\ncreates(Add, Lot)\nchooses(Add, Lot.a)\nchooses(Add, Lot.b)\nchooses(Add, Lot.c)\n{rule}\n"
+            )
+        };
+        let broken = |src: &str| {
+            let diags = derive_src(src).diags;
+            diags.iter().any(|d| d.diag.severity() == Severity::Error)
+        };
+        for rule in [
+            "forbidden(Lot, a > 500, b > a)",
+            "forbidden(Lot, a > 500, b > a, c > b)",
+            "forbidden(Lot, a < 500, b < a, c < b, c > 5)",
+            // Broken where `a > b`.
+            "required(Lot, a <= b)",
+        ] {
+            assert!(broken(&lot(rule)), "{rule}");
+        }
+        let none = lot("forbidden(Lot, a > 500, b > a, a > b)");
+        assert!(!broken(&none));
+        assert_eq!(held(&none), []);
+    }
+
+    /// Three rows, or a column written again, can need more numbers than the pairs compared give.
+    #[test]
+    fn a_rule_on_an_order_of_several_steps_holds_at_the_bound() {
+        let bid = "entity Lot \"Lot\" { id: Int @pk  low: Int @default(0)  top: Int @default(0) }\nusecase Add \"add\"\nusecase Bid \"bid\"\ncreates(Add, Lot)\nupdates(Bid, Lot)\nchooses(Bid, Lot.top)\nchooses(Bid, Lot.low)\nforbidden(Lot, low > 500, top > low, top < low)\n";
+        let order = Gap::Order {
+            other: "Lot.low".into(),
+            most: 502,
+        };
+        assert_eq!(held(bid), [("Forbidden_Lot_0".to_string(), order)]);
+    }
+
+    /// `second > 500, top > second` needs a 501 and a 502.
     #[test]
     fn a_rule_on_two_columns_past_a_constant_holds_at_the_bound() {
         let lot = |columns: &str, rule: &str| {
@@ -599,23 +720,15 @@ chooses(Add, Lot.top)
             )
         };
         let plain = "second: Int  top: Int";
-        let order = |most| Gap::Order {
-            other: "Lot.second".into(),
-            most,
-        };
         for (columns, rule, want) in [
-            (
-                plain,
-                "forbidden(Lot, second > 500, top > second)",
-                Some(order(501)),
-            ),
-            // Equal numbers break this one, so it is violated.
+            (plain, "forbidden(Lot, second > 500, top > second)", None),
+            // Equal numbers break this one.
             (plain, "forbidden(Lot, second > 500, top >= second)", None),
-            // No constant is past the range.
+            // No number is both, whatever the run holds.
             (
                 plain,
                 "forbidden(Lot, second > 9, second < 3, top > second)",
-                Some(order(10)),
+                None,
             ),
             (
                 plain,

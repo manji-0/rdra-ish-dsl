@@ -3424,7 +3424,7 @@ fn numbers(m: &SemanticModel) -> Said {
                             out.num(e, col);
                         }
                     }
-                    out.same((a.entity, &a.column), (*entity, column));
+                    out.against((a.entity, &a.column), (*entity, column));
                 }
                 _ => out.num(a.entity, &a.column),
             },
@@ -3446,6 +3446,8 @@ struct Said {
     literals: Vec<((EntityKey, String), i64)>,
     /// Column pairs that a copy, a sum or a comparison joins.
     same: Vec<((EntityKey, String), (EntityKey, String))>,
+    /// The unordered pairs of `same` that a comparison joins.
+    against: HashSet<BTreeSet<(EntityKey, String)>>,
 }
 
 impl Said {
@@ -3464,43 +3466,24 @@ impl Said {
         self.same
             .push(((a.0, a.1.to_string()), (b.0, b.1.to_string())));
     }
+
+    fn against(&mut self, a: (EntityKey, &str), b: (EntityKey, &str)) {
+        self.same(a, b);
+        let pair = [a, b].map(|(e, c)| (e, c.to_string()));
+        self.against.insert(BTreeSet::from(pair));
+    }
 }
 
 /// D2: the numbers past `m` a column holds. A literal `k >= m` of the column, or of one that
-/// `same` leads to, gives `k - 1`, `k` and `k + 1`; a `@default` gives itself; and a `@range` with
-/// no integer in `0..=m` its two lowest and its highest. It is worked out here from the columns
+/// `same` leads to, gives the numbers from `k - d` to `k + d`, where `d` is one more than the pairs
+/// of those columns that are compared; a `@default` gives itself; and a `@range` with
+/// no integer in `0..=m` its two lowest and its highest. Where a variable's 256 values do not hold
+/// them, `d` is 1, and where they do not hold those, 0. It is worked out here from the columns
 /// outward, and calls nothing of `build/constants.rs`.
 fn constants(m: &SemanticModel, said: &Said, top: i64) -> HashMap<(EntityKey, String), Vec<i64>> {
-    let mut out = constants_beside(m, said, top, true);
-    // Null, `0..=top` and its own have to fit the 256 values of a variable.
-    let full: Vec<_> = (out.iter())
-        .filter(|(_, past)| top + 2 + past.len() as i64 > 256)
-        .map(|(c, _)| c.clone())
-        .collect();
-    if !full.is_empty() {
-        let alone = constants_beside(m, said, top, false);
-        for c in full {
-            let past = alone.get(&c).cloned().unwrap_or_default();
-            out.insert(c, past);
-        }
-    }
-    out
-}
-
-fn constants_beside(
-    m: &SemanticModel,
-    said: &Said,
-    top: i64,
-    beside: bool,
-) -> HashMap<(EntityKey, String), Vec<i64>> {
-    let own = |at: &(EntityKey, String)| -> Vec<i64> {
+    let own = |at: &(EntityKey, String), d: i64| -> Vec<i64> {
         let literals = said.literals.iter().filter(|(c, k)| c == at && *k >= top);
-        let mut own: Vec<i64> = literals
-            .flat_map(|(_, k)| match beside {
-                true => vec![k - 1, *k, k + 1],
-                false => vec![*k],
-            })
-            .collect();
+        let mut own: Vec<i64> = literals.flat_map(|(_, k)| k - d..=k + d).collect();
         let column = m.entities[at.0].columns.iter().find(|c| c.name == at.1);
         if let Some(c) = column.filter(|_| said.columns.contains(at)) {
             own.extend(c.default_val.as_deref().and_then(|d| d.parse::<i64>().ok()));
@@ -3540,13 +3523,26 @@ fn constants_beside(
             }
             i += 1;
         }
-        let mut past: Vec<i64> = group.iter().flat_map(own).collect();
-        past.retain(|n| *n > top && *n <= i64::from(i32::MAX));
-        past.sort_unstable();
-        past.dedup();
+        let against = (said.against.iter()).filter(|pair| pair.iter().all(|c| group.contains(c)));
+        let d = 1 + against.count() as i64;
+        let past = |d: i64| {
+            let all = group.iter().flat_map(|c| own(c, d));
+            let past: BTreeSet<i64> = all
+                .filter(|n| *n > top && *n <= i64::from(i32::MAX))
+                .collect();
+            past
+        };
+        // Null, `0..=top` and these have to fit.
+        let fits = |past: &BTreeSet<i64>| top + 2 + past.len() as i64 <= 256;
+        let past = [d, 1].into_iter().map(past).find(fits);
+        let past = past.unwrap_or_else(|| {
+            let alone = group.iter().flat_map(|c| own(c, 0));
+            let held = |n: &i64| *n > top && *n <= i64::from(i32::MAX);
+            alone.filter(held).collect()
+        });
         let held = |c: &&crate::model::ModelColumn| c.name == start.1 && c.derived_expr.is_none();
         if !past.is_empty() && m.entities[start.0].columns.iter().any(|c| held(&c)) {
-            out.insert(start.clone(), past);
+            out.insert(start.clone(), past.into_iter().collect());
         }
     }
     out
@@ -3569,7 +3565,7 @@ fn cross_numbers(
                         out.num(e, col);
                     }
                 }
-                out.same((p.lhs.entity, &p.lhs.column), (o.entity, &o.column));
+                out.against((p.lhs.entity, &p.lhs.column), (o.entity, &o.column));
             }
             CrossCmpRhs::Value(v) => out.value(p.lhs.entity, &p.lhs.column, v),
             CrossCmpRhs::Values(vs) => {
@@ -3595,7 +3591,7 @@ fn local_prop(e: EntityKey, p: &ComparisonProp, out: &mut Said) {
         CmpRhs::Column(c) => {
             out.num(e, &p.lhs_column);
             out.num(e, c);
-            out.same((e, &p.lhs_column), (e, c));
+            out.against((e, &p.lhs_column), (e, c));
         }
         _ => out.num(e, &p.lhs_column),
     }

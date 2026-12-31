@@ -162,9 +162,9 @@ pub struct TransitionSystem {
     s_over_work: work::SOverWork,
     /// What the cone this system is, or was reduced from, cannot count up to (`short.rs`).
     short: Option<Short>,
-    /// The number columns whose constants stand without the numbers beside them, for want of room
-    /// in a value (`build/constants.rs`). Read on the whole system alone.
-    crowded: std::collections::BTreeSet<VarId>,
+    /// The number columns that leave out numbers beside their constants, for want of room in a value
+    /// (`build/constants.rs`). Read on the whole system alone.
+    cut: std::collections::BTreeMap<VarId, build::constants::Cut>,
 }
 
 impl TransitionSystem {
@@ -237,7 +237,7 @@ impl TransitionSystem {
             clock: None,
             s_over_work: work::SOverWork::default(),
             short: None,
-            crowded: Default::default(),
+            cut: Default::default(),
         }
     }
 

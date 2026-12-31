@@ -74,7 +74,7 @@ fn an_arm_is_taken_by_the_value_the_caller_gives() {
         "{:?}",
         d.diags
     );
-    assert_eq!(prices(&src), ["0", "3", "4", "5", "6"]);
+    assert_eq!(prices(&src), ["0", "3", "4", "5", "6", "7"]);
 }
 
 /// On a created row the value given is the value the row holds, so the two compare as one column.

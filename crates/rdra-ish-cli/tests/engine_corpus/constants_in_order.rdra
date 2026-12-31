@@ -1,0 +1,26 @@
+// trap: two columns past one constant, in order.
+// `low > 500, top > low` needs a 501 and a 502. One number on each side of the 500 tells a column from it; the run holds one more for the pair of
+// columns that is compared.
+// - Forbidden_Lot_0: 501 and 502.
+// - Forbidden_Lot_1 (`open`, top <= low): `Open` runs where `top > low` alone.
+// flags: --int-range-max 2
+// expect Forbidden_Lot_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Lot_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Lot "Lot" {
+  id: Int @pk
+  low: Int
+  top: Int
+  status: Enum(new, open) @default(new) @end(new, open)
+}
+usecase Add "add"
+usecase Open "open"
+creates(Add, Lot)
+chooses(Add, Lot.low)
+chooses(Add, Lot.top)
+condition Rises "the top is past the low"
+holds(Rises, Lot.top > Lot.low)
+updates(Open, Lot)
+transitions(Open, Lot.status, new -> open)
+applies_to(Rises, Open)
+forbidden(Lot, low > 500, top > low)
+forbidden(Lot, status == open, top <= low)

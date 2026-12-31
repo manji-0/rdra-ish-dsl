@@ -36,6 +36,9 @@ pub(super) struct Named {
     /// Columns that a copy, a comparison or a sum joins, and a calculated column and the ones it is
     /// worked out from: what tells the numbers of one apart does so for the other.
     pub joined: Vec<[(EntityKey, String); 2]>,
+    /// The pairs of `joined` that a comparison joins, each in one order, and a column whose rows are
+    /// compared with each other as a pair of itself.
+    pub compared: std::collections::BTreeSet<[(EntityKey, String); 2]>,
 }
 
 impl SemanticModel {
@@ -168,6 +171,7 @@ impl Named {
             for PeerColumn { column, .. } in &q.peers {
                 if model.column_fk(q.related, column).is_none() {
                     n.typed(model, q.related, column);
+                    n.compare((q.related, column), (q.related, column));
                 }
             }
         }
@@ -328,6 +332,13 @@ impl Named {
         self.joined.push([a, b].map(|(ek, c)| (ek, c.to_string())));
     }
 
+    fn compare(&mut self, a: (EntityKey, &str), b: (EntityKey, &str)) {
+        self.join(a, b);
+        let mut pair = [a, b].map(|(ek, c)| (ek, c.to_string()));
+        pair.sort();
+        self.compared.insert(pair);
+    }
+
     fn number(&mut self, ek: EntityKey, column: &str) {
         self.name(ek, column);
         self.numeric.insert((ek, column.to_string()));
@@ -373,7 +384,7 @@ impl Named {
         match &prop.rhs {
             CmpRhs::Column(c) => {
                 self.number(ek, c);
-                self.join((ek, &prop.lhs_column), (ek, c));
+                self.compare((ek, &prop.lhs_column), (ek, c));
             }
             CmpRhs::IntLit(n) => self.literals.push(((ek, prop.lhs_column.clone()), *n)),
             CmpRhs::Value(_) | CmpRhs::Values(_) => {}
@@ -396,7 +407,7 @@ impl Named {
                     CrossCmpRhs::Column(c) if ordered => {
                         self.number(prop.lhs.entity, &prop.lhs.column);
                         self.number(c.entity, &c.column);
-                        self.join((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
+                        self.compare((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
                     }
                     CrossCmpRhs::Column(c)
                         if links(
@@ -407,7 +418,7 @@ impl Named {
                     CrossCmpRhs::Column(c) => {
                         self.typed(model, prop.lhs.entity, &prop.lhs.column);
                         self.typed(model, c.entity, &c.column);
-                        self.join((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
+                        self.compare((prop.lhs.entity, &prop.lhs.column), (c.entity, &c.column));
                     }
                     CrossCmpRhs::IntLit(n) => {
                         self.value(prop.lhs.entity, &prop.lhs.column, &EffectValue::Int(*n));
@@ -439,14 +450,14 @@ impl Named {
                         if ordered {
                             self.number(ek, &atom.column);
                             self.number(*rk, column);
-                            self.join((ek, &atom.column), (*rk, column));
+                            self.compare((ek, &atom.column), (*rk, column));
                         } else if !links(model, (ek, &atom.column), (*rk, column)) {
                             // As a rule's `==` between columns: an Int column is a number.
                             // `name` alone makes no var for one, and a comparison of a
                             // column with no var is `UnsupportedComparison`.
                             self.typed(model, ek, &atom.column);
                             self.typed(model, *rk, column);
-                            self.join((ek, &atom.column), (*rk, column));
+                            self.compare((ek, &atom.column), (*rk, column));
                         }
                     }
                     TemporalRhs::Value(v @ EffectValue::Int(_)) => self.value(ek, &atom.column, v),
