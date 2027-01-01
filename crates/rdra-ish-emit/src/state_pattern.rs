@@ -243,6 +243,7 @@ violation_message(text, pattern_desc)
         | StateDiag::UnjoinedGuardRead { .. }
         | StateDiag::UnjoinedWrite { .. }
         | StateDiag::UnsupportedMany { .. }
+        | StateDiag::UnsupportedEach { .. }
         | StateDiag::UnboundAfterRead { .. }
         | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }

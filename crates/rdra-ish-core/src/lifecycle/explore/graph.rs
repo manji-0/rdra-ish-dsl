@@ -9,7 +9,7 @@ use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
 
 use super::{AnEdge, ComponentRun, Edge, Edges, Ends, Graph, GraphEdges, Reach, States};
-use crate::lifecycle::types::{EntId, Pred};
+use crate::lifecycle::types::{AfterStep, Pred};
 use crate::memory::Charge;
 
 impl<'a> GraphEdges<'a> {
@@ -506,16 +506,17 @@ impl ComponentRun {
         path
     }
 
-    /// What the run's moves of `act` reached: whether one was read, whether one changes the
-    /// state, and whether the target of one that does has a row of every entity in
-    /// `binders`, the entities an after-assert step of `act` leaves unbound. A self-loop is a
+    /// What the run's moves of `step.act` reached: whether one was read, whether one changes the
+    /// state, and whether the target of one that does has a row of every entity
+    /// the after-assert step `step` leaves unbound, of those it asks of. A self-loop is a
     /// stuttering step, which D17 does not check. A run with an edge list scans it; a run without one recorded it
     /// as it went, for every after-assert step of its system.
-    pub fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
+    pub fn step_ends(&self, step: &AfterStep) -> Ends {
         let scan = |edges: &mut dyn Iterator<Item = Edge>| {
             let mut ends = Ends::default();
             for e in edges {
-                if self.step(&e).0 != act {
+                let (act, params) = self.step(&e);
+                if act != step.act {
                     continue;
                 }
                 ends.ran = true;
@@ -523,11 +524,16 @@ impl ComponentRun {
                     continue;
                 }
                 ends.moved = true;
-                if self
-                    .system
-                    .meets(binders, &Pred::True, &self.states.at(e.to as usize))
-                {
-                    ends.with_rows = true;
+                let to = self.states.at(e.to as usize);
+                ends.with_rows = match step.of {
+                    Pred::True => self.system.meets(&step.binders, &Pred::True, &to),
+                    _ => {
+                        let from = self.states.at(e.from as usize);
+                        let mut rows = self.system.after_rows(step, params, &from, &to);
+                        rows.next().is_some()
+                    }
+                };
+                if ends.with_rows {
                     break;
                 }
             }
@@ -536,13 +542,13 @@ impl ComponentRun {
         match &self.ends {
             None => scan(&mut self.edges().iter()),
             Some(recorded) => {
-                let ends = recorded.of(act, binders);
+                let ends = recorded.of(step);
                 #[cfg(feature = "shadow")]
                 {
                     let want = scan(&mut self.steps.twin_edges().iter().copied());
                     assert!(
                         ends == want,
-                        "shadow: ComponentRun::step_ends({act:?}, {binders:?}): recorded {ends:?}, reference {want:?}"
+                        "shadow: ComponentRun::step_ends({step:?}): recorded {ends:?}, reference {want:?}"
                     );
                     crate::shadow::compared(crate::shadow::Twin::StepEnds);
                 }

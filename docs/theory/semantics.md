@@ -603,6 +603,29 @@ between two lines. There the run can report a state a real call does not reach, 
 *Implemented by* `build/many.rs`. The reference interpreter leaves `.many()` out, so claim I1 has no
 independent evidence for it; `engine_corpus/safety_many_rows` and `safety_many_totals` state the verdicts by hand.
 
+<a id="d10b"></a>**D10b (Calls of every matching row).** `updates(UC, C).each(P)`, on a use case with one
+transaction group and one `Existing` or `Parent` row `p` of `P`, and an N:1 key `κ` from `C` to `P`, makes the action of `UC`
+one step on all the rows of `C` it applies to. Let `a₁` be the action D6 to D8 give for one row `c` of `C`. For a row
+`k` of `C`, `match(s, p, k)` says that `k` is present, `owner_κ[k] = p`, and each column of `C` that `a₁` has a
+transition of holds a source of it in `s`. Let `K = { k : match(s, p, k) }`. The action has the parameters of `a₁` but `c` and the rows
+`c` names by a key, and with `k` read for `c`:
+
+- a guard of `a₁` that reads neither `c` nor a row `c` names stays. Any other, but the transition's own
+  and the key to `p`, holds for every `k ∈ K`, with the row `k` names read for the one `c` names. So does the
+  presence of that row;
+- a literal `sets` and a `transitions` (one target for each source) of `c` write each `k ∈ K`;
+- `sets(UC, R.d == R.d ± C.n)`, with `R` the entity of `p` or of a row `c` names, leaves in each row `r` of
+  `R` that some `k ∈ K` names `d[r] ± Σ n[k]`, over the `k ∈ K` that name `r`, with every value read in `s`. There is no
+  step where one of these results is outside `[m+1]`;
+- `after(UC).assert` is asked of the rows of `K`, read in the successor.
+
+`K` is a function of `s` and the binding, so there is one successor for each choice on the other rows, and `K = ∅` is a step
+too. Any other use of `c` in `a₁` is the error `UnsupportedEach`.
+
+*Implemented by* `build/each.rs`, `Effect::Each`, `explore/moves.rs::each_successor`. The reference interpreter leaves
+`.each()` out, so claim I1 has no independent evidence for it; `engine_corpus/safety_each_rows`, `safety_each_totals`,
+`fair_each_rows` and `classes_each_step` state the verdicts by hand.
+
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.
 It is *free* otherwise: it has no `raises`, an external system raises it, or a

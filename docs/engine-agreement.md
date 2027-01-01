@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 128 cases with 333 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 132 cases with 351 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -218,6 +218,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `cap_temporal_budget_zero` | `--temporal-budget 0` stops the whole-model run before it decides | `--temporal-budget 0` | `PaidShipsUnfair` nd; `PaidShips` ok |
 | `classes_choice_lumped` | Value classes decide a safety cone the state cap stopped, with the cone's verdict | `--max-states 50` | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok |
 | `classes_copied_column` | Value classes on a column a copy reads, which a rule on literals alone would lump | `--max-states 6 --instance-count 1` | `Forbidden_Reply_0` nd, TLC cex, z3 unproved |
+| `classes_each_step` | a step on every matching row (`.each()`) beside a sub-lifecycle the run reduces keeps its place in the classes |  | `MultiForbidden_Task_0` cex, z3 refuted; `AfterAssert_Start_0`, `Runs` ok; `Deadlock_Task_status_kept`, `RunsUnfair` cex |
 | `classes_entity_cone` | Value classes on an entity cone, whose state-model findings must stay the whole cone's |  | `Deadlock_Request_status_open`, `Witness_Request_status_held`, `Witness_Request_status_lost` cex |
 | `classes_fair_edit` | Value classes under weak fairness: a step within one class is a step in the cone and a stutter in the cut one |  | `OpenEnds` cex |
 | `classes_guarded_choice` | Value classes on a column with a guarded choice, whose dropped value is the only one admitted | `--max-states 2 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
@@ -246,6 +247,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `constants_worked_out` | A sum of two written numbers and a count to a constant: the run holds what the steps make of the numbers written |  |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |
 | `fair_creating_use_case` | A fair use case that creates (a `New` parameter) and runs out of slots |  | `PendingPays` cex; `BillPays` ok |
+| `fair_each_rows` | a call of `.each()` is one fair action whatever rows it changes |  | `Cancelled` ok; `CancelledUnfair` cex |
 | `fair_enabled_by_leaving_step` | A fair instance whose only step leaves the goal-false region is still enabled |  | `PaidShips` ok |
 | `fair_enabled_disabled_forever` | An action enabled and disabled forever, alternately, is not forced by weak fairness |  | `PaidShips` cex |
 | `fair_same_edge_two_bindings` | One edge explained by a fair action and a non-fair one counts for the fair one |  | `LoopsForever` cex |
@@ -275,6 +277,8 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_derived_arith` | a derived number is the true one: past the top of the Int range, below 0, and null; `net` is -1 beside a null one, which the TLA+ writes as -1 | `--int-range-max 2` | `Forbidden_Order_0`, `Forbidden_Quote_2` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_3`, `Forbidden_Order_4` cex, z3 refuted |
 | `safety_derived_dates` | a `@derived` date is the date it moves plus or less its marks, past the clock's top, before mark 0, and null with it; a copy keeps the date it had | `--int-range-max 3` | `Forbidden_Loan_0`, `Forbidden_Loan_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Loan_2` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Loan_1`, `Forbidden_Loan_3` cex, z3 refuted |
 | `safety_derived_sets` | a `sets` writes the true value of a derived number: the step does not run where the Int range does not hold it, and taking a negative one away adds | `--int-range-max 2` | `Forbidden_Bill_0`, `Forbidden_Tank_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Bill_1` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Bill_2`, `Forbidden_Tank_3` cex, z3 refuted |
+| `safety_each_rows` | `updates(UC, E).each(Parent)` changes every matching row in one call; a row that does not match stays, and one that fails a condition refuses the call |  | `MultiForbidden_Alloc_0`, `MultiForbidden_Item_2` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Alloc_1`, `MultiForbidden_Item_3` cex, z3 refuted; `AfterAssert_Cancel_0` ok; `AfterAssert_Cancel_1`, `Deadlock_Alloc_status_held` cex |
+| `safety_each_totals` | a call of `.each()` adds the amounts of all its rows to a row they share, once | `--int-range-max 3` | `Forbidden_Account_0` cex, z3 refuted, BFS ok/cex/cex; `Quantifier_Jar_0`, `Quantifier_Jar_1` ok, z3 unproved; `MultiForbidden_Line_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |
 | `safety_moved_dates` | a date is the clock, or a column, moved by its marks; `.when` picks the length; `@default(now())` starts a row at the clock | `--int-range-max 3` | `Forbidden_Ticket_0`, `Forbidden_Ticket_1`, `Forbidden_Ticket_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Ticket_2`, `Forbidden_Ticket_3` cex, z3 refuted |

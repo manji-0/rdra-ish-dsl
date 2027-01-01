@@ -47,7 +47,8 @@ action `a`:
 
 - `Rd(a)` is `cone.rs::TransitionSystem::plain_reads`: the existence of each `Existing` and
   `Parent` parameter, every variable a guard reads other than a copy guard and a mark guard,
-  every transition source, and `now` for `Tick`.
+  every transition source, `now` for `Tick`, and for an `Each` its child's existence, its match, and
+  the columns and keys its values read.
 - `Mk(a)` is `cone.rs::TransitionSystem::mark_reads`: a list of pairs `(μ, R_μ)`, one per
   raised mark `μ` that `a` reads (D11), with `R_μ` the existence of the `Triggered` parameter
   `μ` selects and the other variables its guards read.
@@ -56,7 +57,8 @@ action `a`:
   column it pins in the successor and `R_τ` what it reads.
 - `Wr(a)` is `cone.rs::TransitionSystem::action_writes`, the union of `effect_writes` over the
   effects: the existence for `Create`; the existence, every column, and every owner of the
-  entity for `Delete`; the variable for `Assign`, `Transition`, `Choose`; `now` for `Tick`.
+  entity for `Delete`; the variable for `Assign`, `Transition`, `Choose`; `now` for `Tick`; every
+  column an `Each` ([D10b](./semantics.md#d10b)) sets or adds to.
   `Wr(a)` is syntactic. It over-approximates what a step can change: D8 keeps a deleted row's
   owners, but `Wr` lists them (the over-listing only adds actions to a cone).
 - `ex(v)` is `cone.rs::TransitionSystem::existences`: the existence of `v`'s entity, and for an
@@ -781,9 +783,10 @@ writes, and runs on each a checker proved sound for `Lemma5` in Lean
 cone system as syntax over slots, after `types.rs` (`Term`, `Pred`, `Effect`), and defines the
 transition system of that syntax. Two conditions on the syntax are hypotheses. `WF`: a term
 reads, and an effect writes, a column or an owner on a row of its own entity, and every
-parameter it names exists. `Built`, two facts of the builder: every `New` parameter is created
-by its action (`build/actions.rs`), and every `Earlier` parameter carries the run-mark conjunct
-`mark = k` of `run_marks`, with `k ≥ 1` and the mark's base `none`. `restrict_to` keeps both. A
+parameter it names exists. `Built`, three facts of the builder: every `New` parameter is created
+by its action (`build/actions.rs`), every `Earlier` parameter carries the run-mark conjunct
+`mark = k` of `run_marks`, with `k ≥ 1` and the mark's base `none`, and no guard
+on the successor reads a column an `Each` writes. `restrict_to` keeps all three. A
 run-mark guard is a plain read (`cone.rs::plain_reads`), so its mark is in the cone of every
 action the cone keeps, and a `New` parameter stays only with its existence, and so with its
 `Create`. Some `Earlier { step: 0 }` parameters of the extended sub-lifecycle

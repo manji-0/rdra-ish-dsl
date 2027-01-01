@@ -44,6 +44,7 @@ theorem built : S.Built where
       simp only [S, List.getElem?_cons_zero, Option.some.injEq] at hq
       subst hq; cases hr
     | succ p => simp [S] at hq
+  each_next _ _ _ _ _ _ _ hφ := by simp [S] at hφ
 
 /-- `Local` holds of the system as an action model, so it meets the locality Lemmas 5 and 6
 assume. -/

@@ -125,6 +125,8 @@ fn effect(e: &Effect) -> Json {
             json!({ "choose": { "var": var.index(), "p": param, "values": vs } })
         }
         Effect::Tick => json!("tick"),
+        // `Deep/Built.lean` has no such effect, so the dump does not read there.
+        Effect::Each(_) => json!("each"),
     }
 }
 

@@ -296,6 +296,13 @@ impl TransitionSystem {
                         .find(|c| c.value == value)
                         .and_then(|c| c.site.clone())
                 }
+                Effect::Each(each) => {
+                    let taken = (pre.get(self, var, at), post.get(self, var, at));
+                    let arm = each.arms_of(var).find(|arm| (arm.from, arm.to) == taken);
+                    let set = each.sets.iter().find(|s| s.var == var).map(|s| &s.site);
+                    let sum = each.sums.iter().find(|s| s.var == var).map(|s| &s.site);
+                    arm.map(|arm| &arm.site).or(set).or(sum).cloned()
+                }
                 _ => None,
             })
         };
@@ -490,8 +497,9 @@ impl TransitionSystem {
             Target::Entity(_) | Target::Reach(_) => return None,
             Target::Invariant(i) => self.invariant_violation(i, last)?,
             Target::AfterAssert(i) => {
-                let (act, params, _) = steps.last()?;
-                self.after_violation(i, *act, params, last)?
+                let ((act, params, _), before) = steps.split_last()?;
+                let pre = before.last().map_or(&start, |s| &s.2);
+                self.after_violation(i, *act, params, pre, last)?
             }
         };
         if let Some(t) = d.diag.trace_mut() {

@@ -14,8 +14,8 @@ use super::build::constants::Cut;
 use super::cone::{Cone, Target};
 use super::diag::{Diag, StateDiag};
 use super::types::{
-    Action, ArithOp, At, CmpOp, Effect, Guard, GuardWhy, Ltl, ParamRole, Pred, Rhs, Start, Term,
-    VarId, VarKind,
+    Action, ArithOp, At, CmpOp, EachTo, Effect, Guard, GuardWhy, Ltl, ParamRole, Pred, Rhs, Start,
+    Term, VarId, VarKind,
 };
 use super::TransitionSystem;
 
@@ -204,6 +204,7 @@ impl TransitionSystem {
                         Effect::Assign { var, param, .. }
                         | Effect::Choose { var, param, .. }
                         | Effect::Transition { var, param, .. } => *var != v || new(*param),
+                        Effect::Each(e) => e.writes().all(|var| var != v),
                         _ => true,
                     })
                 })
@@ -238,6 +239,9 @@ impl TransitionSystem {
                 held.values().map(BTreeSet::len).sum::<usize>(),
             );
             for action in &self.actions {
+                for (var, given) in self.given_by_each(action, &held, &unknown) {
+                    self.hold(var, given, &mut held, &mut unknown);
+                }
                 for effect in &action.effects {
                     let (var, param) = match effect {
                         Effect::Assign { var, param, .. }
@@ -259,22 +263,7 @@ impl TransitionSystem {
                         Effect::Choose { .. } => self.given(action, (var, param), &held, &unknown),
                         _ => None,
                     };
-                    let ints = self.var(var).ints().expect("a number column");
-                    // Past the greatest the run stops, and what is taken from there is unknown.
-                    let falls = action_takes(self, var);
-                    let in_run = |n: &i64| {
-                        *n < 0 || ints.iter().any(|x| x == *n) || *n > ints.most() && !falls
-                    };
-                    match given.filter(|g: &BTreeSet<i64>| g.iter().all(in_run)) {
-                        Some(numbers) => {
-                            let numbers =
-                                (numbers.into_iter()).filter(|n| (0..=ints.most()).contains(n));
-                            held.entry(var).or_default().extend(numbers);
-                        }
-                        None => {
-                            unknown.insert(var);
-                        }
-                    }
+                    self.hold(var, given, &mut held, &mut unknown);
                 }
             }
             if before
@@ -287,6 +276,73 @@ impl TransitionSystem {
             }
         }
         held.into_keys().filter(|v| !unknown.contains(v)).collect()
+    }
+
+    /// The numbers of `given` that a row of `var` may hold, `None` where the run lacks one it would
+    /// need. Past the greatest the run stops, and what is taken from there is unknown.
+    fn in_run(&self, var: VarId, given: BTreeSet<i64>) -> Option<BTreeSet<i64>> {
+        let ints = self.var(var).ints().expect("a number column");
+        let falls = action_takes(self, var);
+        let known = |n: &i64| *n < 0 || ints.iter().any(|x| x == *n) || *n > ints.most() && !falls;
+        given.iter().all(known).then(|| {
+            (given.into_iter())
+                .filter(|n| (0..=ints.most()).contains(n))
+                .collect()
+        })
+    }
+
+    /// Adds `given` to what `var` holds; `None` is a number nobody knows.
+    fn hold(
+        &self,
+        var: VarId,
+        given: Option<BTreeSet<i64>>,
+        held: &mut HashMap<VarId, BTreeSet<i64>>,
+        unknown: &mut HashSet<VarId>,
+    ) {
+        match given.and_then(|g| self.in_run(var, g)) {
+            Some(numbers) => held.entry(var).or_default().extend(numbers),
+            None => {
+                unknown.insert(var);
+            }
+        }
+    }
+
+    /// The numbers the `.each()` step of `action` gives its number columns: a fixed one, or the
+    /// row's own with the amounts of one child, of two, and so on up to every slot.
+    fn given_by_each(
+        &self,
+        action: &Action,
+        held: &HashMap<VarId, BTreeSet<i64>>,
+        unknown: &HashSet<VarId>,
+    ) -> Vec<(VarId, Option<BTreeSet<i64>>)> {
+        let Some(each) = action.each() else {
+            return Vec::new();
+        };
+        let of = |v: &VarId| held.get(v).filter(|_| !unknown.contains(v));
+        let sets = (each.sets.iter()).filter_map(|s| match s.to {
+            EachTo::Lit(n) if self.var(s.var).ints().is_some() => {
+                let n = self.var(s.var).domain.number(n);
+                Some((s.var, Some(n.into_iter().collect())))
+            }
+            _ => None,
+        });
+        let sums = each.sums.iter().map(|s| {
+            let sign = if s.minus { -1 } else { 1 };
+            let given = || {
+                let (mut last, amounts) = (of(&s.var)?.clone(), of(&s.amount)?);
+                let mut all = BTreeSet::new();
+                for _ in 0..self.slots(each.child) {
+                    let next = (last.iter())
+                        .flat_map(|n| amounts.iter().map(move |a| n + sign * a))
+                        .collect();
+                    last = self.in_run(s.var, next)?;
+                    all.extend(last.iter().copied());
+                }
+                Some(all)
+            };
+            (s.var, given())
+        });
+        sets.chain(sums).collect()
     }
 
     /// The numbers the guards of `action` leave a choice of the slot `to`: a copy or a sum of slots.
@@ -573,6 +629,17 @@ impl TransitionSystem {
                         from.adds |= *k > 0;
                         from.takes |= *k < 0;
                     }
+                    Effect::Each(e) => {
+                        for s in e.sums.iter().filter(|s| s.var == var) {
+                            from.adds |= !s.minus;
+                            from.takes |= s.minus;
+                        }
+                        for s in e.sets.iter().filter(|s| s.var == var) {
+                            if let EachTo::Lit(n) = s.to {
+                                gives_to(from, gap, decl.domain.number(n));
+                            }
+                        }
+                    }
                     Effect::Choose { var: v, values, .. } if *v == var => {
                         let mut pinned = false;
                         for g in action.guards.iter().filter(pins) {
@@ -649,6 +716,7 @@ fn action_takes(ts: &TransitionSystem, var: VarId) -> bool {
             matches!(e, Effect::Transition { var, offset: Some(k), .. } if *k < 0 && shares(*var))
         });
         offsets
+            || (a.each().iter()).any(|e| e.sums.iter().any(|s| s.minus && shares(s.var)))
             || (a.guards.iter().filter_map(Guard::sum))
                 .any(|s| s.minus && matches!(s.after, Term::Slot { var, .. } if shares(var)))
     })

@@ -960,6 +960,7 @@ impl ActionCx<'_> {
                     writes.insert((usize::from(*param), column.clone()), w);
                 }
                 Effect::Tick => return Err(unsupported("reads `now`")),
+                Effect::Each(_) => return Err(unsupported("changes every matching row (`.each`)")),
             }
         }
         self.untracked_choices(&mut writes, &mut choices);

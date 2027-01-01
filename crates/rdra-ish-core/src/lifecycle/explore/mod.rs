@@ -23,7 +23,7 @@ mod probe;
 mod properties;
 mod reach;
 mod scan;
-pub(crate) use scan::{BoundSteps, BoundTest, FailedAction};
+pub(crate) use scan::{BoundSteps, BoundTest, FailedAction, Pin};
 mod segments;
 mod step_cache;
 mod store;
@@ -60,7 +60,7 @@ use super::diag::{Diag, StateDiag, UnmetPremise};
 use super::expr::{State, StateSlice};
 use super::symbolic::PropertyRead;
 use super::trace::{ReplayError, Trace};
-use super::types::{ActId, EntId};
+use super::types::{ActId, AfterStep, EntId};
 use super::work::{After, WorkBudget, WorkStop};
 use super::TransitionSystem;
 
@@ -364,8 +364,8 @@ pub trait StoredRun {
     fn diagnostics(&self) -> &[Diag];
     fn evaluated(&self) -> &Checks;
     /// What the edges `act` labels reach: whether there is one, and whether the stored target
-    /// of one has a row of every entity in `binders` (`ComponentRun::step_ends`).
-    fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends;
+    /// of one has the rows `step` asks of (`ComponentRun::step_ends`).
+    fn step_ends(&self, step: &AfterStep) -> Ends;
     /// The symbolic engine decided the run from its set and stored no state
     /// (`ComponentRun::from_set`): a reader of its stored states reads its verdict from the
     /// engine instead.
@@ -406,8 +406,8 @@ impl StoredRun for ComponentRun {
     fn evaluated(&self) -> &Checks {
         &self.checks
     }
-    fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
-        ComponentRun::step_ends(self, act, binders)
+    fn step_ends(&self, step: &AfterStep) -> Ends {
+        ComponentRun::step_ends(self, step)
     }
     fn decided_from_set(&self) -> bool {
         ComponentRun::decided_from_set(self)
@@ -1044,7 +1044,9 @@ impl TransitionSystem {
                 let rebuilt = match broken {
                     Broken::Rule(inv) => self.invariant_violation(inv, &last),
                     Broken::Assert { after, act, params } => {
-                        self.after_violation(after, act, params, &last)
+                        // A reduced system has no step on every matching row (`split_at`), so
+                        // no assert of it reads the state before (`AfterStep::of`).
+                        self.after_violation(after, act, params, &last, &last)
                     }
                 };
                 lifted(rebuilt.map(|d| d.diag), found)

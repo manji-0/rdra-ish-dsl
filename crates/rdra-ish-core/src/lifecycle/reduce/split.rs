@@ -105,6 +105,7 @@ impl TransitionSystem {
                             edges[var.index()].extend(values.iter().map(|c| (f, c.value.0)));
                         }
                     }
+                    Effect::Each(e) => e.writes().for_each(|v| cyclic[v.index()] = true),
                     Effect::Tick => {
                         if let Some(now) = self.now {
                             edges[now.index()].extend((0..self.bounds.int_max).map(|i| (i, i + 1)));
@@ -123,7 +124,8 @@ impl TransitionSystem {
     /// (`own_existence`): a T entity's view is observed in full, and S is a system of whole
     /// entities, whose owner vars may name a parent in T (`restrict_to`). T also holds every
     /// counted mark, so a counter, its raisers, and its handler are never reduced
-    /// (docs/design/counted-events.md, "The reduction").
+    /// (docs/design/counted-events.md, "The reduction"), and every var the effect of a step on
+    /// every matching row reads or writes (`Effect::Each`).
     pub(super) fn split_at(
         &self,
         anchor: Option<VarId>,
@@ -138,6 +140,23 @@ impl TransitionSystem {
             .chain(self.var_ids().filter(|v| self.is_counted(*v)))
             .collect();
         let mut t_actions = BTreeSet::new();
+        // A step on every matching row reads and writes rows no param names, which neither a
+        // fold nor the quotient of S follows: it is a T action, and S has none of the vars its
+        // effect reads. Its guards read S as those of any T action do.
+        for id in self.action_ids() {
+            let i = id.index();
+            let action = &self.actions[i];
+            if action.each().is_some() && !writes[i].is_empty() {
+                t_actions.insert(id);
+                t.extend(writes[i].iter().copied());
+                t.extend(
+                    action
+                        .effects
+                        .iter()
+                        .flat_map(|e| self.effect_value_reads(e)),
+                );
+            }
+        }
         // A test or a `shadow` build may leave the side rule out (`dropped`), so that the
         // split's check fails (`split_faults`).
         let sides = !dropped("split_sides");

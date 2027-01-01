@@ -16,7 +16,7 @@
 
 use crate::lifecycle::expr::StateSlice;
 use crate::lifecycle::narrow::id32;
-use crate::lifecycle::types::{ActId, EntId, Pred};
+use crate::lifecycle::types::{ActId, AfterStep, Pred};
 use crate::lifecycle::TransitionSystem;
 
 use super::segments::Rows;
@@ -714,9 +714,9 @@ impl ExactSizeIterator for EdgeIter<'_> {}
 pub(crate) struct StepEnds {
     /// Per action: the steps it takes, as indices into `steps`.
     by_act: Vec<Vec<usize>>,
-    /// Per distinct `(action, binders)` of the system's after-assert steps: the step, and
-    /// what the run saw of it.
-    steps: Vec<(ActId, Vec<EntId>, Ends)>,
+    /// Per distinct after-assert step of the system, its post aside: the step, and what the run
+    /// saw of it.
+    steps: Vec<(AfterStep, Ends)>,
 }
 
 /// What a run saw of the moves of one after-assert step.
@@ -729,7 +729,7 @@ pub struct Ends {
     /// stutters leaves the assert saying nothing.
     pub moved: bool,
     /// The target of a move that changes the state has a row of every entity the step
-    /// leaves unbound.
+    /// leaves unbound, rows that the state before says the step asks of (`AfterStep::of`).
     pub with_rows: bool,
 }
 
@@ -740,36 +740,50 @@ impl StepEnds {
             steps: Vec::new(),
         };
         for step in ts.after.iter().flat_map(|a| a.steps.iter()) {
-            let known = (out.steps.iter()).any(|(a, b, _)| *a == step.act && *b == step.binders);
-            if !known {
+            if !out.steps.iter().any(|(s, _)| s.asks_of_same(step)) {
                 out.by_act[step.act.index()].push(out.steps.len());
-                out.steps
-                    .push((step.act, step.binders.clone(), Ends::default()));
+                out.steps.push((step.clone(), Ends::default()));
             }
         }
         out
     }
 
-    /// Notes a move of `act` into `to`; `moved` when it changes the state.
-    pub(crate) fn read(&mut self, ts: &TransitionSystem, act: ActId, to: &StateSlice, moved: bool) {
+    /// Notes a move of `act` into `to`; `moved` when it changes the state. `before` gives the
+    /// state it leaves and its params, asked for where a step reads them.
+    pub(crate) fn read<'s>(
+        &mut self,
+        ts: &TransitionSystem,
+        act: ActId,
+        to: &StateSlice,
+        moved: bool,
+        before: impl Fn() -> (crate::lifecycle::expr::State, &'s [u8]),
+    ) {
         for &k in &self.by_act[act.index()] {
-            let (_, binders, ends) = &mut self.steps[k];
+            let (step, ends) = &mut self.steps[k];
             ends.ran = true;
             if !moved {
                 continue;
             }
             ends.moved = true;
-            if !ends.with_rows && ts.meets(binders, &Pred::True, to) {
-                ends.with_rows = true;
+            if ends.with_rows {
+                continue;
             }
+            ends.with_rows = match step.of {
+                Pred::True => ts.meets(&step.binders, &Pred::True, to),
+                _ => {
+                    let (from, params) = before();
+                    let some = ts.after_rows(step, params, &from, to).next().is_some();
+                    some
+                }
+            };
         }
     }
 
-    /// What the run saw of the step of `act` that leaves `binders` unbound.
-    pub(crate) fn of(&self, act: ActId, binders: &[EntId]) -> Ends {
+    /// What the run saw of `step`.
+    pub(crate) fn of(&self, step: &AfterStep) -> Ends {
         (self.steps.iter())
-            .find(|(a, b, _)| *a == act && b == binders)
-            .map(|(_, _, ends)| *ends)
+            .find(|(s, _)| s.asks_of_same(step))
+            .map(|(_, ends)| *ends)
             .expect("an after-assert step of the run's system")
     }
 }

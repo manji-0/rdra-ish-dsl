@@ -712,7 +712,9 @@ restricted as `restrict_to` restricts it:
      compared with it, a literal written to it and a value chosen for it become `null` or
      `k`;
    - `Assign` becomes `setCol`, `copyCol`, `setOwnLit` or `setOwn`, `Choose` becomes
-     `chooseCol` or `chooseOwn`, and a column's `Transition` becomes `trans`.
+     `chooseCol` or `chooseOwn`, and a column's `Transition` becomes `trans`;
+   - `Each` becomes one `each` for each column it writes, with the rows that match and the column its value reads. The value
+     is some function of the old value and of what those rows hold, which the certificate does not name.
 
    What the syntax has no form for goes to the certificate's `outside` list, which the
    checker rejects: a slot term or a write of an existence or the clock, an owner
@@ -721,17 +723,18 @@ restricted as `restrict_to` restricts it:
    (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`,
    a Boolean function over numbers (`RdraIsh/SyntaxCert.lean`), on each certificate. It fails
    unless it accepts all of them.
-3. Eight faults are planted in copies of the dump: a guard's column moved to another
+3. Ten faults are planted in copies of the dump: a guard's column moved to another
    entity's, an outer quantifier's slot read at the innermost one (the reading of `At::Bound`
    in the wrong order), a column that arithmetic reads moved to a param the action does not
    have, an effect's column moved to another entity's, a `New` param's create
-   dropped, a run mark compared with its base, a param's entity out of range, and an
+   dropped, a run mark compared with its base, an `each`'s amount read from another entity, a guard on the
+   successor of a column an `each` writes, a param's entity out of range, and an
    `outside` entry. Each must be rejected, and the rejection must name its clause
-   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `well-formed`,
+   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Built.each_next`, `well-formed`,
    `syntax`).
 
-The walk builds 2,338 systems and cones of 121 models: 30 samples and domain samples, and the
-91 engine corpus cases that build one, each at two bounds with its cones. Some guards read the
+The walk builds 3,348 systems and cones of 161 models: the samples, the domain samples, and the
+engine corpus cases that build one, each at two bounds with its cones. Some guards read the
 slot of a quantifier other than the innermost, where the two counting orders differ, and the
 plant that flips one is rejected.
 `scripts/check-lean-certificates.sh` runs it last, so CI's `formal-verify` job runs it with
@@ -994,6 +997,8 @@ owners and actions:
 |---|---|---|---|
 | `SymAct.Sys.model`, `SymAct.Sys.rd`, `SymAct.Sys.wr`, `SymAct.Sys.og`, `SymAct.Sys.eff` | `SymActModel.lean` | Definitions 3 and 4 | The action model of a slot system, with its read and write sets computed from the syntax. |
 | `SymAct.Sys.eval_congr`, `SymAct.Sys.post_pt` | `SymActModel.lean` | none | A predicate's value depends only on the variables `predRd` names, in the pre-state and in the successor; a variable's value after `post` depends only on its value before. |
+| `SymAct.predNext` | `SymActions.lean` | none | Whether a predicate reads the successor. |
+| `SymAct.Sys.eval_succ` | `SymActModel.lean` | none | A predicate that reads no successor has the same value for any. |
 | `SymAct.Sys.post_frame`, `SymAct.Sys.eff_enc` | `SymActModel.lean` | none | A variable outside `wr` keeps its value, so on a state read as a valuation the model's effect is `post`. |
 | `SymAct.Sys.local_` | `SymActModel.lean` | Lemmas 5 and 6, `Local` | Under `Built`, the model meets `Local`. `Built` gives the one case the syntax alone does not: a `New` parameter's role conjunct reads its existence, which its create writes. |
 | `SymAct.Sys.guard_enc`, `SymAct.Sys.step_enc`, `SymAct.Sys.reach_enc` | `SymActModel.lean` | none | The model's guard on `enc s` is the step condition of `S.lts`, its steps from `enc s` are those of `S.lts` from `s`, and its reachable valuations are the reachable states read as valuations. |
@@ -1065,7 +1070,7 @@ reads holds neither, and `inputs_col` holds by the construction of the inputs al
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `SymAct.predPs`, `SymAct.predNext`, `SymAct.effPs`, `SymAct.Sys.eval_bind`, `SymAct.Sys.eval_succ`, `SymAct.Sys.post_bind`, `SymAct.Sys.picks_bind` | `Lemma6Syntax.lean` | none | What a predicate and an effect name, and whether a predicate reads the successor. A predicate's value depends on the binding only at what it names, and not on the successor when it reads none; the successor and the picks depend on the binding only at what the effects name and on the choices. |
+| `SymAct.predPs`, `SymAct.effPs`, `SymAct.Sys.eval_bind`, `SymAct.Sys.post_bind`, `SymAct.Sys.picks_bind` | `Lemma6Syntax.lean` | none | What a predicate and an effect name. A predicate's value depends on the binding only at what it names; the successor and the picks depend on the binding only at what the effects name and on the choices. |
 | `SymAct.linkOf`, `SymAct.linkOf_spec`, `SymAct.Sys.foldKey`, `SymAct.Sys.foldOk`, `SymAct.Sys.FoldSpec`, `SymAct.Sys.foldKey_spec` | `Lemma6Syntax.lean` | Lemma 6, "Parameters" | `fold_of` on the syntax. A fold it finds has no guard naming a `T` parameter that reads the successor, no folded guard naming an `S` parameter but the key, every other guard naming a `T` parameter a link of the key, no effect naming a `T` parameter but the key, and a key that is not `New`. |
 | `SymAct.Cut`, `SymAct.Sys.stubE`, `SymAct.Sys.keepsP`, `SymAct.Sys.keyOf`, `SymAct.Sys.foldedC`, `SymAct.Sys.keptOg`, `SymAct.Sys.rawRd`, `SymAct.Sys.ext` | `Lemma6Syntax.lean` | Definition 4 | The data of `Extended::build` from the syntax and a split: the stubs, the parameters `restrict_to` keeps, the folds the split keeps, each fold's conjuncts, the kept conjuncts and the raw reads. |
 | `SymAct.Sys.Inputs`, `SymAct.Sys.inputs_of_closed` | `Lemma6Syntax.lean` | Lemma 5 (c), Definition 3 | The side rule for columns and the code's inputs. A split closed under Definition 3 has the side rule. |

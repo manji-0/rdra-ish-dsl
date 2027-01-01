@@ -702,7 +702,7 @@ fn effect_param(eff: &Effect) -> Option<u8> {
         | Effect::Assign { param, .. }
         | Effect::Transition { param, .. }
         | Effect::Choose { param, .. } => Some(*param),
-        Effect::Tick => None,
+        Effect::Tick | Effect::Each(_) => None,
     }
 }
 
@@ -719,7 +719,8 @@ fn rebind_effect(eff: &Effect, kept: &HashMap<u8, u8>) -> Effect {
         | Effect::Delete { param }
         | Effect::Transition { param, .. }
         | Effect::Choose { param, .. } => *param = kept[param],
-        Effect::Tick => {}
+        // `.each()` is built after `.many()`, and no use case has both.
+        Effect::Tick | Effect::Each(_) => {}
     }
     out
 }
@@ -796,7 +797,7 @@ fn quantified(pred: &Pred) -> Option<EntId> {
 }
 
 /// `pred` with each slot it reads moved by `at`.
-fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
+pub(in crate::lifecycle::build) fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
     let term = |t: &Term| {
         t.map_leaves(&mut |t| match t {
             Term::Slot { var, at: a } => Term::Slot {

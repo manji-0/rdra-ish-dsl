@@ -1372,11 +1372,8 @@ impl TransitionSystem {
 
     /// The entities action `i` writes.
     fn written_entities(&self, i: usize) -> Vec<EntityKey> {
-        self.actions[i]
-            .params
-            .iter()
-            .filter(|p| p.role.is_written())
-            .map(|p| self.entity(p.entity).key)
+        (self.worked_on(&self.actions[i]).into_iter())
+            .map(|e| self.entity(e).key)
             .collect()
     }
 
@@ -1435,12 +1432,7 @@ impl TransitionSystem {
                 } else if any_fired && !r.fired {
                     let action = &self.actions[i];
                     verdicts.push(Diag {
-                        entities: action
-                            .params
-                            .iter()
-                            .filter(|p| p.role.is_written())
-                            .map(|p| self.entity(p.entity).key)
-                            .collect(),
+                        entities: self.written_entities(i),
                         diag: StateDiag::TriggerNeverRuns {
                             usecase: name.clone(),
                             event: self.variant_of(i).1,
@@ -1523,8 +1515,7 @@ impl TransitionSystem {
     /// as a parent, as `state_model_findings` does; the clock is not a use case.
     fn judged_by_entity_cones(&self, i: usize) -> bool {
         let action = &self.actions[i];
-        matches!(action.origin, ActionOrigin::UseCase { .. })
-            && action.params.iter().any(|p| p.role.is_written())
+        matches!(action.origin, ActionOrigin::UseCase { .. }) && !self.worked_on(action).is_empty()
     }
 
     /// The id of the entity `key` in this (restricted) system.
@@ -1912,7 +1903,7 @@ impl TransitionSystem {
         let ran: Vec<(&AfterStep, Ends)> = local
             .steps
             .iter()
-            .map(|step| (step, run.step_ends(step.act, &step.binders)))
+            .map(|step| (step, run.step_ends(step)))
             .filter(|(_, ends)| ends.ran)
             .collect();
         let usecase = a.anchor.clone();
@@ -1934,7 +1925,10 @@ impl TransitionSystem {
             false => {
                 let rows = ran[0].0.binders.iter();
                 let rows = rows.map(|e| sys.entity(*e).id.clone()).collect();
-                vec![UnmetPremise::NoRowsAfter { usecase, rows }]
+                vec![match ran[0].0.of {
+                    Pred::True => UnmetPremise::NoRowsAfter { usecase, rows },
+                    _ => UnmetPremise::ChangesNoRow { usecase, rows },
+                }]
             }
         })
     }

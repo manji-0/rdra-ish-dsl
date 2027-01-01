@@ -66,8 +66,8 @@ use super::split::Split;
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    ActId, Action, At, CmpOp, Effect, EntId, Param, ParamRole, Pred, Rhs, Term, Value, VarId,
-    VarKind,
+    ActId, Action, At, CmpOp, Effect, EntId, Param, ParamRole, Pred, Rhs, SumRow, Term, Value,
+    VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -198,6 +198,12 @@ pub(super) fn effect_params(eff: &Effect) -> Vec<u8> {
         },
         Effect::Transition { param, .. } | Effect::Choose { param, .. } => vec![*param],
         Effect::Tick => Vec::new(),
+        Effect::Each(e) => (e.sums.iter())
+            .filter_map(|s| match s.of {
+                SumRow::Param(p) => Some(p),
+                SumRow::Key(_) => None,
+            })
+            .collect(),
     }
 }
 
@@ -212,10 +218,17 @@ pub(super) fn needs_present(role: ParamRole) -> bool {
 impl TransitionSystem {
     /// The vars the value an effect writes reads (`effRd`): a transition's source and the
     /// clock a tick reads; a literal, a slot index or a listed choice reads none.
-    fn effect_value_reads(&self, eff: &Effect) -> Vec<VarId> {
+    pub(super) fn effect_value_reads(&self, eff: &Effect) -> Vec<VarId> {
         match eff {
             Effect::Transition { var, .. } => vec![*var],
             Effect::Tick => self.now.into_iter().collect(),
+            Effect::Each(e) => {
+                let mut out = VarSet::new();
+                out.insert(self.entity(e.child).exists);
+                self.pred_reads(&e.matches, &mut out);
+                out.extend(e.value_reads());
+                out.into_iter().collect()
+            }
             Effect::Create { .. }
             | Effect::Delete { .. }
             | Effect::Assign { .. }

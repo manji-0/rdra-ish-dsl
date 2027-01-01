@@ -229,6 +229,9 @@ impl TransitionSystem {
     /// node (`node_fold_of`).
     pub(super) fn fold_of(&self, id: ActId, t: &VarSet) -> Option<Fold> {
         let a = &self.actions[id.index()];
+        if a.each().is_some() {
+            return None;
+        }
         let t_params: Vec<(u8, bool)> = a
             .params
             .iter()
@@ -258,6 +261,7 @@ impl TransitionSystem {
                 },
                 Effect::Transition { param, .. } | Effect::Choose { param, .. } => vec![*param],
                 Effect::Tick => Vec::new(),
+                Effect::Each(_) => return None,
             };
             touched_t.extend(touched.iter().filter(|p| is_t(p)));
         }

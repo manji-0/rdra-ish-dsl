@@ -1,0 +1,72 @@
+// trap: `updates(UC, E).each(Parent)` changes every matching row of the parent in one call, so no
+// state lies between two of them. A cancelled order holds no allocation, whatever their number,
+// while a shipped one under it is left as it was. An after-assert reads the rows the call changed: those
+// of another order stay held, and a cancel of an order without a held row says nothing. A box is
+// sealed only while each loose item in it is checked: one that is not refuses the whole call. An
+// allocation whose order closes has no way out.
+// expect MultiForbidden_Alloc_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Alloc_1: native=counterexample tlc=counterexample z3=refuted
+// expect MultiForbidden_Item_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Item_3: native=counterexample tlc=counterexample z3=refuted
+// expect AfterAssert_Cancel_0: native=ok tlc=ok
+// expect AfterAssert_Cancel_1: native=counterexample tlc=counterexample
+// expect Deadlock_Alloc_status_held: native=counterexample tlc=counterexample
+entity Order "O" {
+  id: Int @pk
+  status: Enum(open, closed, cancelled) @default(open)
+}
+entity Alloc "A" {
+  id: Int @pk
+  status: Enum(held, shipped, released) @default(held)
+}
+relate(Alloc, Order, N:1)
+usecase Place "place"
+usecase Hold "hold"
+usecase Ship "ship"
+usecase Close "close"
+usecase Cancel "cancel"
+creates(Place, Order)
+creates(Hold, Alloc)
+condition StillOpen "open"
+holds(StillOpen, Order.status == open)
+applies_to(StillOpen, Hold)
+applies_to(StillOpen, Ship)
+transitions(Ship, Alloc.status, held -> shipped)
+transitions(Close, Order.status, open -> closed)
+transitions(Cancel, Order.status, open -> cancelled)
+transitions(Cancel, Alloc.status, held -> released)
+updates(Cancel, Alloc).each(Order)
+forbidden(Alloc, Order, Alloc.status == held, Order.status == cancelled).along(Alloc, Order)
+forbidden(Alloc, Order, Alloc.status == shipped, Order.status == cancelled).along(Alloc, Order)
+after(Cancel).assert(Order.status == cancelled, Alloc.status == released)
+after(Cancel).assert(Alloc.status == held)
+
+entity Box "B" {
+  id: Int @pk
+  status: Enum(open, sealed) @default(open)
+}
+entity Item "I" {
+  id: Int @pk
+  status: Enum(loose, packed) @default(loose)
+  checked: Bool @default(false)
+}
+relate(Item, Box, N:1)
+usecase Bring "bring"
+usecase Put "put"
+usecase Check "check"
+usecase Seal "seal"
+creates(Bring, Box)
+creates(Put, Item)
+updates(Check, Item)
+sets(Check, Item.checked == true)
+condition BoxOpen "box open"
+holds(BoxOpen, Box.status == open)
+applies_to(BoxOpen, Put)
+condition Checked "checked"
+holds(Checked, Item.checked == true)
+applies_to(Checked, Seal)
+transitions(Seal, Box.status, open -> sealed)
+transitions(Seal, Item.status, loose -> packed)
+updates(Seal, Item).each(Box)
+forbidden(Item, Box, Item.checked == false, Box.status == sealed).along(Item, Box)
+forbidden(Item, Box, Item.status == packed, Box.status == sealed).along(Item, Box)

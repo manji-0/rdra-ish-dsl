@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **One call can change every matching row of a parent.** `updates(CancelOrder, OrderLine).each(Order)` makes the use
+  case one step on the order and on all its lines that the `transitions` apply to, so a rule such as "no line of a
+  cancelled order is held" is no longer broken between two lines. Conditions are asked of each line, an
+  amount of each can be added to a row they name, and `check`, `verify` and its proof, and TLC read the same step.
+  What it cannot do yet is the error `UnsupportedEach`. `codegen` lists such a use case as one the service writes
+  ([Every matching row in one call](docs/language-reference.md#every-matching-row-in-one-call-each)).
+
 ## v7.0.0 - 2027-01-01
 
 This is a major release. A run explores the numbers a model names, so a rule about 500 is checked at 499, 500

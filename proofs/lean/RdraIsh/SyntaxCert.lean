@@ -65,8 +65,10 @@ inductive RPred where
   | all (e : Nat) (p : RPred)
   | any (e : Nat) (p : RPred)
   | count (e : Nat) (p : RPred) (op : ROp) (m : Nat)
+  deriving DecidableEq
 
-/-- `Eff`, over numbers. -/
+/-- `Eff`, over numbers. `each` leaves out how the new value follows from the old one and the
+amounts: the check needs none of it. -/
 inductive REff where
   | create (p : Nat)
   | delete (p : Nat)
@@ -77,6 +79,7 @@ inductive REff where
   | chooseCol (c : Nat) (p : Nat) (vs : List Nat)
   | chooseOwn (o : Nat) (p : Nat) (vs : List (Option Nat))
   | trans (c : Nat) (p : Nat) (arms : List (Nat × Nat))
+  | each (c : Nat) (e : Nat) (m : RPred) (amt : Nat)
   | tick
   deriving DecidableEq
 
@@ -176,6 +179,7 @@ def ewf (ps : List (Nat × RRole)) : REff → Bool
   | .setOwn o p _ => pent ps p == some (d.childOf o)
   | .setOwnLit o p _ => pent ps p == some (d.childOf o)
   | .chooseOwn o p _ => pent ps p == some (d.childOf o)
+  | .each c e m amt => d.pwf ps [d.centOf c, e] m && d.centOf amt == e
   | .tick => true
 
 /-- `WF.guards`. -/
@@ -210,6 +214,58 @@ def checkEarlierMark : Bool :=
       | some (e, .earlier _) => (d.guardsOf a).any (d.isMark e p)
       | _ => true
 
+/-- `refNext`. -/
+def refNext : RRef → Bool
+  | .next _ => true
+  | _ => false
+
+/-- `termNext`. -/
+def termNext : RTerm → Bool
+  | .col _ r => refNext r
+  | .own _ r => refNext r
+  | .index _ r => refNext r
+  | _ => false
+
+/-- `predNext`. -/
+def predNext : RPred → Bool
+  | .cmp x _ y => termNext x || termNext y
+  | .inn x ys => termNext x || ys.any termNext
+  | .calc xs => xs.any termNext
+  | .not p => predNext p
+  | .and p q => predNext p || predNext q
+  | .or p q => predNext p || predNext q
+  | .all _ p => predNext p
+  | .any _ p => predNext p
+  | .count _ p _ _ => predNext p
+  | .tt => false
+  | .ff => false
+
+/-- Whether a term reads the column `c`. -/
+def termCol (c : Nat) : RTerm → Bool
+  | .col c' _ => c' == c
+  | _ => false
+
+/-- Whether a predicate reads the column `c`. -/
+def predCol (c : Nat) : RPred → Bool
+  | .cmp x _ y => termCol c x || termCol c y
+  | .inn x ys => termCol c x || ys.any (termCol c)
+  | .calc xs => xs.any (termCol c)
+  | .not p => predCol c p
+  | .and p q => predCol c p || predCol c q
+  | .or p q => predCol c p || predCol c q
+  | .all _ p => predCol c p
+  | .any _ p => predCol c p
+  | .count _ p _ _ => predCol c p
+  | .tt => false
+  | .ff => false
+
+/-- `Built.each_next`: no guard on the successor reads a column that a step on every matching
+row writes. -/
+def checkEachNext : Bool :=
+  (List.range d.effs.length).all fun a => (d.effsOf a).all fun x => match x with
+    | .each c _ _ _ => (d.guardsOf a).all fun φ => !(predNext φ && predCol c φ)
+    | _ => true
+
 /-! ## The check -/
 
 /-- One entry per class, entity, column, owner and action in each list, every class and
@@ -226,14 +282,14 @@ def wellFormed : Bool :=
 /-- The check of a certificate. -/
 def check : Bool :=
   d.wellFormed && d.outside.isEmpty && d.checkWfGuards && d.checkWfEffs && d.checkNewCreate &&
-    d.checkEarlierMark
+    d.checkEarlierMark && d.checkEachNext
 
 /-- The parts `check` fails, by name, for the executable's report. -/
 def failures : List String :=
   [("well-formed", d.wellFormed), ("syntax", d.outside.isEmpty),
     ("WF.guards", d.checkWfGuards), ("WF.effs", d.checkWfEffs),
     ("Built.new_create", d.checkNewCreate),
-    ("Built.earlier_mark", d.checkEarlierMark)].filterMap fun (n, ok) =>
+    ("Built.earlier_mark", d.checkEarlierMark), ("Built.each_next", d.checkEachNext)].filterMap fun (n, ok) =>
       if ok then none else some n
 
 end Data

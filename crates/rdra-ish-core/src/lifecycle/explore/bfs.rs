@@ -922,7 +922,12 @@ impl<'t> Bfs<'t, '_> {
     ) {
         self.steps.push(from, to, binding);
         if let Some(ends) = &mut self.ends {
-            ends.read(self.ts, act, stored, moved);
+            let (ts, states, bindings) = (self.ts, &self.states, &self.bindings);
+            ends.read(ts, act, stored, moved, || {
+                let mut s = ts.base_state();
+                states.read_into(from as usize, &mut s.0);
+                (s, &*bindings.list[binding as usize].1)
+            });
         }
     }
 
@@ -1167,12 +1172,17 @@ impl<'t> Bfs<'t, '_> {
         let action = &ts.actions[act.index()];
         let (mut before, mut after) = std::mem::take(&mut self.keys);
         let mut ok = true;
-        for (p, param) in action.params.iter().enumerate() {
-            let in_s = ts.reduction().is_some_and(|r| r.is_s_entity(param.entity));
-            if !param.role.is_written() || in_s {
+        let bound = (action.params.iter().zip(params))
+            .filter(|(param, _)| param.role.is_written())
+            .map(|(param, &slot)| (param.entity, usize::from(slot)));
+        // The rows no param binds are any of their entity's: one the step left as it was says
+        // nothing.
+        let unbound = (ts.unbound_rows(action).into_iter())
+            .flat_map(|e| (0..ts.slots(e)).map(move |slot| (e, slot)));
+        for (e, slot) in bound.chain(unbound) {
+            if ts.reduction().is_some_and(|r| r.is_s_entity(e)) {
                 continue;
             }
-            let (e, slot) = (param.entity, usize::from(params[p]));
             let (pre, post) = (s.is_present(ts, e, slot), s2.is_present(ts, e, slot));
             // A row present on both sides with the same columns has the same pattern after
             // the move, already interned: the edge says nothing of it.
@@ -1301,15 +1311,22 @@ impl<'t> Bfs<'t, '_> {
     fn check_after(&mut self, from: u32, act: ActId, params: &[u8], s2: &StateSlice) {
         let ts = self.ts;
         let first = ts.invariants.len();
-        let broken = self.rules.broken(ts, act, params, s2);
+        // `take` holds the state before the step only when it gathers views.
+        let before = (self.rules.reads_before(act)).then(|| {
+            let mut s = ts.base_state();
+            self.states.read_into(from as usize, &mut s.0);
+            s
+        });
+        let s = before.as_deref().unwrap_or(s2);
+        let broken = self.rules.broken(ts, act, params, s, s2);
         #[cfg(feature = "shadow")]
-        reference::check_broken(ts, &self.after, &broken, act, params, s2);
+        reference::check_broken(ts, &self.after, &broken, act, params, (s, s2));
         for k in broken {
             let i = self.after[k];
             if self.violated.has(first + i) {
                 continue;
             }
-            if let Some(d) = ts.after_violation(i, act, params, s2) {
+            if let Some(d) = ts.after_violation(i, act, params, s, s2) {
                 let reach = Reach::Step {
                     from,
                     act,

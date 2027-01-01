@@ -26,7 +26,7 @@ use crate::lifecycle::expr::{
     calculated, compare, compare_numbers, ordered, Env, Operand, StateSlice,
 };
 use crate::lifecycle::types::{
-    arith, ActId, ArithOp, At, CmpOp, Domain, EntId, Guard, Ints, Pred, Term, Value,
+    arith, ActId, AfterStep, ArithOp, At, CmpOp, Domain, EntId, Guard, Ints, Pred, Term, Value,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -660,22 +660,32 @@ pub(crate) fn check(got: bool, want: bool, pred: &Pred, state: &StateSlice, para
     crate::shadow::compared(crate::shadow::Twin::CompiledPred);
 }
 
+/// What an after-assert asks of a step.
+enum Post {
+    Of(Compiled),
+    /// Of the rows the pre-state says the step changed (`AfterStep::of`).
+    Changed(AfterStep),
+}
+
 /// The rules one BFS run evaluates, compiled.
 pub(super) struct Rules {
     /// Per invariant given to `of`, in its order.
     invariants: Box<[Compiled]>,
     /// Per action, each after-assert given to `of` that has a step of it: its place in that
     /// list, and the step's post.
-    after: Box<[Vec<(usize, Compiled)>]>,
+    after: Box<[Vec<(usize, Post)>]>,
 }
 
 impl Rules {
     pub(super) fn of(ts: &TransitionSystem, invariants: &[usize], after: &[usize]) -> Rules {
-        let mut by_action: Vec<Vec<(usize, Compiled)>> = Vec::new();
+        let mut by_action: Vec<Vec<(usize, Post)>> = Vec::new();
         by_action.resize_with(ts.actions.len(), Vec::new);
         for (k, &i) in after.iter().enumerate() {
             for step in &ts.after[i].steps {
-                let post = Compiled::rule(ts, &step.binders, &step.post);
+                let post = match step.of {
+                    Pred::True => Post::Of(Compiled::rule(ts, &step.binders, &step.post)),
+                    _ => Post::Changed(step.clone()),
+                };
                 by_action[step.act.index()].push((k, post));
             }
         }
@@ -705,6 +715,11 @@ impl Rules {
         holds
     }
 
+    /// Whether an after-assert on `act` reads the state before the step (`AfterStep::of`).
+    pub(super) fn reads_before(&self, act: ActId) -> bool {
+        (self.after[act.index()].iter()).any(|(_, post)| matches!(post, Post::Changed(_)))
+    }
+
     /// The places of the after-asserts that the step of `act` with `params` into `next` breaks,
     /// in order.
     pub(super) fn broken(
@@ -712,10 +727,14 @@ impl Rules {
         ts: &TransitionSystem,
         act: ActId,
         params: &[u8],
+        s: &StateSlice,
         next: &StateSlice,
     ) -> Vec<usize> {
         let mut out: Vec<usize> = (self.after[act.index()].iter())
-            .filter(|(_, post)| !post.holds(ts, next, params, None))
+            .filter(|(_, post)| match post {
+                Post::Of(post) => !post.holds(ts, next, params, None),
+                Post::Changed(step) => ts.after_break(step, params, s, next).is_some(),
+            })
             .map(|(k, _)| *k)
             .collect();
         out.dedup();

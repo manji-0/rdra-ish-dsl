@@ -145,8 +145,10 @@ def sys : Sys V Unit where
   intMax := 0
 
 theorem not_cyclic (v : V) : ¬ sys.Cyclic v := by
-  rintro (h | ⟨a, ha, p, hd, _⟩)
+  rintro (h | ⟨a, ha, p, hd, _⟩ | ⟨a, ha, vs, f, hd, _⟩)
   · exact h
+  · simp only [sys, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl <;> simp [create, raise] at hd
   · simp only [sys, List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl <;> simp [create, raise] at hd
 

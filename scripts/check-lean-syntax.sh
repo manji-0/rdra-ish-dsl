@@ -149,6 +149,29 @@ def plant_earlier_mark(c):
                     return "Built.earlier_mark"
 
 
+def plant_each_wf(c):
+    """WF.effs: the amount of a step on every matching row read from another entity."""
+    for es in c["effs"]:
+        for x in es:
+            if x[0] == "each":
+                other = next((y for y, e in enumerate(c["cent"]) if e != x[2]), None)
+                if other is not None:
+                    x[4] = other
+                    return "WF.effs"
+
+
+def plant_each_next(c):
+    """Built.each_next: a guard on the successor of a column such a step writes."""
+    for a, es in enumerate(c["effs"]):
+        for x in es:
+            p = next((p for p, q in enumerate(c["params"][a]) if x[0] == "each"
+                      and q[0] == c["cent"][x[1]]), None)
+            if p is not None:
+                t = ["col", x[1], ["n", p]]
+                c["guards"][a].append(["cmp", t, "eq", t])
+                return "Built.each_next"
+
+
 def plant_range(c):
     """A param of an entity past the last."""
     for ps in c["params"]:
@@ -164,7 +187,8 @@ def plant_outside(c):
 
 
 plants = [plant_guard_wf, plant_bound_order, plant_calc_wf, plant_effect_wf,
-          plant_new_create, plant_earlier_mark, plant_range, plant_outside]
+          plant_new_create, plant_earlier_mark, plant_each_wf, plant_each_next, plant_range,
+          plant_outside]
 for n, plant in enumerate(plants):
     planted = [json.loads(json.dumps(c)) for c in lines]
     part = None

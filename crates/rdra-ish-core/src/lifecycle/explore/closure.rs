@@ -265,7 +265,7 @@ fn check_state(
         }
         let next = StateSlice::new(next);
         for &a in afters {
-            if (ts.after_violation(a, act, params, next)).is_some() {
+            if (ts.after_violation(a, act, params, s, next)).is_some() {
                 add(first, ClosureClause::AfterAssert, || {
                     format!(
                         "the move {} {params:?} from stored state {i} breaks {}",

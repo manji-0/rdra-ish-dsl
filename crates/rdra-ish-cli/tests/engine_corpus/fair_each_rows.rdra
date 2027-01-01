@@ -1,0 +1,29 @@
+// trap: a call of `.each()` is one step whatever it changes, so its fairness is that of the call. A held
+// allocation is parked and taken back for ever, which changes which rows a cancel would release,
+// and never whether an open order can be cancelled: under a fair Cancel each open order is cancelled.
+// Without fairness it may stay open.
+// expect Cancelled: native=ok tlc=ok
+// expect CancelledUnfair: native=counterexample tlc=counterexample
+entity Order "O" {
+  id: Int @pk
+  status: Enum(open, cancelled) @default(open)
+}
+entity Alloc "A" {
+  id: Int @pk
+  status: Enum(held, parked, released) @default(held)
+}
+relate(Alloc, Order, N:1)
+usecase Place "place"
+usecase Hold "hold"
+usecase Park "park"
+usecase Take "take"
+usecase Cancel "cancel"
+creates(Place, Order)
+creates(Hold, Alloc)
+transitions(Park, Alloc.status, held -> parked)
+transitions(Take, Alloc.status, parked -> held)
+transitions(Cancel, Order.status, open -> cancelled)
+transitions(Cancel, Alloc.status, held -> released)
+updates(Cancel, Alloc).each(Order)
+property Cancelled leads_to(Order.status == open, Order.status == cancelled).fair(Cancel)
+property CancelledUnfair leads_to(Order.status == open, Order.status == cancelled)

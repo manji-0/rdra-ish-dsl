@@ -29,7 +29,8 @@ computes them, and proves `Local` of it.
 
 `local_` proves `Local` from `Built` alone (a `New` parameter's existence, which its role
 conjunct reads, is written by its create): each variable's value after `post` depends only on
-that variable before it, and a predicate's value only on the variables of `predRd`.
+that variable before it, or, for a column a step on every matching row writes, on what the step
+reads; and a predicate's value only on the variables of `predRd`.
 `step_enc` and `reach_enc` show that `model.lts` on `enc` states is `S.lts`.
 -/
 
@@ -37,15 +38,6 @@ namespace RdraIsh.SymAct
 
 open LTS
 open Act (Role Param Binding Rows Conj Model Local Agree roleConj roleConjs)
-
-/-- A variable of the slot model: an entity's existence, a data column, an owner, the
-clock. -/
-inductive Var (E C O : Type) where
-  | ex (e : E)
-  | col (c : C)
-  | own (o : O)
-  | now
-  deriving DecidableEq
 
 /-- The value of a variable: its value at every slot, or the clock. -/
 inductive Val where
@@ -136,32 +128,12 @@ end VAgree
 
 /-! ## What the syntax reads and writes -/
 
-/-- `term_reads`: the variable a term reads, at a parameter, in the successor or at a
-quantifier's slot alike, and the clock. -/
-def termRd : Term E C O → List (Var E C O)
-  | .col c _ => [.col c]
-  | .own o _ => [.own o]
-  | .now => [.now]
-  | _ => []
-
-/-- `pred_reads`: every term's reads, and the existence of every quantified entity. -/
-def predRd : Pred E C O → List (Var E C O)
-  | .cmp x _ y => termRd x ++ termRd y
-  | .inn x ys => termRd x ++ ys.flatMap termRd
-  | .calc _ xs => xs.flatMap termRd
-  | .not p => predRd p
-  | .and p q => predRd p ++ predRd q
-  | .or p q => predRd p ++ predRd q
-  | .all e p => .ex e :: predRd p
-  | .any e p => .ex e :: predRd p
-  | .count e p _ _ => .ex e :: predRd p
-  | .tt => []
-  | .ff => []
-
 /-- The reads of an effect in `plain_reads`: a `Transition` reads its variable, a `Tick` the
-clock. -/
-def effRd : Eff C O → List (Var E C O)
+clock, a step on every matching row the existence of the rows, what its match reads, the
+column and the amount. -/
+def effRd : Eff E C O → List (Var E C O)
   | .trans c _ _ => [.col c]
+  | .each c e m amt _ => .ex e :: .col c :: .col amt :: predRd m
   | .tick => [.now]
   | _ => []
 
@@ -178,7 +150,7 @@ variable (S : Sys K E C O A) [DecidableEq E] [DecidableEq C] [DecidableEq O]
 /-- `effect_writes`: a create writes the existence, a delete the existence and every column
 and owner of its entity (`LC`, `LO` list the columns and owners), a write or a choice its
 variable, a tick the clock. -/
-def effWr (LC : List C) (LO : List O) (ps : List (Param E)) : Eff C O → List (Var E C O)
+def effWr (LC : List C) (LO : List O) (ps : List (Param E)) : Eff E C O → List (Var E C O)
   | .create p => match pent ps p with
     | some e => [.ex e]
     | none => []
@@ -193,6 +165,7 @@ def effWr (LC : List C) (LO : List O) (ps : List (Param E)) : Eff C O → List (
   | .setOwn o _ _ => [.own o]
   | .setOwnLit o _ _ => [.own o]
   | .chooseOwn o _ _ => [.own o]
+  | .each c _ _ _ _ => [.col c]
   | .tick => [.now]
 
 /-- The read set of an action (`action_reads` with `copy_reads`). -/
@@ -250,7 +223,7 @@ theorem mem_boundConjs_inv : ∀ (n : Nat) (ps : List (Param E)) (g : Conj (Var 
 /-- The conjunct that every choice picks one of its values. -/
 def picksConj (a : A) : Conj (Var E C O) Val where
   rd := (S.effs a).flatMap effRd
-  holds b σ := PicksOk (S.effs a) (dec σ) b
+  holds b σ := S.PicksOk (S.effs a) (dec σ) b
 
 /-- A guard predicate as a conjunct, evaluated against the successor. -/
 def predConj (a : A) (φ : Pred E C O) : Conj (Var E C O) Val where
@@ -323,6 +296,16 @@ theorem tval_congr {s t s' t' : St E C O} (b : Nat → Nat) (env : List Nat) (x 
   | lit => rfl
   | null => rfl
 
+theorem tval_succ {s t t' : St E C O} {b : Nat → Nat} (env : List Nat) (x : Term E C O)
+    (h : termNext x = false) : tval s t b env x = tval s t' b env x := by
+  cases x with
+  | col c r => cases r <;> simp_all [tval, stOf, termNext, refNext]
+  | own o r => cases r <;> simp_all [tval, stOf, termNext, refNext]
+  | index e r => rfl
+  | lit => rfl
+  | null => rfl
+  | now => rfl
+
 namespace Sys
 
 variable (S : Sys K E C O A)
@@ -362,28 +345,97 @@ theorem eval_congr {s t s' t' : St E C O} (b : Nat → Nat) :
     have hp := fun k => eval_congr b p (k :: env) hs.tail ht.tail
     simp only [eval, isPresent, hs.ex List.mem_cons_self, hp]
 
+/-- **A predicate that reads no successor does not depend on it.** -/
+theorem eval_succ {s t t' : St E C O} {b : Nat → Nat} :
+    ∀ (φ : Pred E C O) (env : List Nat), predNext φ = false →
+      S.eval s t b env φ = S.eval s t' b env φ
+  | .tt, _, _ => rfl
+  | .ff, _, _ => rfl
+  | .cmp x op y, env, h => by
+    simp only [predNext, Bool.or_eq_false_iff] at h
+    simp only [eval, tval_succ (s := s) (t := t) (t' := t') (b := b) env x h.1, tval_succ (s := s) (t := t) (t' := t') (b := b) env y h.2]
+  | .inn x ys, env, h => by
+    simp only [predNext, Bool.or_eq_false_iff, List.any_eq_false] at h
+    simp only [eval, tval_succ (s := s) (t := t) (t' := t') (b := b) env x h.1]
+    exact any_congr_mem fun y hy => by
+      rw [tval_succ (s := s) (t := t) (t' := t') (b := b) env y (by simpa using h.2 y hy)]
+  | .calc f xs, env, h => by
+    simp only [predNext, List.any_eq_false] at h
+    simp only [eval]
+    exact congrArg f (List.map_congr_left fun x hx =>
+      tval_succ (s := s) (t := t) (t' := t') (b := b) env x (by simpa using h x hx))
+  | .not p, env, h => by simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h]
+  | .and p q, env, h => by
+    simp only [predNext, Bool.or_eq_false_iff] at h
+    simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h.1, eval_succ (s := s) (t := t) (t' := t') (b := b) q env h.2]
+  | .or p q, env, h => by
+    simp only [predNext, Bool.or_eq_false_iff] at h
+    simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h.1, eval_succ (s := s) (t := t) (t' := t') (b := b) q env h.2]
+  | .all e p, env, h => by
+    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
+    simp only [eval, hp]
+  | .any e p, env, h => by
+    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
+    simp only [eval, hp]
+  | .count e p op m, env, h => by
+    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
+    simp only [eval, hp]
+
+/-- The rows that add to a row depend only on their existence and what the match reads. -/
+theorem eachRows_congr {s s' : St E C O} (sl : Nat → Nat) {e : E} {m : Pred E C O}
+    (he : s.ex e = s'.ex e) (hm : VAgree (predRd m) s s') (k : Nat) :
+    S.eachRows s sl e m k = S.eachRows s' sl e m k := by
+  simp only [eachRows, isPresent, he, S.eval_congr sl m _ hm hm]
+
+/-- What a step on every matching row reads. -/
+theorem each_reads {s s' : St E C O} {c : C} {e : E} {m : Pred E C O} {amt : C}
+    {f : Nat → List Nat → Option Nat} (h : VAgree (effRd (.each c e m amt f)) s s') :
+    s.ex e = s'.ex e ∧ s.col c = s'.col c ∧ s.col amt = s'.col amt ∧ VAgree (predRd m) s s' :=
+  ⟨h.ex (by simp [effRd]), h.col (by simp [effRd]), h.col (by simp [effRd]), h.tail.tail.tail⟩
+
 variable [DecidableEq E] [DecidableEq C] [DecidableEq O]
 
+/-- What a column's write reads: the column, and for a step on every matching row all it
+reads. -/
 theorem wcol_congr {ps : List (Param E)} {b : Binding} {s s' : St E C O} {i : Nat} {c : C}
-    {k : Nat} (h : s.col c = s'.col c) (x : Eff C O) :
+    {k : Nat} (h : s.col c = s'.col c) (x : Eff E C O)
+    (hx : ∀ e m amt f, x = .each c e m amt f → VAgree (effRd x) s s') :
     S.wcol ps b s i c k x = S.wcol ps b s' i c k x := by
-  cases x <;> simp only [wcol, h]
+  cases x with
+  | each c' e m amt f =>
+    simp only [wcol]
+    by_cases hc : c' = c
+    · subst hc
+      obtain ⟨h1, h2, h3, h4⟩ := each_reads (hx e m amt f rfl)
+      simp only [S.eachRows_congr b.slot h1 h4, h2, h3]
+    · simp only [hc, ↓reduceIte]
+  | _ => simp only [wcol, h]
 
-theorem wnow_congr {s s' : St E C O} (h : s.now = s'.now) (x : Eff C O) :
+theorem wnow_congr {s s' : St E C O} (h : s.now = s'.now) (x : Eff E C O) :
     wnow s x = wnow s' x := by
   cases x <;> simp only [wnow, h]
 
-/-- **`post` is pointwise**: a variable's value after the step depends only on its value
-before it (and the binding). -/
+/-- **`post` is pointwise but for a step on every matching row**: a variable's value after the
+step depends only on its value before it and the binding, and, for a column such a step writes,
+on what the step reads (`hx`). -/
 theorem post_pt (a : A) (b : Binding) {s s' : St E C O} {v : Var E C O}
-    (h : enc s v = enc s' v) : enc (S.post a b s) v = enc (S.post a b s') v := by
+    (h : enc s v = enc s' v)
+    (hx : ∀ c e m amt f, v = .col c → Eff.each c e m amt f ∈ S.effs a →
+      VAgree (effRd (Eff.each c e m amt f)) s s') :
+    enc (S.post a b s) v = enc (S.post a b s') v := by
   cases v with
   | ex e =>
     have he : s.ex e = s'.ex e := Val.ex.inj h
     simp only [enc, post, he]
   | col c =>
     have hc : s.col c = s'.col c := Val.col.inj h
-    simp only [enc, post, hc, wcol_congr S hc]
+    simp only [enc, post, hc]
+    congr 1
+    funext k
+    congr 1
+    refine lastW_congr _ 0 fun i x hi => wcol_congr S hc x ?_
+    rintro e m amt f rfl
+    exact hx c e m amt f rfl (List.mem_iff_getElem?.2 ⟨_, hi⟩)
   | own o =>
     have ho : s.own o = s'.own o := Val.own.inj h
     simp only [enc, post, ho]
@@ -391,16 +443,26 @@ theorem post_pt (a : A) (b : Binding) {s s' : St E C O} {v : Var E C O}
     have hn : s.now = s'.now := Val.now.inj h
     simp only [enc, post, hn, wnow_congr hn]
 
-theorem post_agree (a : A) (b : Binding) {l : List (Var E C O)} {s s' : St E C O}
-    (h : VAgree l s s') : VAgree l (S.post a b s) (S.post a b s') :=
-  fun v hv => S.post_pt a b (h v hv)
+/-- **A guard on the successor reads only what `predRd` names**: one that reads the successor
+reads no column a step on every matching row writes (`Built.each_next`). -/
+theorem guard_congr (hb : S.Built) {a : A} (b : Binding) {φ : Pred E C O} (hφ : φ ∈ S.guards a)
+    {s s' : St E C O} (h : VAgree (predRd φ) s s') :
+    S.eval s (S.post a b s) b.slot [] φ = S.eval s' (S.post a b s') b.slot [] φ := by
+  cases hn : predNext φ with
+  | false =>
+    rw [S.eval_succ (t' := s) φ [] hn, S.eval_succ (s := s') (t' := s') φ [] hn]
+    exact S.eval_congr b.slot φ [] h h
+  | true =>
+    refine S.eval_congr b.slot φ [] h fun v hv => S.post_pt a b (h v hv) ?_
+    rintro c e m amt f rfl hm
+    exact absurd hv (hb.each_next a φ c e m amt f hφ hn hm)
 
 end Sys
 
 /-! ## The frame: `post` keeps what `wr` leaves out -/
 
-theorem lastW_none {β : Type} {f : Nat → Eff C O → Option β} :
-    ∀ (xs : List (Eff C O)) (j : Nat), (∀ i x, xs[i]? = some x → f (j + i) x = none) →
+theorem lastW_none {β : Type} {f : Nat → Eff E C O → Option β} :
+    ∀ (xs : List (Eff E C O)) (j : Nat), (∀ i x, xs[i]? = some x → f (j + i) x = none) →
       lastW f j xs = none
   | [], _, _ => rfl
   | x :: xs, j, h => by
@@ -416,7 +478,7 @@ namespace Sys
 variable (S : Sys K E C O A) [DecidableEq E] [DecidableEq C] [DecidableEq O]
   (LC : List C) (LO : List O)
 
-theorem mem_wr {a : A} {x : Eff C O} {v : Var E C O} (hx : x ∈ S.effs a)
+theorem mem_wr {a : A} {x : Eff E C O} {v : Var E C O} (hx : x ∈ S.effs a)
     (hv : v ∈ S.effWr LC LO (S.params a) x) : v ∈ S.wr LC LO a :=
   List.mem_flatMap.2 ⟨x, hx, hv⟩
 
@@ -458,6 +520,11 @@ theorem post_frame (hC : ∀ c, c ∈ LC) (a : A) (b : Binding) (s : St E C O)
         simp only [effWr, hpe.2.1, List.mem_cons, List.mem_append, List.mem_map, List.mem_filter,
           decide_eq_true_eq]
         exact .inr (.inl ⟨c, ⟨hC c, rfl⟩, rfl⟩)
+      · rfl
+    case each =>
+      split
+      · rename_i hc
+        exact (hw (.col c) (by simp [effWr, hc]) rfl).elim
       · rfl
     all_goals
       split
@@ -508,8 +575,8 @@ variable {S : Sys K E C O A} [DecidableEq E] [DecidableEq C] [DecidableEq O]
   {hE : ∀ e, e ∈ LE} {hC : ∀ c, c ∈ LC} {hO : ∀ o, o ∈ LO} {hA : ∀ a, a ∈ LA}
 
 theorem picks_local {a : A} {b : Binding} {σ τ : Var E C O → Val}
-    (h : Agree (S.effs a |>.flatMap effRd) σ τ) (hp : PicksOk (S.effs a) (dec σ) b) :
-    PicksOk (S.effs a) (dec τ) b := by
+    (h : Agree (S.effs a |>.flatMap effRd) σ τ) (hp : S.PicksOk (S.effs a) (dec σ) b) :
+    S.PicksOk (S.effs a) (dec τ) b := by
   intro i x hx
   have hpk := hp i x hx
   have hmem : x ∈ S.effs a := List.mem_iff_getElem?.2 ⟨_, hx⟩
@@ -519,6 +586,14 @@ theorem picks_local {a : A} {b : Binding} {σ τ : Var E C O → Val}
       (VAgree.of_dec h).col (List.mem_flatMap.2 ⟨_, hmem, List.mem_singleton_self _⟩)
     simp only [pickOk] at hpk ⊢
     rw [← hc]; exact hpk
+  | each c e m amt f =>
+    have hr : VAgree (effRd (Eff.each c e m amt f)) (dec σ) (dec τ) := fun v hv =>
+      VAgree.of_dec h v (List.mem_flatMap.2 ⟨_, hmem, hv⟩)
+    obtain ⟨h1, h2, h3, h4⟩ := each_reads hr
+    simp only [pickOk] at hpk ⊢
+    intro k
+    rw [← S.eachRows_congr b.slot h1 h4, ← h2, ← h3]
+    exact hpk k
   | _ => exact hpk
 
 /-- **`Local` from the syntax.** The read and write sets computed from the syntax bound what
@@ -558,13 +633,13 @@ theorem local_ (hb : S.Built) : Local (S.model LE LC LO LA hE hC hO hA) where
     · obtain ⟨j, q, _, rfl⟩ := Act.mem_roleConjs_inv rowsV Var.ex 0 (S.params a) g hr
       exact Act.roleConj_local rowsV Var.ex _ q b hag hh
     · simp only [og, List.mem_append, List.mem_cons, List.mem_map] at ho
-      rcases ho with hbd | rfl | ⟨φ, _, rfl⟩
+      rcases ho with hbd | rfl | ⟨φ, hφ, rfl⟩
       · obtain ⟨j, q, _, rfl⟩ := S.mem_boundConjs_inv 0 (S.params a) g hbd
         exact hh
       · exact picks_local hag hh
       · have hs := VAgree.of_dec hag
         show S.eval (dec τ) (S.post a b (dec τ)) b.slot [] φ = true
-        rw [← S.eval_congr b.slot φ [] hs (S.post_agree a b hs)]
+        rw [← S.guard_congr hb b hφ hs]
         exact hh
   eff_frame := by
     intro a b σ v hv
@@ -576,7 +651,10 @@ theorem local_ (hb : S.Built) : Local (S.model LE LC LO LA hE hC hO hA) where
     have hv' : v ∈ S.wr LC LO a := hv
     show (if v ∈ S.wr LC LO a then _ else _) = (if v ∈ S.wr LC LO a then _ else _)
     simp only [hv', ↓reduceIte]
-    exact S.post_pt a b (enc_dec_congr (hag v (List.mem_append_right _ hv)))
+    refine S.post_pt a b (enc_dec_congr (hag v (List.mem_append_right _ hv))) ?_
+    intro c e m amt f _ hm w hw
+    exact enc_dec_congr (hag w (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.2 ⟨_, hm, hw⟩))))
 
 /-! ## The action model's steps are the slot model's -/
 
@@ -611,7 +689,7 @@ theorem bounds_iff {a : A} {b : Binding} {σ : Var E C O → Val} :
 /-- The guard of `model` on `enc s` is the step condition of `S.lts`. -/
 theorem guard_enc {a : A} {b : Binding} {s : St E C O} :
     (S.model LE LC LO LA hE hC hO hA).guard a b (enc s) ↔
-      S.BindOk (S.params a) b.slot s ∧ PicksOk (S.effs a) s b ∧
+      S.BindOk (S.params a) b.slot s ∧ S.PicksOk (S.effs a) s b ∧
         ∀ φ ∈ S.guards a, S.eval s (S.post a b s) b.slot [] φ = true := by
   show (∀ g ∈ roleConjs rowsV Var.ex 0 (S.params a) ++ S.og a, g.holds b (enc s)) ↔ _
   simp only [og, List.mem_append, or_imp, forall_and, List.mem_cons, List.mem_map,

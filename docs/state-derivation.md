@@ -282,6 +282,24 @@ number of rows up to `--instance-count`.
   the child, runs as several transactions, or the child is 1:1 with its parent, or each row would
   need a row of a third entity that the use case creates, deletes, or gives the parent a key to.
 
+<a id="every-matching-row"></a>**Calls of every matching row.** `updates(UC, Child).each(Parent)` makes the
+use case's action one step on the parent's row and on every present child of it that *matches*: one that the key links
+to the row and that holds a `from` value of the use case's `transitions` of the child, on the pre-state. The children are no
+parameters. The state and the other parameters fix them, so the action has one binding for each parent row, and no
+successor is a part of the call.
+
+- The child's `sets` and `transitions` apply to each matching child, and the rest keep their values. No match is a step
+  as well.
+- A `holds` guard that reads the child becomes one over every child that matches (`Forall`). So does the
+  link to a row the child names, such as its account.
+- `sets(UC, R.col == R.col + Child.n)` adds to each row `R`, the parent or a row the child names, the sum of `n` over the
+  matching children that name it, once. The step does not run where a sum leaves the Int range.
+- `after(UC).assert` is asked of the children that matched before the step.
+- A cone that holds a column the step writes holds all the effect reads. The sub-lifecycle reduction keeps the
+  step and what it reads and writes out of the part it replaces.
+- A step the build cannot make so is `UnsupportedEach`, with the reason
+  ([Every matching row in one call](./language-reference.md#every-matching-row-in-one-call-each)).
+
 **Relinking.** An action that creates the parent and updates an existing child links the child
 to the new parent. An `.optional()` key adds the guard `owner == null`, so a linked child keeps
 its first parent; a mandatory key moves the child. Where the two have keys both ways, as a `Bid`
@@ -865,6 +883,7 @@ headers of the samples list these names
 | `UnjoinedGuardRead { condition, usecase, entity, fix }` | `UnjoinedGuardRead_<E>_<condition>_<usecase>` | warning | A `holds` body compares an entity no key joins to a row the use case binds; `fix` names the `.along(...)` to add. |
 | `UnjoinedWrite { usecase, a, b, path }` | `UnjoinedWrite_<usecase>_<a>_<b>` | warning | One step writes rows of `a` and `b` that nothing joins, while their key path runs through entities the step does not bind, so one run may write rows of different parents. One instance per entity cannot show it; two can. Fix it by writing the entities between, or silence it with `.apart()`. |
 | `UnsupportedMany { usecase, entity, why }` | `UnsupportedMany_<usecase>_<entity>` | error | One call cannot create several rows of the entity; `why` names the reason ([Calls of several rows](#several-rows)). |
+| `UnsupportedEach { usecase, entity, parent, why }` | `UnsupportedEach_<E>_<usecase>_<entity>` | error | One step cannot change every matching row of the entity; `why` names the reason ([Calls of every matching row](#every-matching-row)). |
 | `GuardReadsLaterStep { condition, usecase, entity, step, apis }` | `GuardReadsLaterStep_<E>_<condition>_<usecase>` | warning | A `holds` body on a split use case compares an entity only a later group creates. The message names `applies_to(Cond, Api)` for that group's APIs. |
 | `UnboundAfterRead { anchor, entity }` | `UnboundAfterRead_<E>_<anchor>` | warning | An `after` atom reads an entity no step of the run binds and no `.along` of the use case's guards reaches. |
 | `AmbiguousAfterRead { anchor, entity, paths }` | `AmbiguousAfterRead_<E>_<anchor>` | error | An `after` atom reads an entity no step of the run binds, and two guards of the use case reach it along `.along` paths of different keys; `paths` names both. |

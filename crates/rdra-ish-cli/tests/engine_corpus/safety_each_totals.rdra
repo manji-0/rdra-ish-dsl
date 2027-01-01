@@ -1,0 +1,65 @@
+// trap: a call of `.each()` adds a value of each row it changes to a row they share. Two lines on one
+// account add both amounts, where the last one written would add one. An entry may have
+// lines on two accounts, and each gets its own. A jar is emptied of all its coins at once, so
+// it has given as much as it has spent coins, whatever their number.
+// flags: --int-range-max 3
+// expect Forbidden_Account_0: native=counterexample tlc=counterexample z3=refuted bfs=ok,counterexample,counterexample
+// expect Quantifier_Jar_0: native=ok tlc=ok z3=unproved
+// expect Quantifier_Jar_1: native=ok tlc=ok z3=unproved
+// expect MultiForbidden_Line_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Account "C" {
+  id: Int @pk
+  bal: Int @default(0)
+}
+entity Entry "E" {
+  id: Int @pk
+  status: Enum(draft, posted) @default(draft)
+}
+entity Line "L" {
+  id: Int @pk
+  amount: Int
+  state: Enum(open, done) @default(open)
+}
+relate(Line, Entry, N:1)
+relate(Line, Account, N:1)
+usecase Open "open"
+usecase Write "write"
+usecase Add "add"
+usecase Post "post"
+creates(Open, Account)
+creates(Write, Entry)
+creates(Add, Line)
+sets(Add, Line.amount == 1)
+condition Draft "draft"
+holds(Draft, Entry.status == draft)
+applies_to(Draft, Add)
+transitions(Post, Entry.status, draft -> posted)
+transitions(Post, Line.state, open -> done)
+updates(Post, Line).each(Entry)
+updates(Post, Account)
+sets(Post, Account.bal == Account.bal + Line.amount)
+forbidden(Account, Account.bal == 2)
+forbidden(Line, Entry, Line.state == open, Entry.status == posted).along(Line, Entry)
+
+entity Jar "J" {
+  id: Int @pk
+  given: Int @default(0)
+}
+entity Coin "K" {
+  id: Int @pk
+  worth: Int
+  state: Enum(inside, spent) @default(inside)
+}
+relate(Coin, Jar, N:1)
+usecase Buy "buy"
+usecase Put "put"
+usecase Empty "empty"
+creates(Buy, Jar)
+creates(Put, Coin)
+sets(Put, Coin.worth == 1)
+updates(Empty, Jar)
+transitions(Empty, Coin.state, inside -> spent)
+updates(Empty, Coin).each(Jar)
+sets(Empty, Jar.given == Jar.given + Coin.worth)
+invariant(Jar).when(Jar.given == 0).none(Coin.state == spent)
+invariant(Jar).when(Jar.given == 1).at_most(1, Coin.state == spent)

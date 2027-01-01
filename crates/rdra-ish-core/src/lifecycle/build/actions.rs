@@ -24,6 +24,7 @@ impl<'m> Builder<'m> {
         self.left_out_last = self.left_out_raisers_last(&left_out);
         self.event_marks();
         self.many_creates();
+        self.each_updates();
         if let Some(tick) = self.tick() {
             self.ts.actions.push(tick);
         }
@@ -387,7 +388,9 @@ impl<'m> Builder<'m> {
                     *param,
                     (values.iter()).filter_map(|x| x.site.clone()).collect(),
                 ),
-                Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => continue,
+                Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick | Effect::Each(_) => {
+                    continue
+                }
             };
             let entity = a.params[usize::from(p)].entity;
             let decl = &self.ts.entities[entity.index()];

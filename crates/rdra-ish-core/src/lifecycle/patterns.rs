@@ -320,6 +320,12 @@ impl TransitionSystem {
                     out.insert(self.offset(*var) + slot(param));
                 }
                 Effect::Tick => out.extend(self.now().map(|n| self.offset(n))),
+                Effect::Each(e) => {
+                    for var in e.writes() {
+                        let at = self.offset(var);
+                        out.extend(at..at + self.slots_of(&self.var(var).kind));
+                    }
+                }
             }
         }
         out.into_iter().collect()

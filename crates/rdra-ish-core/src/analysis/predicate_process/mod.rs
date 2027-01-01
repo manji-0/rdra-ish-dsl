@@ -228,8 +228,61 @@ pub(crate) fn process_predicate(
             }
         }
     }
+    if p == Updates {
+        process_each(model, pred, &resolved, ctx, diags);
+    }
     if p == Triggers {
         process_counted(model, pred, &resolved, ctx, diags);
+    }
+}
+
+/// `updates(UseCase, Child).each(Parent)`: one entity, once, on a use case's line, and one parent
+/// for each pair of a use case and a child.
+fn process_each(
+    model: &mut SemanticModel,
+    pred: &PredicateCall,
+    resolved: &[Option<NodeRef>],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut calls = pred.chain.iter().filter(|cc| cc.name == "each");
+    let Some(each) = calls.next() else {
+        return;
+    };
+    let mut refuse = |span: &Span, detail: &str| {
+        let detail = detail.to_string();
+        push_error(ctx, diags, span.clone(), RdraError::EachInvalid { detail });
+    };
+    if let Some(second) = calls.next() {
+        return refuse(&second.span, "an `updates` line takes one `.each(...)`");
+    }
+    let [PredicateArg::Ref(name)] = each.args.as_slice() else {
+        return refuse(&each.span, "it takes one entity");
+    };
+    let (uc, child) = match resolved {
+        [Some(NodeRef::UseCase(uc)), Some(NodeRef::Entity(child))] => (*uc, *child),
+        [Some(_), Some(_)] => {
+            return refuse(&each.span, "only a use case's `updates` takes it");
+        }
+        _ => return,
+    };
+    let parent = crate::analysis::constraint::resolve_entity_qref(model, "each", name, ctx, diags);
+    let Some(parent) = parent else {
+        return;
+    };
+    let known = (model.each_updates.iter()).find(|(u, c, _)| (*u, *c) == (uc, child));
+    match known {
+        Some((.., p)) if *p == parent => {}
+        Some(_) => {
+            let detail = "another line of the use case names another parent for these rows".into();
+            push_error(
+                ctx,
+                diags,
+                each.span.clone(),
+                RdraError::EachInvalid { detail },
+            );
+        }
+        None => model.each_updates.push((uc, child, parent)),
     }
 }
 

@@ -3,8 +3,8 @@
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::symbolic::every_binding;
 use crate::lifecycle::types::{
-    ActId, Action, Arm, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, Ints, ParamRole,
-    Pred, Rhs, Term, Value, VarId,
+    ActId, Action, Arm, Choice, CmpOp, Domain, EachTo, Effect, EntId, Guard, GuardWhy, Ints,
+    ParamRole, Pred, Rhs, Term, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -22,6 +22,34 @@ pub(crate) enum FailedAction<'a> {
     Unbound(Vec<usize>),
     Guards(Vec<(&'a Guard, Vec<u8>)>),
     NoSuccessor,
+}
+
+/// The row a way out moves: the one a param binds, or, with no param, one the step's
+/// `Effect::Each` matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pin {
+    pub(crate) param: Option<usize>,
+    pub(crate) slot: u8,
+}
+
+impl TransitionSystem {
+    fn pin_entity(&self, act: ActId, pin: Pin) -> EntId {
+        let action = &self.actions[act.index()];
+        match (pin.param, action.each()) {
+            (Some(p), _) => action.params[p].entity,
+            (None, Some(each)) => each.child,
+            (None, None) => unreachable!("a row no param binds is one of `.each()`"),
+        }
+    }
+
+    /// Whether `act` bound to `params` in `s` moves the pinned row.
+    fn binds_pin(&self, act: ActId, pin: Pin, params: &[u8], s: &StateSlice) -> bool {
+        let Some(p) = pin.param else {
+            return (self.actions[act.index()].each())
+                .is_some_and(|e| self.each_matches(e, params, s, pin.slot));
+        };
+        params[p] == pin.slot
+    }
 }
 
 /// An action at bounds one step wider than the run's: what tells a way out that only the
@@ -54,7 +82,7 @@ pub(crate) struct BoundTest<'a> {
     ts: &'a TransitionSystem,
     wide: Rc<WideExit>,
     w: Wider,
-    pin: (usize, u8),
+    pin: Pin,
     to: (VarId, Option<Value>),
     known: Answers<bool>,
 }
@@ -91,7 +119,8 @@ impl BoundTest<'_> {
             (sizes.iter().product::<usize>() <= most).then(|| every_binding(&sizes))
         };
         let mut last = bindings(self.wide.act)?;
-        last.retain(|b| b[self.pin.0] == self.pin.1);
+        // A row of `.each()` is bound by the state, which `leaves` reads.
+        last.retain(|b| (self.pin.param).is_none_or(|p| b[p] == self.pin.slot));
         // The cells of `room` that are cells of `ts`, by both offsets.
         let mut back = vec![None; room.width];
         for v in self.ts.var_ids() {
@@ -179,8 +208,9 @@ impl BoundSteps<'_> {
         if let Some((act, b)) = first {
             cells.extend(room.step_cells(&room.actions[act.index()], b));
         }
-        let slot = usize::from(test.pin.1);
-        cells.push(room.offset(room.entity(action.params[test.pin.0].entity).exists) + slot);
+        let slot = usize::from(test.pin.slot);
+        let entity = room.pin_entity(test.wide.act, test.pin);
+        cells.push(room.offset(room.entity(entity).exists) + slot);
         cells.push(room.offset(test.to.0) + slot);
         self.both(cells)
     }
@@ -220,8 +250,11 @@ impl BoundSteps<'_> {
 
     fn leaves(&self, last: &[u8], s: &StateSlice) -> bool {
         let (room, test) = (self.room, self.test);
-        let entity = room.actions[test.wide.act.index()].params[test.pin.0].entity;
-        let slot = usize::from(test.pin.1);
+        if !room.binds_pin(test.wide.act, test.pin, last, s) {
+            return false;
+        }
+        let entity = room.pin_entity(test.wide.act, test.pin);
+        let slot = usize::from(test.pin.slot);
         let mut leaves = false;
         room.each_bound_move(test.wide.act, last, s, &mut s.to_owned(), |_, next| {
             let present = next.is_present(room, entity, slot);
@@ -241,7 +274,7 @@ impl WideExit {
         &self,
         ts: &TransitionSystem,
         s: &StateSlice,
-        pin: (usize, u8),
+        pin: Pin,
         to: (VarId, Option<Value>),
     ) -> Option<Scan> {
         self.wider()
@@ -260,7 +293,7 @@ impl WideExit {
         &self,
         ts: &TransitionSystem,
         held: &[impl std::borrow::Borrow<StateSlice>],
-        pin: (usize, u8),
+        pin: Pin,
         to: (VarId, Option<Value>),
     ) -> Option<Scan> {
         let own = &ts.actions[self.act.index()];
@@ -317,15 +350,9 @@ impl WideExit {
 
     /// The cells `blocked_at` reads for `w`, ascending: what the steps read (`step_reads`), and
     /// the pinned row, which `takes_exit` reads after them.
-    fn cells_of(
-        &self,
-        w: Wider,
-        ts: &TransitionSystem,
-        (param, slot): (usize, u8),
-        var: VarId,
-    ) -> Vec<usize> {
-        let row = ts.actions[self.act.index()].params[param].entity;
-        let slot = usize::from(slot);
+    fn cells_of(&self, w: Wider, ts: &TransitionSystem, pin: Pin, var: VarId) -> Vec<usize> {
+        let row = ts.pin_entity(self.act, pin);
+        let slot = usize::from(pin.slot);
         let mut cells = ts.cells_read(self.acts_of(w));
         cells.push(ts.offset(ts.entity(row).exists) + slot);
         cells.push(ts.offset(var) + slot);
@@ -356,7 +383,7 @@ impl WideExit {
         w: Wider,
         ts: &TransitionSystem,
         s: &StateSlice,
-        pin: (usize, u8),
+        pin: Pin,
         to: (VarId, Option<Value>),
     ) -> Option<Scan> {
         match w {
@@ -403,11 +430,11 @@ impl WideExit {
     }
 
     /// One test per bound of `wider`, each with the cells it reads: the pinned row at
-    /// `(param, k)` takes the exit to `to` once that bound is wider.
+    /// `pin` takes the exit to `to` once that bound is wider.
     pub(crate) fn tests<'a>(
         self,
         ts: &'a TransitionSystem,
-        pin: (usize, u8),
+        pin: Pin,
         to: (VarId, Option<Value>),
     ) -> Vec<BoundTest<'a>> {
         let wide = Rc::new(self);
@@ -534,13 +561,13 @@ impl TransitionSystem {
         some
     }
 
-    /// Which of `act`'s checks in `moves` hold in no state of `states`. With `pin = (p, k)`,
-    /// only the bindings that put param `p` on slot `k` count.
+    /// Which of `act`'s checks in `moves` hold in no state of `states`. With `pin`,
+    /// only the bindings that move that row count.
     pub(crate) fn scan_guards(
         &self,
         act: ActId,
         states: impl IntoIterator<Item = impl std::borrow::Borrow<StateSlice>>,
-        pin: Option<(usize, u8)>,
+        pin: Option<Pin>,
     ) -> Scan {
         let action = &self.actions[act.index()];
         let mut bound = vec![false; action.params.len()];
@@ -569,12 +596,16 @@ impl TransitionSystem {
                     continue;
                 };
                 let mut slots = match pin {
-                    Some((q, k)) if q == p => usize::from(k)..usize::from(k) + 1,
+                    Some(Pin {
+                        param: Some(q),
+                        slot: k,
+                    }) if q == p => usize::from(k)..usize::from(k) + 1,
                     _ => 0..self.slots(param.entity),
                 };
                 bound[p] |= slots.any(|slot| s.get(self, exists, slot) == want);
             }
-            let pinned = |params: &Vec<u8>| pin.is_none_or(|(p, k)| params[p] == k);
+            let pinned =
+                |params: &Vec<u8>| pin.is_none_or(|pin| self.binds_pin(act, pin, params, s));
             for params in self.bindings(action, s).into_iter().filter(pinned) {
                 any_binding = true;
                 for (g, guard) in action.guards.iter().enumerate() {
@@ -732,6 +763,17 @@ impl TransitionSystem {
                         to(var, &mut arm.to);
                     }
                 }
+                Effect::Each(e) => {
+                    for set in &mut e.sets {
+                        match &mut set.to {
+                            EachTo::Lit(v) => to(&set.var, v),
+                            EachTo::Arms(arms) => arms.iter_mut().for_each(|arm| {
+                                to(&set.var, &mut arm.from);
+                                to(&set.var, &mut arm.to);
+                            }),
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -761,6 +803,16 @@ impl TransitionSystem {
                     .map(|n| if sum.minus { -n } else { n }),
             );
         }
+        for (e, sum) in action
+            .each()
+            .iter()
+            .flat_map(|e| e.sums.iter().map(move |s| (e, s)))
+        {
+            let rows = i64::try_from(self.slots(e.child)).unwrap_or(i64::MAX);
+            let ints = self.var(sum.amount).ints();
+            let most = ints.map_or(0, Ints::most).saturating_mul(rows);
+            by.push(if sum.minus { -most } else { most });
+        }
         by
     }
 
@@ -788,6 +840,11 @@ impl TransitionSystem {
                     .filter(|g| g.why == GuardWhy::Sum { minus: false } && g.reads_bound())
                     .map(|_| i64::from(self.bounds.int_max)),
             )
+            .chain(self.actions[act.index()].each().iter().flat_map(|e| {
+                let rows = i64::try_from(self.slots(e.child)).unwrap_or(i64::MAX);
+                let most = i64::from(self.bounds.int_max).saturating_mul(rows);
+                e.sums.iter().filter(|s| !s.minus).map(move |_| most)
+            }))
             .fold(1, i64::max);
         let top = u8::try_from(i64::from(self.bounds.int_max) + more).ok()?;
         let admits = |top: u8| Domain::admits(Ints::up_to(top).len() + 1);
@@ -912,10 +969,10 @@ impl TransitionSystem {
         &self,
         act: ActId,
         state: &StateSlice,
-        (param, k): (usize, u8),
+        pin: Pin,
         (var, to): (VarId, Option<Value>),
     ) -> bool {
-        let action = &self.actions[act.index()];
+        let entity = self.pin_entity(act, pin);
         let mut takes = false;
         self.each_step(
             act,
@@ -924,9 +981,9 @@ impl TransitionSystem {
             &mut state.to_owned(),
             None,
             |_, binding, next| {
-                let slot = usize::from(k);
-                let present = next.is_present(self, action.params[param].entity, slot);
-                takes |= binding[param] == k
+                let slot = usize::from(pin.slot);
+                let present = next.is_present(self, entity, slot);
+                takes |= self.binds_pin(act, pin, binding, state)
                     && match to {
                         Some(v) => present && next.get(self, var, slot) == v,
                         None => !present,

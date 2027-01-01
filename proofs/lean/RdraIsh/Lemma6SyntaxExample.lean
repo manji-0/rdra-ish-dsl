@@ -114,6 +114,7 @@ theorem built : S.Built where
     cases a <;> rcases p with _ | _ | p <;> simp [S] at hq <;> subst hq <;> simp_all [S]
   earlier_mark a p q st hq hr := by
     cases a <;> rcases p with _ | _ | p <;> simp [S] at hq <;> subst hq <;> cases hr
+  each_next a _ _ _ _ _ _ _ _ hm := by cases a <;> simp [S] at hm
 
 theorem lemma5 : Act.Lemma5ab M X.tv X.ta obs where
   a a ha := by
@@ -137,16 +138,17 @@ theorem inputs_ok : S.Inputs X LC LO (S.wr LC LO) where
   inputs_col c h := by cases c <;> simp [X, inputs] at h
   raw a h1 h2 := by
     cases a <;> simp [X] at h1 <;> decide
+  each_in a _ _ _ _ _ hm := by cases a <;> simp [S] at hm
 
 /-- **`Lemma6Hyp` from the syntax**, with nothing about the folds, the kept conjuncts or the
 effects assumed. -/
 theorem hyp : Act.Lemma6Hyp D obs :=
-  Sys.lemma6Hyp built lemma5 inputs_ok (Sys.exact_holdsB fun _ => Nat.le_refl 1)
+  Sys.lemma6Hyp built lemma5 inputs_ok (Sys.exact_holdsB built fun _ => Nat.le_refl 1)
 
 /-- **Lemma 6 with the code's stages** for this cone and the `X` read off its syntax. -/
 theorem lemma6 :
     Lemma6Staged (Act.coneW M X.tv X.ta) D.ext D.inp D.stages :=
-  Sys.lemma6_of_syntax built lemma5 inputs_ok (Sys.exact_holdsB fun _ => Nat.le_refl 1)
+  Sys.lemma6_of_syntax built lemma5 inputs_ok (Sys.exact_holdsB built fun _ => Nat.le_refl 1)
 
 /-- The instance has a fold, a rise and a stub parameter: `note` is folded, `open_` is a rise,
 and its `Parent` shop is on the stub, which `X` rebinds to `Earlier { step: 0 }`. -/

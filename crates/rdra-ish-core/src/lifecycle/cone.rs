@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 use super::cone_check::Exactness;
 use super::expr::{State, StateSlice};
 use super::types::{
-    ActId, Action, At, Effect, EntId, Guard, GuardWhy, ParamRole, Pred, Property, Term, VarId,
-    VarKind,
+    ActId, Action, At, Effect, EntId, Guard, GuardWhy, ParamRole, Pred, Property, SumRow, Term,
+    VarId, VarKind,
 };
 use super::TransitionSystem;
 
@@ -272,6 +272,15 @@ impl TransitionSystem {
                     out.push(self.offset(*var) + usize::from(binding[usize::from(*param)]));
                 }
                 Effect::Tick => out.extend(self.now.map(|n| self.offset(n))),
+                Effect::Each(e) => {
+                    let all = |v: VarId| {
+                        let at = self.offset(v);
+                        at..at + self.slots_of(&self.var(v).kind)
+                    };
+                    out.extend(all(self.entity(e.child).exists));
+                    self.pred_cells_at(&e.matches, binding, &mut out);
+                    e.value_reads().for_each(|v| out.extend(all(v)));
+                }
                 _ => {}
             }
         }
@@ -349,6 +358,11 @@ impl TransitionSystem {
                     out.insert(*var);
                 }
                 Effect::Tick => out.extend(self.now),
+                Effect::Each(e) => {
+                    out.insert(self.entity(e.child).exists);
+                    self.pred_reads(&e.matches, &mut out);
+                    out.extend(e.value_reads());
+                }
                 _ => {}
             }
         }
@@ -394,7 +408,33 @@ impl TransitionSystem {
             | Effect::Transition { var, .. }
             | Effect::Choose { var, .. } => vec![*var],
             Effect::Tick => self.now.into_iter().collect(),
+            Effect::Each(e) => e.writes().collect(),
         }
+    }
+
+    /// The entities of the rows `action` works on: those of its params that are no mere parent,
+    /// and those of the rows it changes without a param (`Effect::Each`). One per row.
+    pub(crate) fn worked_on(&self, action: &Action) -> Vec<EntId> {
+        let params = action.params.iter().filter(|p| p.role.is_written());
+        let mut out: Vec<EntId> = params.map(|p| p.entity).collect();
+        out.extend(self.unbound_rows(action));
+        out
+    }
+
+    /// The entities of the rows `action` changes that no param binds: the child of an
+    /// `Effect::Each`, and what each of its rows names by a key and adds to.
+    pub(crate) fn unbound_rows(&self, action: &Action) -> Vec<EntId> {
+        let mut out = Vec::new();
+        if let Some(each) = action.each() {
+            out.push(each.child);
+            let named = (each.sums.iter()).filter(|s| matches!(s.of, SumRow::Key(_)));
+            for e in named.filter_map(|s| self.var_entity(s.var)) {
+                if !out.contains(&e) {
+                    out.push(e);
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn action_writes(&self, action: &Action) -> VarSet {
@@ -563,10 +603,7 @@ impl TransitionSystem {
                 // Actions that touch the entity without changing it stay, with every guard,
                 // so this cone decides whether they run (`NeverRuns`, findings.rs).
                 for (i, a) in self.actions.iter().enumerate() {
-                    if a.params
-                        .iter()
-                        .any(|p| p.entity == e && p.role.is_written())
-                    {
+                    if self.worked_on(a).contains(&e) {
                         keep.insert(ActId::at(i));
                     }
                 }
@@ -584,6 +621,7 @@ impl TransitionSystem {
                         seed.insert(self.entity(*e).exists);
                     }
                     self.pred_reads(&step.post, &mut seed);
+                    self.pred_reads(&step.of, &mut seed);
                     // A step is checked only when it changes the state, so the cone keeps
                     // everything the step writes: without it a real step would stutter.
                     seed.extend(self.action_writes(&self.actions[step.act.index()]));

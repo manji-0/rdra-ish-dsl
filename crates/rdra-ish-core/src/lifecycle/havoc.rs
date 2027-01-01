@@ -340,7 +340,8 @@ impl TransitionSystem {
         r
     }
 
-    /// `W`: `K`, what its actions and the check read, and the existence of every var of it.
+    /// `W`: `K`, what its actions and the check read, and the existence of every var of it; and
+    /// what each `.each()` step that writes it reads.
     fn interface_closure(
         &self,
         k: &VarSet,
@@ -355,10 +356,22 @@ impl TransitionSystem {
                 w.extend(r.iter().copied());
             }
         }
-        for v in w.clone() {
-            w.extend(self.existences(v));
+        // A step on every matching row (`Effect::Each`) has no form without its match, so one
+        // that writes `W` brings all it reads. What it reads may be what another one writes.
+        loop {
+            let before = w.len();
+            for v in w.clone() {
+                w.extend(self.existences(v));
+            }
+            for (i, a) in self.actions.iter().enumerate() {
+                if a.each().is_some() && !writes[i].is_disjoint(&w) {
+                    w.extend(reads[i].iter().copied());
+                }
+            }
+            if w.len() == before {
+                return w;
+            }
         }
-        w
     }
 
     /// Every way `part` fails the havoc split's definition, read afresh from the cone

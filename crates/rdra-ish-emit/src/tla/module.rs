@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rdra_ish_core::lifecycle::{
-    ActId, Action, Arm, At, Birth, CmpOp, Effect, EntId, FoldKey, Ltl, ParamRole, Pred, Property,
-    Rhs, Start, Term, TransitionSystem, Value, VarId, VarKind,
+    ActId, Action, AfterStep, Arm, At, Birth, CmpOp, Each, EachTo, Effect, EntId, FoldKey, Ltl,
+    ParamRole, Pred, Property, Rhs, Start, SumRow, Term, TransitionSystem, Value, VarId, VarKind,
 };
 
 use super::names::owner_entity;
 use super::pred::Ctx;
-use super::{domain_set, render_value, TlaNames};
+use super::{domain_set, render_value, TlaNames, NULL_INT};
 
 /// `wf_next` adds `WF_vars(Next)` to `Spec`; `latched` are the `precedes` properties whose
 /// latch the module declares, and only those it defines. `bound` splits `Next` into one
@@ -864,6 +864,8 @@ fn effects(ts: &TransitionSystem, names: &TlaNames, a: &Action) -> (Vec<String>,
                 tick = true;
                 continue;
             }
+            // No other effect writes its vars: one conjunct each, below.
+            Effect::Each(_) => continue,
         };
         let slot = post.entry(var).or_default();
         match (slot.get(&param), &value) {
@@ -928,7 +930,75 @@ fn effects(ts: &TransitionSystem, names: &TlaNames, a: &Action) -> (Vec<String>,
         written.insert(now);
         out.push("now' = now + 1".to_string());
     }
+    if let Some(each) = a.each() {
+        written.extend(each.writes());
+        out.extend(each_row(ts, names, each));
+    }
     (out, written)
+}
+
+/// `updates(..).each(..)`: one conjunct per var, and what a sum asks of its numbers,
+/// after the conjunct that binds the var it reads primed. `b0` is a row of the child, and the
+/// sum over the matching rows is written out row by row.
+fn each_row(ts: &TransitionSystem, names: &TlaNames, each: &Each) -> Vec<String> {
+    let mut ctx = Ctx {
+        ts,
+        names,
+        primed: false,
+        depth: 1,
+    };
+    let ids = names.ids(each.child);
+    let present = ctx.present(each.child, "b0");
+    let matching = format!("({present}) /\\ ({})", ctx.pred(&each.matches));
+    let mut out = Vec::new();
+    for set in &each.sets {
+        let (v, d) = (names.var(set.var), &ts.var(set.var).domain);
+        let to = match &set.to {
+            EachTo::Lit(x) => render_value(d, *x),
+            EachTo::Arms(arms) => {
+                let arms: Vec<String> = (arms.iter())
+                    .map(|arm| {
+                        format!(
+                            "{v}[b0] = {} -> {}",
+                            render_value(d, arm.from),
+                            render_value(d, arm.to)
+                        )
+                    })
+                    .collect();
+                format!("CASE {}", arms.join(" [] "))
+            }
+        };
+        out.push(format!(
+            "{v}' = [b0 \\in {ids} |-> IF {matching} THEN {to} ELSE {v}[b0]]"
+        ));
+    }
+    for sum in &each.sums {
+        let (v, amount) = (names.var(sum.var), names.var(sum.amount));
+        let of = match sum.of {
+            SumRow::Param(p) => format!("p{p}"),
+            SumRow::Key(key) => format!("{}[b0]", names.var(key)),
+        };
+        let op = if sum.minus { '-' } else { '+' };
+        let rows: Vec<String> = (1..=ts.slots(each.child))
+            .map(|i| format!("gain({i})"))
+            .collect();
+        let owner = owner_entity(&ts.var(sum.var).kind).expect("a column has an entity");
+        out.push(format!(
+            "{v}' = [b1 \\in {} |-> LET gain(b0) == IF {matching} /\\ {of} = b1 THEN {amount}[b0] \
+             ELSE 0 IN {v}[b1] {op} ({})]",
+            names.ids(owner),
+            rows.join(" + ")
+        ));
+        let held: Vec<String> = (ts.var(sum.var).ints().into_iter())
+            .flat_map(|ints| ints.iter().map(|n| n.to_string()))
+            .collect();
+        out.push(format!(
+            "\\A b0 \\in {ids} : ({matching}) => ({amount}[b0] # {NULL_INT} /\\ {v}[{of}] # {NULL_INT} \
+             /\\ {v}'[{of}] \\in {{{}}})",
+            held.join(", ")
+        ));
+    }
+    out
 }
 
 /// Whether a guard of the action holds `var` of param `param` at a source state of `arms`
@@ -1055,6 +1125,20 @@ fn closed(
     format!("{quant}({present}) => ({inner})")
 }
 
+/// `closed` of a step's post, over the rows its `of` holds of before the step.
+fn changed(ts: &TransitionSystem, names: &TlaNames, step: &AfterStep, of: &Pred) -> String {
+    let depth = step.binders.len();
+    let ctx = |primed| Ctx {
+        ts,
+        names,
+        primed,
+        depth,
+    };
+    let (of, post) = (ctx(false).pred(of), ctx(true).pred(&step.post));
+    let (quant, present) = binders(&ctx(true), &step.binders);
+    format!("{quant}(({present}) /\\ ({of})) => ({post})")
+}
+
 /// Weak fairness on each action `p.fair` names, per instance it acts on: one `WF_vars` per
 /// binding of the params that key an instance (`ParamRole::keys_fair_instance`), with the
 /// `New` slot inside. A conjunction, one line per action. The liveness check reads the same
@@ -1106,7 +1190,10 @@ fn checks(ts: &TransitionSystem, names: &TlaNames, latches: &[Latch], out: &mut 
             .iter()
             .map(|step| {
                 let act = &ts.actions()[step.act.index()];
-                let post = closed(ts, names, &step.binders, true, &step.post);
+                let post = match &step.of {
+                    Pred::True => closed(ts, names, &step.binders, true, &step.post),
+                    of => changed(ts, names, step, of),
+                };
                 format!(
                     "({}{} => ({post}))",
                     binder(ts, names, step.act, act, "\\A"),

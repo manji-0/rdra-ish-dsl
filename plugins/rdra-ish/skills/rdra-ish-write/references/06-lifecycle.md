@@ -142,10 +142,16 @@ nothing is `UnbindableCondition`.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).
-- One step writes one row of an entity, or one for each line of a `.many()`. For two rows with
-  roles, such as the accounts of a transfer, give each a use case and a state between them. For every
-  line of an order that is there, give the use case one line, and let the order wait until none is
-  left (the example below).
+- One step writes one row of an entity, one for each line of a `.many()`, or every matching row of a
+  parent with `.each`. For two rows with roles, such as the accounts of a transfer, give each a use case
+  and a state between them.
+- Cancel an order with all its lines in one call: `transitions(Cancel, Order.status, open -> cancelled)`,
+  `transitions(Cancel, OrderLine.status, held -> released)` and `updates(Cancel, OrderLine).each(Order)`.
+  Lines in another state stay as they are. A condition on a line must hold of each one the call would change. An
+  amount of each line goes to a row they name with `updates(Post, Account)` and
+  `sets(Post, Account.balance == Account.balance + Line.amount)`. Use it where the real code changes the
+  rows in one transaction; where each line is handled by itself, give the use case one line and let the
+  order wait until none is left (the example below). `UnsupportedEach` says what such a call cannot do.
 - A use case that writes two entities joined only through a third it does not write draws
   `UnjoinedWrite`: also write the entity between, or mark a write `.apart()`.
 - One call that creates a parent and a list of children (an order and its lines) is

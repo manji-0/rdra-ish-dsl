@@ -574,6 +574,14 @@ impl Structure for Model<'_> {
 
     fn apply(&self, name: &str, args: &[Val]) -> Option<Val> {
         let [Val::Row(row)] = args else { return None };
+        // What a row gains from every matching one (`Enc::each`): what the successor holds.
+        if let Some(var) = numbered(name, "g") {
+            return self.value(self.t?, VarId::at(var), *row);
+        }
+        // The child that makes a row gain: the one slot there is, which the step's assert reads.
+        if numbered(name, "w").is_some() {
+            return Some(Val::Row(0));
+        }
         let (state, var) = match name.strip_suffix("_n") {
             Some(pre) => (self.t?, numbered(pre, "v")?),
             None => (self.s, numbered(name, "v")?),
@@ -741,6 +749,46 @@ applies_to(Small, Drop)
             "{:?}",
             check.faults
         );
+    }
+
+    /// A step on every matching row: the rows it changes, and that what is added never lowers a
+    /// total and what is taken never raises one.
+    #[test]
+    fn a_planted_narrowing_of_an_each_step_fails_it() {
+        let src = r#"
+entity Account "口座" { id: Int @pk  bal: Int @default(1) }
+entity Entry "伝票" { id: Int @pk  status: Enum(draft, posted) @default(draft) }
+entity Line "明細" { id: Int @pk  amount: Int  state: Enum(open, done) @default(open) }
+relate(Line, Entry, N:1)
+relate(Line, Account, N:1)
+usecase Open "開設"
+usecase Write "起票"
+usecase Add "追加"
+usecase Post "転記"
+creates(Open, Account)
+creates(Write, Entry)
+creates(Add, Line)
+sets(Add, Line.amount == 1)
+transitions(Post, Entry.status, draft -> posted)
+transitions(Post, Line.state, open -> done)
+updates(Post, Line).each(Entry)
+updates(Post, Account)
+sets(Post, Account.bal == Account.bal + Line.amount)
+"#;
+        for src in [src.to_string(), src.replace("bal + Line", "bal - Line")] {
+            let ts = system_from(&src, one());
+            let check = step_faults(&ts, &ts, MOVE_CAP, &[]);
+            assert!(check.faults.is_empty(), "{:?}", check.faults);
+            assert!(check.moves[act(&ts, "Post")] > 0);
+            for plant in ["prove_each_rows", "prove_each_sum"] {
+                let check = dropping(plant, || step_faults(&ts, &ts, MOVE_CAP, &[]));
+                assert!(
+                    check.faults.iter().any(|f| f.contains("the step Post")),
+                    "{plant}: {:?}",
+                    check.faults
+                );
+            }
+        }
     }
 
     /// A write the encoding cannot state is havocked: any value of the var's domain. Here an

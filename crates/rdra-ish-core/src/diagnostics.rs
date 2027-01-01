@@ -457,6 +457,9 @@ pub enum RdraError {
     #[error("`.many()` on `creates` takes no arguments\n  hint: write `.many()`; it says one call creates one row of the entity or more, and nothing reads an argument to it")]
     ManyRequiresNoArguments,
 
+    #[error("`.each(...)` on `updates` is not valid: {detail}\n  hint: write `updates(CancelOrder, OrderLine).each(Order)`; the call then changes every order line of its order that the lines of the use case apply to")]
+    EachInvalid { detail: String },
+
     #[error("`.optional()` on `relate` takes no arguments\n  hint: write `.optional()`; it makes the key nullable, and nothing reads an argument to it")]
     OptionalRequiresNoArguments,
 

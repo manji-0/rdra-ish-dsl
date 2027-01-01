@@ -283,13 +283,15 @@ inductive Rhs where
   | param (q : Nat)
 
 /-- `Effect` (`types.rs`), with values as their codes: `0` absent, `1` present, `2` deleted
-for an existence. -/
+for an existence. `each vars f` is a step on every matching row (`Effect::Each`): it writes
+`vars` at any of their slots, each a value `f` reads off the pre-state. -/
 inductive Eff (V : Type) where
   | create (p : Nat)
   | delete (p : Nat)
   | assign (var : V) (p : Nat) (rhs : Rhs)
   | transition (var : V) (p : Nat) (arms : List (Nat × Nat))
   | choose (var : V) (p : Nat) (values : List Nat)
+  | each (vars : List V) (f : (V → Nat → Nat) → V → Nat → Nat)
   | tick
 
 /-- An action: the entity of each parameter, and its effects in order. -/
@@ -335,16 +337,18 @@ def EdgeOf (a : SAct V Ent) : Eff V → V → Nat → Nat → Prop
       v = var ∧ sys.From a var p f ∧ ∃ c, c < sys.slots (a.ent q) ∧ t = sys.ofSlot var c
   | .transition var _ arms, v, f, t => v = var ∧ (f, t) ∈ arms
   | .choose var p values, v, f, t => v = var ∧ sys.From a var p f ∧ t ∈ values
+  | .each _ _, _, _, _ => False
   | .tick, v, f, t => sys.now = some v ∧ f < sys.intMax ∧ t = f + 1
 
 /-- `edges[v]` of `monotone_vars`, over every effect of every action. -/
 def Edge (v : V) (f t : Nat) : Prop := ∃ a ∈ sys.acts, ∃ e ∈ a.effects, sys.EdgeOf a e v f t
 
-/-- `cyclic[v]` of `monotone_vars`: a counter, or a column or owner of an entity that some
-action deletes. -/
+/-- `cyclic[v]` of `monotone_vars`: a counter, a column or owner of an entity that some
+action deletes, or a variable a step on every matching row writes. -/
 def Cyclic (v : V) : Prop :=
-  sys.counted v ∨ ∃ a ∈ sys.acts, ∃ p, Eff.delete p ∈ a.effects ∧
-    (v ∈ sys.columns (a.ent p) ∨ v ∈ sys.owners (a.ent p))
+  sys.counted v ∨ (∃ a ∈ sys.acts, ∃ p, Eff.delete p ∈ a.effects ∧
+    (v ∈ sys.columns (a.ent p) ∨ v ∈ sys.owners (a.ent p))) ∨
+    ∃ a ∈ sys.acts, ∃ vs f, Eff.each vs f ∈ a.effects ∧ v ∈ vs
 
 /-- `monotone_vars`' verdict: not cyclic, and the write graph has no cycle but self-loops. -/
 def Monotone (v : V) : Prop := ¬ sys.Cyclic v ∧ Acyclic (sys.Edge v)
@@ -389,8 +393,8 @@ namespace Sys
 variable (sys : Sys V Ent)
 
 /-- One pass of `each_successor` over an effect: a create, an assignment, a transition with
-one arm that applies, and a tick write at once; a delete and a choice wait. Transitions and
-ticks read the pre-state. -/
+one arm that applies, a step on every matching row and a tick write at once; a delete and a
+choice wait. Transitions, ticks and steps on every matching row read the pre-state. -/
 def det (a : SAct V Ent) (b : Nat → Nat) (pre : St V) (cur : St V) : Eff V → St V
   | .create p => setv cur (sys.ex (a.ent p)) (b p) 1
   | .assign var p (.lit c) => setv cur var (b p) c
@@ -403,6 +407,7 @@ def det (a : SAct V Ent) (b : Nat → Nat) (pre : St V) (cur : St V) : Eff V →
       match sys.now with
       | some v => setv cur v 0 (pre v 0 + 1)
       | none => cur
+  | .each vs f => fun v k => if v ∈ vs then f pre v k else cur v k
   | .delete _ => cur
   | .choose _ _ _ => cur
 
@@ -511,6 +516,13 @@ theorem inv_det {a : SAct V Ent} (ha : a ∈ sys.acts) {b : Nat → Nat} {σ : S
         exact sys.inv_set h fun _ => edge ⟨rfl, by rw [← hf]; exact hma⟩
       · exact h
     | choose var p values => exact h
+    | each vs f =>
+      intro v k hv
+      show StepOrStay _ _ (if v ∈ vs then f σ v k else cur v k)
+      split
+      · rename_i hm
+        exact absurd (.inr (.inr ⟨a, ha, vs, f, he, hm⟩)) hv
+      · exact h v k hv
     | tick =>
       show sys.Inv σ (match sys.now with
         | some v => setv cur v 0 (σ v 0 + 1)
@@ -530,6 +542,7 @@ theorem mem_deletes {p : Nat} : ∀ {es : List (Eff V)}, p ∈ deletes es → Ef
   | .assign _ _ _ :: _, h => List.mem_cons_of_mem _ (mem_deletes h)
   | .transition _ _ _ :: _, h => List.mem_cons_of_mem _ (mem_deletes h)
   | .choose _ _ _ :: _, h => List.mem_cons_of_mem _ (mem_deletes h)
+  | .each _ _ :: _, h => List.mem_cons_of_mem _ (mem_deletes h)
   | .tick :: _, h => List.mem_cons_of_mem _ (mem_deletes h)
 
 theorem inv_deletes {a : SAct V Ent} (ha : a ∈ sys.acts) {b : Nat → Nat} {σ : St V}
@@ -552,7 +565,7 @@ theorem inv_deletes {a : SAct V Ent} (ha : a ∈ sys.acts) {b : Nat → Nat} {σ
         intro c hl hc
         refine ihl _ (fun u hu => hl u (List.mem_cons_of_mem _ hu)) ?_
         refine sys.inv_set hc fun hcyc => absurd ?_ hcyc
-        exact .inr ⟨a, ha, p, hd, .inl (hl v (List.mem_cons_self ..))⟩
+        exact .inr <| .inl ⟨a, ha, p, hd, .inl (hl v (List.mem_cons_self ..))⟩
     exact sys.inv_set (hcols _ cur (fun _ h => h) h) fun _ =>
       ⟨a, ha, _, hd, rfl, hp.deleted_present p hd, rfl⟩
 
@@ -590,6 +603,7 @@ theorem choice_edge {a : SAct V Ent} (ha : a ∈ sys.acts) {b : Nat → Nat} {σ
     | create _ => exact ih hes' hm c hc
     | delete _ => exact ih hes' hm c hc
     | assign _ _ _ => exact ih hes' hm c hc
+    | each _ _ => exact ih hes' hm c hc
     | tick => exact ih hes' hm c hc
 
 theorem inv_pick {b : Nat → Nat} {dl : List Nat} {σ : St V} {cs : List (V × Nat × List Nat)}

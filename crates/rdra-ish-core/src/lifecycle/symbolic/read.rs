@@ -25,7 +25,7 @@ use crate::lifecycle::explore::{Checks, Ends, StoredRun};
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, TakesArm, ValueWitness};
 use crate::lifecycle::held::{HeldColumns, HeldValues, Seeing};
-use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
+use crate::lifecycle::types::{ActId, AfterStep, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
 use super::learn::{rows_bytes, Reached};
@@ -587,11 +587,11 @@ pub(super) fn afters(v: &View, checks: &Checks, every: bool) -> Result<Vec<Asser
             // `after_violation` reads every step of `act`.
             let mut cells = Vec::new();
             for step in a.steps.iter().filter(|s| s.act == act) {
-                cells.extend(pred_cells(ts, &step.binders, &[&step.post]));
+                cells.extend(pred_cells(ts, &step.binders, &[&step.post, &step.of]));
             }
             let mut found = None;
             let broken = v.each_move(act, &cells, |read, s, params, t| {
-                let broken = s != t && ts.after_violation(i, act, params, t).is_some();
+                let broken = s != t && ts.after_violation(i, act, params, s, t).is_some();
                 if broken {
                     found = Some((params.into(), seen(read, s)));
                 }
@@ -652,7 +652,7 @@ pub(super) struct SetRun<'a> {
     /// every premise of the rule, which `whole` reads them on.
     stored: States,
     whole: bool,
-    ends: Vec<(ActId, Vec<EntId>, Ends)>,
+    ends: Vec<(AfterStep, Ends)>,
     /// Why a premise could not be read, which voids the verdict (`vacuous`).
     stop: std::cell::Cell<Option<Stop>>,
 }
@@ -688,10 +688,10 @@ impl StoredRun for SetRun<'_> {
     fn evaluated(&self) -> &Checks {
         self.checks
     }
-    fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
+    fn step_ends(&self, step: &AfterStep) -> Ends {
         (self.ends.iter())
-            .find(|(a, b, _)| *a == act && b == binders)
-            .map(|(_, _, ends)| *ends)
+            .find(|(s, _)| s.asks_of_same(step))
+            .map(|(_, ends)| *ends)
             .expect("the ends of each step of the assert were read")
     }
     /// Each premise read per binding (`some_binding`): a projection past `ROW_CAP` rows is
@@ -728,16 +728,15 @@ pub(super) fn vacuous(
     let rule = ts.invariants.iter().any(|x| x.name == name);
     if let Some(a) = ts.after.iter().find(|x| !rule && x.name == name) {
         for step in &a.steps {
-            let rows = pred_cells(ts, &step.binders, &[]);
+            let rows = pred_cells(ts, &step.binders, &[&step.of]);
             let mut moved = false;
-            let with_rows = v.each_move(step.act, &rows, |_, s, _, t| {
+            let with_rows = v.each_move(step.act, &rows, |_, s, params, t| {
                 moved |= s != t;
-                s != t && ts.meets(&step.binders, &Pred::True, t)
+                s != t && ts.after_rows(step, params, s, t).next().is_some()
             })?;
             let ran = v.runs(step.act);
             ends.push((
-                step.act,
-                step.binders.clone(),
+                step.clone(),
                 Ends {
                     ran,
                     moved,

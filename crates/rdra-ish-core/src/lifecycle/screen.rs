@@ -223,9 +223,8 @@ impl ScreenSpec {
             for action in ts.actions() {
                 if let ActionOrigin::UseCase { uc, .. } = action.origin {
                     if usecases.contains_key(&uc) {
-                        entities.extend(action.params.iter().filter_map(|p| {
-                            p.role.is_written().then_some(ts.entity(p.entity).key)
-                        }));
+                        let rows = ts.worked_on(action).into_iter();
+                        entities.extend(rows.map(|e| ts.entity(e).key));
                     }
                 }
             }

@@ -70,7 +70,7 @@ def Ways {ι : Type} (holds : A → Binding → ι → St E C O → St E C O →
 /-- A step of one way: the system's step with the way in place of the guards. -/
 def wayStep {ι : Type} (holds : A → Binding → ι → St E C O → St E C O → Prop) (a : A)
     (b : Binding) (i : ι) (s t : St E C O) : Prop :=
-  S.BindOk (S.params a) b.slot s ∧ PicksOk (S.effs a) s b ∧ holds a b i s t ∧
+  S.BindOk (S.params a) b.slot s ∧ S.PicksOk (S.effs a) s b ∧ holds a b i s t ∧
     t = S.post a b s
 
 /-- **`Lift.step_iff`**: a step labelled `(a, b)` is a step of one of its ways. -/
@@ -132,9 +132,9 @@ labelled `(a, b)` is a step of the left disjunct or of the right one. -/
 theorem Split.step_iff (a : A) (b : Binding) (p q : Pred E C O) (hg : S.guards a = [.or p q])
     (s t : St E C O) :
     S.lts.step s (a, b) t ↔
-      (S.BindOk (S.params a) b.slot s ∧ PicksOk (S.effs a) s b ∧
+      (S.BindOk (S.params a) b.slot s ∧ S.PicksOk (S.effs a) s b ∧
           S.eval s t b.slot [] p = true ∧ t = S.post a b s) ∨
-        (S.BindOk (S.params a) b.slot s ∧ PicksOk (S.effs a) s b ∧
+        (S.BindOk (S.params a) b.slot s ∧ S.PicksOk (S.effs a) s b ∧
           S.eval s t b.slot [] q = true ∧ t = S.post a b s) := by
   simp only [Sys.lts, hg, List.mem_singleton, forall_eq, Sys.Split.eval_iff]
   constructor

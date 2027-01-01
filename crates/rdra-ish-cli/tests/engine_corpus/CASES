@@ -5,6 +5,7 @@ cap_temporal_budget_zero
 classes_choice_lumped
 classes_copied_column
 classes_copied_number
+classes_each_step
 classes_entity_cone
 classes_fair_edit
 classes_guarded_choice
@@ -33,6 +34,7 @@ constants_past_the_range
 constants_worked_out
 fair_counted_exposes_lost_run
 fair_creating_use_case
+fair_each_rows
 fair_enabled_by_leaving_step
 fair_enabled_disabled_forever
 fair_same_edge_two_bindings
@@ -63,6 +65,8 @@ safety_delete_set_null
 safety_derived_arith
 safety_derived_dates
 safety_derived_sets
+safety_each_rows
+safety_each_totals
 safety_edge_free_cone
 safety_event_overflow
 safety_exactly_along

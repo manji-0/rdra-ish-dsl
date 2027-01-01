@@ -347,6 +347,10 @@ pub struct SemanticModel {
     /// `creates(UseCase or Api, Entity).many()`: one call creates one row of the entity or more,
     /// each a child of a row the call creates too (docs/state-derivation.md, "Several rows").
     pub many_creates: Vec<(NodeRef, EntityKey)>,
+    /// `updates(UseCase, Child).each(Parent)`: one call changes every matching row of the child
+    /// under the parent's row (docs/state-derivation.md, "Calls of every row"). One parent for
+    /// each pair of a use case and a child.
+    pub each_updates: Vec<(UseCaseKey, EntityKey, EntityKey)>,
     /// `triggers(Event, UseCase).counted(k)`: the use case runs once per raise of the event,
     /// with at most `k` raises pending per row (docs/design/counted-events.md).
     pub counted_triggers: Vec<(EventKey, UseCaseKey, u8)>,

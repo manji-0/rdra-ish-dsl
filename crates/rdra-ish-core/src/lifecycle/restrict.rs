@@ -224,10 +224,10 @@ impl TransitionSystem {
             let steps: Vec<AfterStep> = a
                 .steps
                 .iter()
-                .filter(|step| reads_inside(&step.binders, &[&step.post]))
+                .filter(|step| reads_inside(&step.binders, &[&step.post, &step.of]))
                 .filter_map(|step| {
                     let i = step.act.index();
-                    let mut post = step.post.clone();
+                    let (mut post, mut of) = (step.post.clone(), step.of.clone());
                     if let Some(index) = &map.params[i] {
                         // In the extended sub-lifecycle (`havoc` off), which runs with
                         // `Checks::none()`, a post that names a dropped param by its index alone reads
@@ -240,11 +240,13 @@ impl TransitionSystem {
                             return None;
                         }
                         renumber_pred(&mut post, &renumber_by(index));
+                        renumber_pred(&mut of, &renumber_by(index));
                     }
                     Some(AfterStep {
                         act: map.act[i]?,
                         binders: step.binders.iter().map(|e| map.e(*e)).collect(),
                         post: map.pred(&post),
+                        of: map.pred(&of),
                     })
                 })
                 .collect();
@@ -326,6 +328,14 @@ fn drop_params(
                 }
                 Effect::Transition { param, .. } | Effect::Choose { param, .. } => at(param),
                 Effect::Tick => {}
+                Effect::Each(e) => {
+                    renumber_pred(&mut e.matches, &at);
+                    for s in &mut e.sums {
+                        if let crate::lifecycle::types::SumRow::Param(p) = &mut s.of {
+                            at(p);
+                        }
+                    }
+                }
             }
         }
     }
@@ -503,6 +513,21 @@ impl Remap {
                 | Effect::Transition { var, .. }
                 | Effect::Choose { var, .. } => *var = self.v(*var),
                 Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => {}
+                Effect::Each(e) => {
+                    e.child = self.e(e.child);
+                    e.matches = self.pred(&e.matches);
+                    // A cone that holds one of its writes reads all it reads (`plain_reads`), but
+                    // may leave another column it sets out.
+                    e.sets.retain(|s| self.var[s.var.index()].is_some());
+                    e.sets.iter_mut().for_each(|s| s.var = self.v(s.var));
+                    for s in &mut e.sums {
+                        s.var = self.v(s.var);
+                        s.amount = self.v(s.amount);
+                        if let crate::lifecycle::types::SumRow::Key(k) = &mut s.of {
+                            *k = self.v(*k);
+                        }
+                    }
+                }
             }
         }
         a

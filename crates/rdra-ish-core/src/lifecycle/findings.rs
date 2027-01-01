@@ -2,11 +2,11 @@
 //! the graph, so any engine that produces the graph gets the same findings.
 
 use super::diag::{Blocked, Entry, Exit, StateDiag};
-use super::explore::{Adjacency, BoundTest, Edges, Graph, Scan, States, Unpacked};
+use super::explore::{Adjacency, BoundTest, Edges, Graph, Pin, Scan, States, Unpacked};
 use super::expr::StateSlice;
 use super::trace::Trace;
 use super::types::{
-    ActId, ActionOrigin, Domain, Effect, EntId, ParamRole, Site, Value, VarId, VarKind,
+    ActId, ActionOrigin, Arm, Domain, Effect, EntId, ParamRole, Site, Value, VarId, VarKind,
 };
 use super::TransitionSystem;
 use crate::lifecycle::narrow::{id32, id8};
@@ -108,11 +108,11 @@ pub struct ValueProgress {
     pub progress: Progress,
 }
 
-/// A way out of one state, as the system has it: the param it moves, and the state it enters
-/// (`None` for a deletion).
+/// A way out of one state, as the system has it: the param it moves (`None` for a step on every
+/// matching row, `Effect::Each`), and the state it enters (`None` for a deletion).
 pub(crate) struct ExitArm {
     act: ActId,
-    param: usize,
+    param: Option<usize>,
     to: Option<Value>,
     site: Site,
 }
@@ -133,9 +133,16 @@ impl ExitArm {
     ) -> Option<impl Fn(&StateSlice, u8) -> bool + 'a> {
         let wide = ts.wide_exit(self.act);
         wide.is_bounded().then_some(move |s: &StateSlice, k: u8| {
-            wide.blocked_by(ts, s, (self.param, k), (var, self.to))
+            wide.blocked_by(ts, s, self.pin(k), (var, self.to))
                 .is_some()
         })
+    }
+
+    fn pin(&self, slot: u8) -> Pin {
+        Pin {
+            param: self.param,
+            slot,
+        }
     }
 
     /// Whether `other` leaves by the same action and row to the same state, so that the same
@@ -155,7 +162,7 @@ pub(crate) fn bound_tests<'a>(
 ) -> Vec<BoundTest<'a>> {
     (exits.iter().enumerate())
         .filter(|(i, x)| !exits[..*i].iter().any(|y| y.same_way(x)))
-        .flat_map(|(_, x)| ts.wide_exit(x.act).tests(ts, (x.param, k), (var, x.to)))
+        .flat_map(|(_, x)| ts.wide_exit(x.act).tests(ts, x.pin(k), (var, x.to)))
         .collect()
 }
 
@@ -210,6 +217,9 @@ impl TransitionSystem {
                         if *v == var {
                             values.extend(arms.iter().flat_map(|arm| [arm.from, arm.to]));
                         }
+                    }
+                    if let Effect::Each(each) = effect {
+                        values.extend(each.arms_of(var).flat_map(|arm| [arm.from, arm.to]));
                     }
                 }
             }
@@ -336,7 +346,7 @@ impl TransitionSystem {
                             if arm.from == value && arm.to != value {
                                 out.push(ExitArm {
                                     act: ActId::at(ai),
-                                    param: usize::from(*param),
+                                    param: Some(usize::from(*param)),
                                     to: Some(arm.to),
                                     site: arm.site.clone(),
                                 });
@@ -346,10 +356,22 @@ impl TransitionSystem {
                     Effect::Delete { param } if action.params[usize::from(*param)].entity == e => {
                         out.push(ExitArm {
                             act: ActId::at(ai),
-                            param: usize::from(*param),
+                            param: Some(usize::from(*param)),
                             to: None,
                             site: action.site.clone(),
                         });
+                    }
+                    Effect::Each(each) => {
+                        for arm in each.arms_of(var) {
+                            if arm.from == value && arm.to != value {
+                                out.push(ExitArm {
+                                    act: ActId::at(ai),
+                                    param: None,
+                                    to: Some(arm.to),
+                                    site: arm.site.clone(),
+                                });
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -582,7 +604,7 @@ impl TransitionSystem {
         held: &[impl std::borrow::Borrow<StateSlice>],
     ) -> Exit {
         let action = &self.actions[x.act.index()];
-        let pin = (x.param, id8(k));
+        let pin = x.pin(id8(k));
         let wide = self.wide_exit(x.act);
         let bound = (wide.is_bounded())
             .then(|| wide.blocked_over(self, held, pin, (var, x.to)))
@@ -651,10 +673,7 @@ impl TransitionSystem {
         self.action_ids().filter(move |act| {
             let action = &self.actions[act.index()];
             matches!(action.origin, ActionOrigin::UseCase { .. })
-                && action
-                    .params
-                    .iter()
-                    .any(|p| p.entity == e && p.role.is_written())
+                && self.worked_on(action).contains(&e)
         })
     }
 
@@ -898,10 +917,12 @@ impl TransitionSystem {
         let mut into = Vec::new();
         for action in &self.actions {
             for effect in &action.effects {
-                if let Effect::Transition { var: v, arms, .. } = effect {
-                    if *v != var {
-                        continue;
-                    }
+                let arms: Vec<&Arm> = match effect {
+                    Effect::Transition { var: v, arms, .. } if *v == var => arms.iter().collect(),
+                    Effect::Each(each) => each.arms_of(var).collect(),
+                    _ => continue,
+                };
+                {
                     for arm in arms {
                         if arm.to == value && arm.from != value {
                             into.push(Entry {

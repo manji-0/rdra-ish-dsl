@@ -28,7 +28,11 @@
 //!   become `null` or `k`; any other literal and an `Int` stay as they are;
 //! - `Assign` becomes `setCol` (a literal to a column), `copyCol` (a param's slot to a
 //!   column), `setOwnLit` or `setOwn`; `Choose` becomes `chooseCol` or `chooseOwn` over its
-//!   values; `Transition` becomes `trans` over its arms.
+//!   values; `Transition` becomes `trans` over its arms;
+//! - `Each` becomes one `each` for each column it sets or adds to. Lean's match relates the row
+//!   written, the inner quantifier, to the row that gives it a value, the outer one: they are
+//!   the same row for a column it sets, and the row that the param or the key names for a sum.
+//!   Lean takes the new value to be some function of the old one and the amounts.
 //!
 //! What the syntax has no form for goes to `outside`, which the checker rejects: a slot term
 //! or a write of an existence or the clock, an owner `Transition`, a negative `Int`.
@@ -36,8 +40,8 @@
 use serde_json::{json, Value as Json};
 
 use crate::lifecycle::types::{
-    At, Birth, CmpOp, Domain, Effect, EntId, Param, ParamRole, Pred, Rhs, Start, Term, VarId,
-    VarKind,
+    At, Birth, CmpOp, Domain, Each, Effect, EntId, Param, ParamRole, Pred, Rhs, Start, SumRow,
+    Term, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -224,6 +228,57 @@ impl Dump<'_> {
         }
     }
 
+    /// The columns of a step on every matching row, one effect each.
+    fn each(&mut self, each: &Each, params: &[Param]) -> Vec<Json> {
+        let child = each.child;
+        let mut out = Vec::new();
+        for (var, amount, joined) in (each.sets.iter().map(|s| (s.var, s.var, None)))
+            .chain(each.sums.iter().map(|s| (s.var, s.amount, Some(s.of))))
+        {
+            let (Slot::Col(to), Slot::Col(from)) =
+                (self.slot[var.index()], self.slot[amount.index()])
+            else {
+                let what = format!(
+                    "a step on every matching row that writes {}",
+                    self.ts.var_name(var)
+                );
+                self.outside.push(what);
+                continue;
+            };
+            let of = self.ts.var_entity(var).expect("a column").index();
+            let (row, giver) = (json!(["b", 0]), json!(["b", 1]));
+            let join = match joined {
+                None => json!(["cmp", ["index", of, row], "eq", ["index", of, giver]]),
+                Some(SumRow::Param(p)) => {
+                    json!(["cmp", ["index", of, row], "eq", ["index", of, ["p", p]]])
+                }
+                Some(SumRow::Key(key)) => match self.slot[key.index()] {
+                    Slot::Own(o, _) => {
+                        json!(["cmp", ["own", o, giver], "eq", ["index", of, row]])
+                    }
+                    _ => unreachable!("a key is an owner"),
+                },
+            };
+            let mut ctx = vec![child, EntId::at(of)];
+            let matches = self.pred(&each.matches, params, &mut ctx);
+            out.push(json!([
+                "each",
+                to,
+                child.index(),
+                ["and", matches, join],
+                from
+            ]));
+        }
+        out
+    }
+
+    fn effects(&mut self, e: &Effect, params: &[Param]) -> Vec<Json> {
+        match e {
+            Effect::Each(each) => self.each(each, params),
+            _ => vec![self.effect(e)],
+        }
+    }
+
     fn effect(&mut self, e: &Effect) -> Json {
         let outside = |dump: &mut Self, what: String| {
             dump.outside.push(what);
@@ -233,6 +288,7 @@ impl Dump<'_> {
             Effect::Create { param } => json!(["create", param]),
             Effect::Delete { param } => json!(["delete", param]),
             Effect::Tick => json!(["tick"]),
+            Effect::Each(_) => unreachable!("`effects` writes a step on every matching row"),
             Effect::Assign {
                 var, param, rhs, ..
             } => match (self.slot[var.index()], rhs) {
@@ -341,7 +397,9 @@ impl TransitionSystem {
                 .map(|g| dump.pred(&g.pred, &a.params, &mut Vec::new()))
                 .collect();
             guards.push(gs);
-            let es: Vec<Json> = a.effects.iter().map(|e| dump.effect(e)).collect();
+            let es: Vec<Json> = (a.effects.iter())
+                .flat_map(|e| dump.effects(e, &a.params))
+                .collect();
             effs.push(es);
         }
         let entities = (0..self.entities().len()).map(EntId::at);

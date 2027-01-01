@@ -330,6 +330,13 @@ fn one_of_each() -> Vec<StateDiag> {
             why: "PlaceOrder runs as several transactions".into(),
             site: site(),
         },
+        StateDiag::UnsupportedEach {
+            usecase: "CancelOrder".into(),
+            entity: "OrderLine".into(),
+            parent: "Order".into(),
+            why: "CancelOrder runs as several transactions".into(),
+            site: site(),
+        },
         StateDiag::UncountedTrigger {
             event: "EvPaid".into(),
             usecase: "Post".into(),
@@ -423,6 +430,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::UnjoinedGuardRead { .. }
             | StateDiag::UnjoinedWrite { .. }
             | StateDiag::UnsupportedMany { .. }
+            | StateDiag::UnsupportedEach { .. }
             | StateDiag::UnboundAfterRead { .. }
             | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnanchoredTrigger { .. }

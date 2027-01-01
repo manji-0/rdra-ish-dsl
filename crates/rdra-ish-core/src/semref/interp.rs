@@ -1834,6 +1834,7 @@ impl Reader<'_> {
             ("counted triggers", m.counted_triggers.len()),
             ("an .apart() write", m.apart_writes.len()),
             ("a .many() create", m.many_creates.len()),
+            ("an .each() update", m.each_updates.len()),
             ("a junction", m.junction_keys.len()),
         ];
         match lists.iter().find(|(_, n)| *n > 0) {

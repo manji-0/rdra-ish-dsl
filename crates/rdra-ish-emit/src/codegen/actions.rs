@@ -604,6 +604,11 @@ fn type_of<'a, 'd>(
 
 /// Why the action's guards cannot be printed, if they cannot.
 fn printable_guards(action: &Action) -> Result<(), String> {
+    if action.each().is_some() {
+        return Err(
+            "changes every matching row (`.each`), which the generator does not write".into(),
+        );
+    }
     for guard in &action.guards {
         match guard.why {
             GuardWhy::TransitionFrom | GuardWhy::Owner | GuardWhy::Link => {}

@@ -1,5 +1,6 @@
 //! `after` asserts and temporal properties as predicates, and the warning for a constrained var nothing writes.
 
+use crate::lifecycle::build::many::rebind;
 use crate::lifecycle::narrow::id8;
 use std::collections::HashSet;
 
@@ -95,8 +96,17 @@ impl Builder<'_> {
                 }
                 let mut joined = Vec::new();
                 let mut binders = Vec::new();
+                let mut changed = None;
+                let each = self.ts.actions[act.index()].each().cloned();
                 for ek in unbound {
                     let e = self.ent_of[&ek];
+                    if let Some(each) = each.as_ref().filter(|each| each.child == e) {
+                        let at = id8(binders.len());
+                        binding.push((ek, At::Bound(at)));
+                        binders.push(e);
+                        changed = Some((at, each.matches.clone()));
+                        continue;
+                    }
                     let linked = |fk: FkId| {
                         self.owners.iter().any(|(var, ..)| {
                             matches!(self.ts.vars[var.index()].kind, VarKind::Owner { fk: id, .. } if id == fk)
@@ -140,7 +150,20 @@ impl Builder<'_> {
                         },
                     ),
                 };
-                steps.push(AfterStep { act, binders, post });
+                let depth = id8(binders.len());
+                let of = changed.map_or(Pred::True, |(at, matches)| {
+                    rebind(&matches, &|a| match a {
+                        At::Bound(0) => At::Bound(at),
+                        At::Bound(b) => At::Bound(b - 1 + depth),
+                        a => a,
+                    })
+                });
+                steps.push(AfterStep {
+                    act,
+                    binders,
+                    post,
+                    of,
+                });
             }
             self.ts.after.push(AfterAssert {
                 name: format!("AfterAssert_{anchor}_{i}"),
@@ -551,11 +574,12 @@ impl Builder<'_> {
             .actions
             .iter()
             .flat_map(|a| a.effects.iter())
-            .filter_map(|eff| match eff {
+            .flat_map(|eff| match eff {
                 Effect::Assign { var, .. }
                 | Effect::Transition { var, .. }
-                | Effect::Choose { var, .. } => Some(*var),
-                _ => None,
+                | Effect::Choose { var, .. } => vec![*var],
+                Effect::Each(e) => e.writes().collect(),
+                _ => Vec::new(),
             })
             .collect();
         let mut seen = HashSet::new();

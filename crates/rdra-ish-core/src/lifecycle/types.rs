@@ -1145,9 +1145,92 @@ pub enum Effect {
     },
     /// now := now + 1 while now < int_max.
     Tick,
+    /// `updates(UC, Child).each(Parent)`: what the step does to every row that matches.
+    Each(Box<Each>),
+}
+
+/// One write for each present row of `child` for which `matches` holds on the
+/// pre-state, and the amounts of those rows added to the rows they name. The rows follow from
+/// the state and the params, so a binding does not name them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Each {
+    pub child: EntId,
+    /// Reads the child as `Bound(0)`.
+    pub matches: Pred,
+    pub sets: Vec<EachSet>,
+    pub sums: Vec<EachSum>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EachSet {
+    pub var: VarId,
+    pub to: EachTo,
+    /// The line that sets it; the use case's own for arms, which have theirs.
+    pub site: Site,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EachTo {
+    Lit(Value),
+    /// From each value to one other; `matches` holds the column at one of them.
+    Arms(Vec<Arm>),
+}
+
+/// `var` of a row gains (loses, for `minus`) the sum of `amount` over the matching children of
+/// it. The step does not run where a result is no number of `var`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EachSum {
+    pub var: VarId,
+    pub of: SumRow,
+    /// A number column of the child, read as `Bound(0)`.
+    pub amount: VarId,
+    pub minus: bool,
+    pub site: Site,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SumRow {
+    /// The row at a param of the action.
+    Param(u8),
+    /// The row the child names by this key.
+    Key(VarId),
+}
+
+impl Each {
+    /// The `transitions` arms on `var`.
+    pub fn arms_of(&self, var: VarId) -> impl Iterator<Item = &Arm> + '_ {
+        (self.sets.iter().filter(move |s| s.var == var)).flat_map(|s| match &s.to {
+            EachTo::Arms(arms) => arms.as_slice(),
+            EachTo::Lit(_) => &[],
+        })
+    }
+
+    pub fn writes(&self) -> impl Iterator<Item = VarId> + '_ {
+        (self.sets.iter().map(|s| s.var)).chain(self.sums.iter().map(|s| s.var))
+    }
+
+    /// The vars it reads beside `matches`.
+    pub fn value_reads(&self) -> impl Iterator<Item = VarId> + '_ {
+        let arms = (self.sets.iter()).filter(|s| matches!(s.to, EachTo::Arms(_)));
+        arms.map(|s| s.var).chain(self.sums.iter().flat_map(|s| {
+            let key = match s.of {
+                SumRow::Key(k) => Some(k),
+                SumRow::Param(_) => None,
+            };
+            [s.var, s.amount].into_iter().chain(key)
+        }))
+    }
 }
 
 impl Action {
+    /// What the action does to every matching row, if it does (`updates(..).each(..)`).
+    pub fn each(&self) -> Option<&Each> {
+        self.effects.iter().find_map(|e| match e {
+            Effect::Each(e) => Some(&**e),
+            _ => None,
+        })
+    }
+
     /// Whether the action adds a row to a call of its use case (`.many()`).
     pub fn adds_a_row(&self) -> bool {
         matches!(self.origin, ActionOrigin::UseCase { more: Some(_), .. })
@@ -1190,7 +1273,9 @@ impl Action {
                 Effect::Assign { var, param, .. }
                 | Effect::Transition { var, param, .. }
                 | Effect::Choose { var, param, .. } => (*var, *param),
-                Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => continue,
+                Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick | Effect::Each(_) => {
+                    continue
+                }
             };
             if seen.contains(&slot) {
                 if !twice.contains(&slot) {
@@ -1622,6 +1707,16 @@ pub struct AfterStep {
     pub binders: Vec<EntId>,
     /// `At::Param` reads the action's params in the post-state.
     pub post: Pred,
+    /// `.each()`: what the pre-state says of the binders' rows, so that `post` is
+    /// asked of the rows the call changed. `Pred::True` in every other step.
+    pub of: Pred,
+}
+
+impl AfterStep {
+    /// Whether `other` asks its post of the same rows after the same moves.
+    pub(crate) fn asks_of_same(&self, other: &AfterStep) -> bool {
+        (self.act, &self.binders, &self.of) == (other.act, &other.binders, &other.of)
+    }
 }
 
 /// A temporal property. BFS does not check it while it explores; `explain_property`

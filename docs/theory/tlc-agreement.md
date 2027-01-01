@@ -334,6 +334,12 @@ carries `m = k` with `k` not `m`'s base. Case by case:
 - `Delete`: both reset `Exists` to `deleted` and every column of `decl.columns` to base,
   and keep owners (D8). Both drop a choice on the deleted slot (`core/explore/moves.rs` retains only
   choices on other params; the printer overwrites the slot with the base value).
+- `Each` ([D10b](./semantics.md#d10b)): one conjunct per column, `c' = [b0 \in E |-> IF match THEN v ELSE c[b0]]`,
+  with the match unprimed. A column amounts are added to is `[b1 \in R |-> c[b1] + gain(1) + … + gain(n)]`, a term for each
+  slot of the child, and one more conjunct holds each result in the values of the column, where the native step has no
+  successor. No other effect of the action writes these columns (`build/each.rs` refuses it), so the order of the
+  effects does not matter. The corpus cases `safety_each_rows`, `safety_each_totals`, `fair_each_rows` and
+  `classes_each_step` run both engines [test].
 - `Tick`: the action's guard `now < m` is an ordinary guard (`core/build/vars.rs`), and the
   effect prints `now' = now + 1`.
 
@@ -609,7 +615,7 @@ decides and the run on unreduced cones does not decide the same way, `not decide
 `rule_8_fails_a_check_the_unreduced_run_leaves_undecided` test both on canned output. Rule 1 in the
 harness reads the printed verdicts, so it inherits the run-time comparison above.
 
-**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 128 corpus cases).
+**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 132 corpus cases).
 
 ## 3. Differential evidence
 
@@ -631,10 +637,10 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 128 cases with 333 `expect` lines; families `cap` 2, `classes` 7, `cone` 17, `fair` 9,
-  `presence` 9, `safety` 46, `sym` 10, `width` 2, `z3` 20. 62 cases carry a `bfs=` list.
+- **Inputs.** 132 cases with 351 `expect` lines; families `cap` 2, `classes` 9, `cone` 17,
+  `constants` 4, `fair` 10, `presence` 9, `safety` 48, `sym` 10, `width` 2, `z3` 21. 69 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
-  in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases
+  in the eleven cases with `--instance-count 1`; per-entity counts above 2 in three cases
   (`presence_per_entity_slots`: Loan and Room at 3 over `--instance-count 1`;
   `safety_count_per_entity`: Loan at 4, Shelf at 3; `sym_per_entity_bounds`: Room at 3,
   Booking at 2); one entity held at 1 instance (`--instances X=1`, the others at 2) in five
@@ -935,7 +941,7 @@ included, so they are lower bounds on that fraction.
 
 | Source | Native fault | Printer fault | TLC fault | Common-mode fault | Bounds and inputs |
 |---|---|---|---|---|---|
-| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 128 corpus cases, TLC at each case's flags and at the `bfs=` counts |
+| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 132 corpus cases, TLC at each case's flags and at the `bfs=` counts |
 | Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
 | Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 49 roots, 1 and 2 instances, cones under 300,000 states |
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
@@ -1040,7 +1046,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 128 corpus cases with 333 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 132 corpus cases with 351 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test, runtime]. It reads a subset of the language from the `SemanticModel` without
@@ -1175,7 +1181,7 @@ the sections it cites, and carries the tag of the statements it rests on.
   modules. The decoder is the same code in the printing and in the comparison, so a
   consistent renaming is invisible (harmless) and a decoder that maps two TLC states to one
   native state would show as a count mismatch, which the comparison checks.
-- **External.** The inputs are 45 sample roots, 128 corpus cases, 23 temporal cases, the 36
+- **External.** The inputs are 45 sample roots, 132 corpus cases, 23 temporal cases, the 36
   `bfs_and_tlc_*` tests of `cli/tests/engine_equivalence.rs`, and 45 random models with TLC. The samples
   were written alongside the tools, so they exercise what the authors thought of. The random
   generator has a fixed shape (no counts, three to five entities).

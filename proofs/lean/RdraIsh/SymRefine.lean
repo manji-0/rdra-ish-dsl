@@ -193,6 +193,28 @@ theorem Pred.eval_agree (S : Sys K E C O A) (sl : Nat → Nat) :
 
 end Agree
 
+/-- A column cell a predicate reads is of a column `predRd` names. -/
+theorem predCells_rd {sl : Nat → Nat} {c : C} {k : Nat} : ∀ φ : Pred E C O,
+    predCells sl φ (.col c k) → Var.col c ∈ predRd φ := by
+  have ht : ∀ x : Term E C O, termCells sl x (.col c k) → Var.col c ∈ termRd x := by
+    intro x h
+    cases x with
+    | col c' r => cases r <;> simp_all [termCells, termRd]
+    | own o r => cases r <;> simp_all [termCells]
+    | _ => simp_all [termCells]
+  intro φ
+  induction φ with
+  | tt | ff => exact fun h => h.elim
+  | cmp x op y => exact fun h => List.mem_append.2 (h.imp (ht x) (ht y))
+  | inn x ys =>
+    exact fun h => List.mem_append.2 (h.imp (ht x) fun ⟨y, hy, h⟩ =>
+      List.mem_flatMap.2 ⟨y, hy, ht y h⟩)
+  | «calc» f xs => exact fun ⟨x, hx, h⟩ => List.mem_flatMap.2 ⟨x, hx, ht x h⟩
+  | not p ih => exact ih
+  | and p q ihp ihq | or p q ihp ihq => exact fun h => List.mem_append.2 (h.imp ihp ihq)
+  | all e p ih | any e p ih | count e p op m ih =>
+    exact fun h => List.mem_cons_of_mem _ (h.elim (fun ⟨_, h⟩ => nomatch h) ih)
+
 /-! ## One step at one binding -/
 
 namespace Sys
@@ -214,35 +236,67 @@ theorem post_wmap (a : A) (b : Binding) (s : St E C O) (x : Cell E C O) :
       f (o.getD d) = (o.map f).getD (f d) := fun o f d => by cases o <;> rfl
   cases x <;> simp only [cell, post, wmap] <;> exact getD_map _ _ _
 
-/-- `post` is pointwise on cells: a cell's value after the step depends only on its value
-before it. -/
+/-- The cells a step on every matching row reads: the existence of every row, every cell its match
+reads, and the column and the amount at every slot. -/
+def eachCells (sl : Nat → Nat) (c : C) (e : E) (m : Pred E C O) (amt : C) : Cell E C O → Prop :=
+  fun x => (∃ k, x = .ex e k) ∨ (∃ k, x = .col c k) ∨ (∃ k, x = .col amt k) ∨ predCells sl m x
+
+/-- Such a step writes the same to a row from two states that agree on those cells. -/
+theorem wcol_each_agree {ps : List (Param E)} {b : Binding} {s s' : St E C O} {i : Nat} {c : C}
+    {k : Nat} {c' : C} {e : E} {m : Pred E C O} {amt : C} {f : Nat → List Nat → Option Nat}
+    (h : CAgree (eachCells b.slot c' e m amt) s s') :
+    S.wcol ps b s i c k (.each c' e m amt f) = S.wcol ps b s' i c k (.each c' e m amt f) ∧
+      S.eachRows s b.slot e m k = S.eachRows s' b.slot e m k ∧ s.col c' k = s'.col c' k ∧
+      s.col amt = s'.col amt := by
+  have hr : S.eachRows s b.slot e m k = S.eachRows s' b.slot e m k := by
+    have hm : CAgree (predCells b.slot m) s s' := h.mono fun _ hx => .inr (.inr (.inr hx))
+    have he : ∀ j, s.ex e j = s'.ex e j := fun j => h.ex (.inl ⟨j, rfl⟩)
+    simp only [eachRows, isPresent, he, Pred.eval_agree S b.slot m _ hm hm]
+  have hc : s.col c' k = s'.col c' k := h.col (.inr (.inl ⟨k, rfl⟩))
+  have ha : s.col amt = s'.col amt := funext fun j => h.col (.inr (.inr (.inl ⟨j, rfl⟩)))
+  refine ⟨?_, hr, hc, ha⟩
+  simp only [wcol]
+  by_cases hh : c' = c
+  · subst hh
+    simp only [hr, hc, ha]
+  · simp only [hh, ↓reduceIte]
+
+/-- `post` is pointwise on cells but for a step on every matching row: a cell's value after the
+step depends only on its value before it, and, for a cell of a column such a step writes, on what
+the step reads. -/
 theorem post_cell (a : A) (b : Binding) {s s' : St E C O} {x : Cell E C O}
-    (h : cell s x = cell s' x) : cell (S.post a b s) x = cell (S.post a b s') x := by
+    (h : cell s x = cell s' x)
+    (hx : ∀ c k e m amt f, x = .col c k → Eff.each c e m amt f ∈ S.effs a →
+      CAgree (eachCells b.slot c e m amt) s s') :
+    cell (S.post a b s) x = cell (S.post a b s') x := by
   cases x with
   | ex e k =>
     have he : s.ex e k = s'.ex e k := CVal.ex.inj h
     simp only [cell, post, he]
   | col c k =>
     have hc : s.col c k = s'.col c k := CVal.col.inj h
-    have hw : ∀ i x, S.wcol (S.params a) b s i c k x = S.wcol (S.params a) b s' i c k x := by
-      intro i x
-      cases x <;> simp only [wcol]
-      rename_i c' p arms
+    simp only [cell, post, hc]
+    congr 2
+    refine lastW_congr _ 0 fun i x hi => ?_
+    cases x with
+    | each c' e m amt f =>
+      by_cases hh : c' = c
+      · subst hh
+        exact (S.wcol_each_agree (hx c' k e m amt f rfl (List.mem_iff_getElem?.2 ⟨_, hi⟩))).1
+      · simp only [wcol, hh, ↓reduceIte]
+    | trans c' p arms =>
+      simp only [wcol]
       by_cases hh : c' = c ∧ pent (S.params a) p = some (S.cent c) ∧ b.slot p = k
       · rw [ite_eq_left hh, ite_eq_left hh, hh.2.2, hc]
       · rw [ite_eq_right hh, ite_eq_right hh]
-    simp only [cell, post, hc, hw]
+    | _ => simp only [wcol]
   | own o k =>
     have ho : s.own o k = s'.own o k := CVal.own.inj h
     simp only [cell, post, ho]
   | now =>
     have hn : s.now = s'.now := CVal.now.inj h
-    have hw : ∀ x : Eff C O, wnow s x = wnow s' x := fun x => by cases x <;> simp only [wnow, hn]
+    have hw : ∀ x : Eff E C O, wnow s x = wnow s' x := fun x => by cases x <;> simp only [wnow, hn]
     simp only [cell, post, hn, hw]
-
-theorem post_cagree (a : A) (b : Binding) {X : Cell E C O → Prop} {s s' : St E C O}
-    (h : CAgree X s s') : CAgree X (S.post a b s) (S.post a b s') :=
-  fun x hx => S.post_cell a b (h x hx)
 
 /-- The cells a role reads at slot `k` (`step_cells`): a role that binds a present row reads
 its slot's existence, `New` every slot of the existence up to its own, `Earlier` none. -/
@@ -253,8 +307,9 @@ def roleCells (q : Param E) (k : Nat) : Cell E C O → Prop := fun x =>
   | _ => x = .ex q.entity k
 
 /-- The cells an effect reads at the slots `sl`: a transition its own cell, a tick the clock. -/
-def effCells (sl : Nat → Nat) : Eff C O → Cell E C O → Prop
+def effCells (sl : Nat → Nat) : Eff E C O → Cell E C O → Prop
   | .trans c p _, x => x = .col c (sl p)
+  | .each c e m amt _, x => eachCells sl c e m amt x
   | .tick, x => x = .now
   | _, _ => False
 
@@ -305,7 +360,12 @@ theorem wmap_agree {a : A} {b : Binding} {s s' : St E C O}
     congr 1
     apply lastW_congr
     intro i x hx
+    by_cases he : ∃ c' e m amt f, x = .each c' e m amt f
+    · obtain ⟨c', e, m, amt, f, rfl⟩ := he
+      exact (S.wcol_each_agree (h.mono fun y hy =>
+        Or.inr (Or.inr ⟨_, List.mem_iff_getElem?.2 ⟨_, hx⟩, hy⟩))).1
     cases x <;> simp only [wcol]
+    case each => exact absurd ⟨_, _, _, _, _, rfl⟩ he
     rename_i c' p arms
     by_cases hh : c' = c ∧ pent (S.params a) p = some (S.cent c) ∧ b.slot p = k
     · rw [ite_eq_left hh, ite_eq_left hh]
@@ -326,7 +386,7 @@ theorem wmap_agree {a : A} {b : Binding} {s s' : St E C O}
 /-- **`Bound.local`**: `SymCert.Local` of the group `(a, sl)`. On two states that agree on
 `stepCells a sl`, a step of `a` at the slots `sl`, with any choice, is enabled on both or on
 neither, and writes the same values to the same cells (`wmap`, `post_wmap`). -/
-theorem Bound.local {a : A} {sl : Nat → Nat} {s s' : St E C O}
+theorem Bound.local (hb : S.Built) {a : A} {sl : Nat → Nat} {s s' : St E C O}
     (h : CAgree (S.stepCells a sl) s s') (ch : Nat → Option Nat) :
     (S.lts.step s (a, ⟨sl, ch⟩) (S.post a ⟨sl, ch⟩ s) ↔
       S.lts.step s' (a, ⟨sl, ch⟩) (S.post a ⟨sl, ch⟩ s')) ∧
@@ -336,10 +396,18 @@ theorem Bound.local {a : A} {sl : Nat → Nat} {s s' : St E C O}
     unfold BindOk
     refine forall_congr' fun p => forall_congr' fun q => imp_congr_right fun hq =>
       and_congr_right fun _ => roleOk_agree (h.mono fun x hx => Or.inl ⟨p, q, hq, hx⟩)
-  have hpicks : PicksOk (S.effs a) s ⟨sl, ch⟩ ↔ PicksOk (S.effs a) s' ⟨sl, ch⟩ := by
+  have hpicks : S.PicksOk (S.effs a) s ⟨sl, ch⟩ ↔ S.PicksOk (S.effs a) s' ⟨sl, ch⟩ := by
     unfold PicksOk
     refine forall_congr' fun i => forall_congr' fun x => imp_congr_right fun hx => ?_
+    by_cases he : ∃ c' e m amt f, x = .each c' e m amt f
+    · obtain ⟨c', e, m, amt, f, rfl⟩ := he
+      have hq := fun k => S.wcol_each_agree (ps := S.params a) (b := ⟨sl, ch⟩) (i := i) (c := c')
+        (k := k) (f := f) (h.mono fun y hy =>
+          Or.inr (Or.inr ⟨_, List.mem_iff_getElem?.2 ⟨_, hx⟩, hy⟩))
+      simp only [pickOk]
+      exact forall_congr' fun k => by rw [(hq k).2.1, (hq k).2.2.1, (hq k).2.2.2]
     cases x <;> simp only [pickOk]
+    case each => exact absurd ⟨_, _, _, _, _, rfl⟩ he
     rename_i c p arms
     have hmem : Eff.trans c p arms ∈ S.effs a := List.mem_iff_getElem?.2 ⟨_, hx⟩
     rw [h.col (c := c) (k := sl p) (Or.inr (Or.inr ⟨_, hmem, by simp only [effCells]⟩))]
@@ -347,7 +415,14 @@ theorem Bound.local {a : A} {sl : Nat → Nat} {s s' : St E C O}
       S.eval s' (S.post a ⟨sl, ch⟩ s') sl [] φ := by
     intro φ hφ
     have hs : CAgree (predCells sl φ) s s' := h.mono fun x hx => Or.inr (Or.inl ⟨φ, hφ, hx⟩)
-    exact Pred.eval_agree S sl φ [] hs (S.post_cagree a ⟨sl, ch⟩ hs)
+    cases hn : predNext φ with
+    | false =>
+      rw [S.eval_succ (t' := s) φ [] hn, S.eval_succ (s := s') (t' := s') φ [] hn]
+      exact Pred.eval_agree S sl φ [] hs hs
+    | true =>
+      refine Pred.eval_agree S sl φ [] hs fun x hx => S.post_cell a ⟨sl, ch⟩ (hs x hx) ?_
+      rintro c k e m amt f rfl hm
+      exact absurd (predCells_rd φ hx) (hb.each_next a φ c e m amt f hφ hn hm)
   simp only [lts, and_true]
   rw [hbind, hpicks]
   refine and_congr_right fun _ => and_congr_right fun _ => ?_

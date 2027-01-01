@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
-    Action, ArithOp, At, Birth, CmpOp, Domain, Effect, EntId, Guard, Numbers, ParamRole, Pred, Rhs,
-    Start, Term, Value, VarId, VarKind,
+    Action, ArithOp, At, Birth, CmpOp, Domain, Each, EachTo, Effect, EntId, Guard, Numbers,
+    ParamRole, Pred, Rhs, Start, SumRow, Term, Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -121,6 +121,9 @@ struct Scope<'s> {
     params: &'s [EntId],
     /// The entity of each bound row, outermost first.
     bound: Vec<EntId>,
+    /// `.each()`: the outermost bound row is the row `x` a successor function ranges
+    /// over, and not `b0`.
+    at_x: bool,
 }
 
 pub(super) fn nil(e: EntId) -> Expr {
@@ -386,6 +389,7 @@ impl<'a> Enc<'a> {
             frame,
             params: &[],
             bound: f.binders.clone(),
+            at_x: false,
         };
         let mut body = self.pred(&f.body, &scope)?;
         for (i, e) in f.binders.iter().enumerate().rev() {
@@ -420,6 +424,7 @@ impl<'a> Enc<'a> {
                 frame,
                 params: &[],
                 bound: f.binders.clone(),
+                at_x: false,
             };
             let body = self.pred(&f.body, &scope)?;
             let mut parts = Vec::new();
@@ -629,6 +634,7 @@ impl<'a> Enc<'a> {
                     }
                 },
                 Effect::Tick => now_next = smt::add(now(Frame::Pre), Expr::int(1)),
+                Effect::Each(e) => self.each(e, &entities, &mut cmds, &mut next),
             }
         }
         if !no_deletes && !deletes_first {
@@ -663,6 +669,7 @@ impl<'a> Enc<'a> {
             frame: Frame::Pre,
             params: &entities,
             bound: Vec::new(),
+            at_x: false,
         };
         // A sum of two columns holds in every Int range, so its equation stands for its cases.
         let in_cases = action.guards.iter().filter(|g| g.reads_bound());
@@ -693,6 +700,108 @@ impl<'a> Enc<'a> {
             commands: cmds,
             loose,
             fresh: fresh_of,
+        }
+    }
+
+    /// `.each()`: what the step gives the rows that match, for any number of them. What
+    /// a row gains from several is some number, `g<var>` of it, no less than it had (no more, for
+    /// a subtraction): a sum over the rows is no term here.
+    fn each(
+        &self,
+        each: &Each,
+        params: &[EntId],
+        cmds: &mut Vec<Command>,
+        next: &mut BTreeMap<VarId, Expr>,
+    ) {
+        let matching = |row: &Expr, at_x: bool| {
+            let scope = Scope {
+                frame: Frame::Pre,
+                params,
+                bound: vec![each.child],
+                at_x,
+            };
+            let present = self.present(each.child, Frame::Pre, row);
+            // A match the encoding lacks could be of any row: the step would then have to leave
+            // the value open, which no match the builder makes needs.
+            match self.pred(&each.matches, &scope) {
+                Ok(p) => and(vec![present, p]),
+                Err(Unsupported(why)) => unreachable!("a match of `.each()`: {why}"),
+            }
+        };
+        let old = |v: VarId| self.func(v, Frame::Pre).apply(vec![self.x(v)]);
+        let value = |v: VarId, to: Value| match self.value(v, to) {
+            Ok(t) => t,
+            Err(Unsupported(why)) => unreachable!("a value `.each()` sets: {why}"),
+        };
+        for set in &each.sets {
+            let from = old(set.var);
+            let to = match &set.to {
+                EachTo::Lit(v) => value(set.var, *v),
+                EachTo::Arms(arms) => arms.iter().fold(from.clone(), |other, arm| {
+                    smt::ite(
+                        eq(from.clone(), value(set.var, arm.from)),
+                        value(set.var, arm.to),
+                        other,
+                    )
+                }),
+            };
+            let mut all = matching(&self.x(set.var), true);
+            if planted("prove_each_rows") {
+                all = not(all);
+            }
+            next.insert(set.var, smt::ite(all, to, from));
+        }
+        for sum in &each.sums {
+            let of = self.owner(sum.var).expect("a row var has an entity");
+            let declare = |name: &str, ret: Sort| Fun {
+                name: format!("{name}{}", sum.var.index()),
+                args: vec![Sort::Ent(of)],
+                ret,
+            };
+            let (gains, witness) = (declare("g", Sort::Int), declare("w", Sort::Ent(each.child)));
+            // The row a sum goes to is `row`, or any that a matching child names. It holds what it
+            // did, or some child, its witness, matches: a function in place of "some row" under
+            // the definition of the successor, where z3 would have to look for one at each read.
+            let fact = |row: &Expr, named: &dyn Fn(&Expr) -> Option<Expr>| {
+                let (from, to) = (
+                    self.func(sum.var, Frame::Pre).apply(vec![row.clone()]),
+                    gains.apply(vec![row.clone()]),
+                );
+                let (less, more) = match sum.minus ^ planted("prove_each_sum") {
+                    true => (to.clone(), from.clone()),
+                    false => (from.clone(), to.clone()),
+                };
+                let child = bound(0, each.child);
+                let all = std::iter::once(matching(&child, false))
+                    .chain(named(&child))
+                    .collect();
+                let some = smt::let_in(vec![(child, witness.apply(vec![row.clone()]))], and(all));
+                and(vec![
+                    self.in_domain(sum.var, &to),
+                    smt::rel(Rel::Le, less, more),
+                    or(vec![eq(to, from), some]),
+                ])
+            };
+            let x = self.x(sum.var);
+            let to = gains.apply(vec![x.clone()]);
+            let (fact, to) = match sum.of {
+                SumRow::Param(p) => {
+                    let row = param(usize::from(p), params[usize::from(p)]);
+                    let fact = fact(&row, &|_| None);
+                    (fact, smt::ite(eq(x, row), to, old(sum.var)))
+                }
+                SumRow::Key(key) => {
+                    let named =
+                        |child: &Expr| Some(eq(self.read(key, Frame::Pre, child), x.clone()));
+                    (smt::forall(vec![x.clone()], fact(&x, &named)), to)
+                }
+            };
+            cmds.extend([
+                Command::DeclareFun(gains),
+                Command::DeclareFun(witness),
+                Command::Assert(fact),
+            ]);
+            next.insert(sum.var, to);
         }
     }
 
@@ -773,6 +882,7 @@ impl<'a> Enc<'a> {
                     frame: scope.frame,
                     params: scope.params,
                     bound: scope.bound.clone(),
+                    at_x: scope.at_x,
                 };
                 inner.bound.push(*entity);
                 let body = self.pred(body, &inner)?;
@@ -821,6 +931,7 @@ impl<'a> Enc<'a> {
             frame: scope.frame,
             params: scope.params,
             bound: scope.bound.clone(),
+            at_x: scope.at_x,
         };
         inner.bound.push(entity);
         let body = self.pred(body, &inner)?;
@@ -847,6 +958,9 @@ impl<'a> Enc<'a> {
             At::Next(p) => (usize::from(p), scope.params[usize::from(p)], Frame::Post),
             At::Bound(b) => {
                 let e = scope.bound[usize::from(b)];
+                if scope.at_x && b == 0 {
+                    return (Expr::sym("x", Sort::Ent(e)), e, scope.frame);
+                }
                 return (bound(usize::from(b), e), e, scope.frame);
             }
         };
@@ -1126,6 +1240,7 @@ mod tests {
             frame: Frame::Pre,
             params: &[],
             bound: inv.binders.clone(),
+            at_x: false,
         };
         let al = |k| enc.at_least(*entity, body, k, &scope).unwrap().to_string();
         let count = |op| {

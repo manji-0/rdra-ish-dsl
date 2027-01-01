@@ -390,9 +390,11 @@ fn restrict_to_stops_at_a_restriction_fault() {
 #[test]
 fn a_planted_action_fails_the_syntax_field_it_breaks() {
     use crate::lifecycle::build::syntax::SyntaxClause;
-    use crate::lifecycle::types::{At, ParamRole, Term};
+    use crate::lifecycle::types::{At, CmpOp, ParamRole, Term};
     let mut fired: BTreeSet<SyntaxClause> = BTreeSet::new();
-    for (_, ts) in systems().into_iter().take(60) {
+    let each = |ts: &TransitionSystem| ts.actions.iter().any(|a| a.each().is_some());
+    let read = (systems().into_iter().enumerate()).filter(|(n, (_, ts))| *n < 60 || each(ts));
+    for (_, (_, ts)) in read {
         for i in 0..ts.actions.len() {
             let mut plant = |want: SyntaxClause, change: &dyn Fn(&mut TransitionSystem) -> bool| {
                 let mut t = ts.clone();
@@ -455,9 +457,26 @@ fn a_planted_action_fails_the_syntax_field_it_breaks() {
                 a.guards.retain(|g| !matches!(&g.pred, Pred::Cmp(Term::Slot { at: At::Param(q), .. }, ..) if *q == p));
                 a.guards.len() < before
             });
+            // A guard on the successor's value of a column each matching row sets.
+            plant(SyntaxClause::EachNext, &|t| {
+                let a = &mut t.actions[i];
+                let Some(var) = a.each().and_then(|e| e.writes().next()) else {
+                    return false;
+                };
+                let slot = Term::Slot {
+                    var,
+                    at: At::Next(0),
+                };
+                let g = a.guards.first().cloned();
+                let Some(mut g) = g else { return false };
+                g.pred = Pred::Cmp(slot.clone(), CmpOp::Eq, slot);
+                a.guards.push(g);
+                true
+            });
         }
     }
     let all = [
+        SyntaxClause::EachNext,
         SyntaxClause::GuardWf,
         SyntaxClause::EffectWf,
         SyntaxClause::NewCreate,

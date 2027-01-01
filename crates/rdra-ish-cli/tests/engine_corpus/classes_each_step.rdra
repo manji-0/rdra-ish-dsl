@@ -1,0 +1,61 @@
+// trap: a step of `.each()` beside a sub-lifecycle the run reduces. A start runs the job and every
+// idle task of it once its gate is open, and how the gate opens is no state of a check, so the
+// cone is explored over classes of it. The step keeps its place in the classes: a start
+// makes its idle tasks busy, and one held back stays, with no way out. Every waiting job runs when each step of the way is fair,
+// the start included, and else may wait while a task is held back and given back for ever.
+// expect MultiForbidden_Task_0: native=counterexample tlc=counterexample z3=refuted
+// expect AfterAssert_Start_0: native=ok tlc=ok
+// expect Deadlock_Task_status_kept: native=counterexample tlc=counterexample
+// expect Runs: native=ok tlc=ok
+// expect RunsUnfair: native=counterexample tlc=counterexample
+entity Key "K" {
+  id: Int @pk
+  status: Enum(locked, unlocked) @default(locked)
+}
+entity Gate "G" {
+  id: Int @pk
+  status: Enum(shut, half, open) @default(shut)
+}
+entity Job "J" {
+  id: Int @pk
+  status: Enum(waiting, running) @default(waiting)
+}
+entity Task "T" {
+  id: Int @pk
+  status: Enum(idle, kept, busy) @default(idle)
+}
+relate(Gate, Key, N:1)
+relate(Job, Gate, N:1)
+relate(Task, Job, N:1)
+usecase Unlock "unlock"
+usecase Crack "crack"
+usecase Swing "swing"
+usecase Submit "submit"
+usecase Plan "plan"
+usecase Keep "keep"
+usecase Back "back"
+usecase Start "start"
+transitions(Unlock, Key.status, locked -> unlocked)
+transitions(Crack, Gate.status, shut -> half)
+transitions(Swing, Gate.status, half -> open)
+condition KeyOpen "key open"
+holds(KeyOpen, Key.status == unlocked)
+applies_to(KeyOpen, Swing)
+creates(Submit, Job)
+creates(Plan, Task)
+condition JobWaits "waiting"
+holds(JobWaits, Job.status == waiting)
+applies_to(JobWaits, Plan)
+transitions(Keep, Task.status, idle -> kept)
+transitions(Back, Task.status, kept -> idle)
+applies_to(JobWaits, Back)
+transitions(Start, Job.status, waiting -> running)
+transitions(Start, Task.status, idle -> busy)
+updates(Start, Task).each(Job)
+condition GateOpen "gate open"
+holds(GateOpen, Gate.status == open)
+applies_to(GateOpen, Start)
+forbidden(Task, Job, Task.status == kept, Job.status == running).along(Task, Job)
+after(Start).assert(Task.status == busy)
+property Runs leads_to(Job.status == waiting, Job.status == running).fair(Unlock, Crack, Swing, Start)
+property RunsUnfair leads_to(Job.status == waiting, Job.status == running).fair(Unlock, Crack, Swing)

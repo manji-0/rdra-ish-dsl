@@ -293,7 +293,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `index`, `unique` | `.where(...)`, once |
 | `no_overlap` | `.by(...)`, `.where(...)`, each once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
-| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite`. `.many()` on a use case's `creates`: one call creates [several rows](#several-rows-in-one-call-many) |
+| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite`. `.many()` on a use case's `creates`: one call creates [several rows](#several-rows-in-one-call-many). `.each(Parent)` on a use case's `updates`, once: one call changes [every matching row](#every-matching-row-in-one-call-each) of a parent |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
 | every other predicate | none |
 
@@ -1374,6 +1374,49 @@ chooses(PlaceOrder, OrderLine.quantity)
   A set the checks take as unique, such as one with a number `chooses` gives, is left to the
   store: its unique constraint refuses the second row, and the whole call rolls back.
 - `.many()` takes no argument: with one it is `ManyRequiresNoArguments`.
+
+#### Every matching row in one call: `.each`
+
+An `updates` changes one row per call. `.each(Parent)` after it says the call changes every row of the entity
+that belongs to the parent's row:
+
+```rdra
+relate(OrderLine, Order, N:1)
+transitions(CancelOrder, Order.status, open -> cancelled)
+transitions(CancelOrder, OrderLine.status, held -> released)
+updates(CancelOrder, OrderLine).each(Order)
+```
+
+No state lies between two of the lines, so "no line of a cancelled order is held" holds. Without `.each` a call
+releases one line, and the rule fails at two.
+
+- **Which rows.** A line that holds a `from` value of its `transitions` is changed. A line in another state, such as a
+  shipped one, is left as it is. With `sets` alone every line of the order is changed. An order without a line to
+  change is cancelled too.
+- **Conditions.** A condition that reads the line is asked of each line the call would change, and one line that
+  fails it refuses the whole call. It does not choose the lines: to leave some alone, give them a state of their own.
+- **Sums.** An amount of each line can be added to a column of the parent, or of another row the line has a key to:
+  `updates(Post, Account)` with `sets(Post, Account.balance == Account.balance + Line.amount)` adds to each account
+  the amounts of all its lines. The call is refused where a result is below 0.
+- **`after(CancelOrder).assert(...)`** reads the lines the call changed.
+- **`.fair(CancelOrder)`** is fairness of the call on each order, whatever its lines do.
+
+The use case writes the parent's row too, one that is there before the call, in the same transaction. What the
+checks can not read as one such step is the error `UnsupportedEach`, which gives the reason:
+
+- a value the call chooses for each line (`chooses`, or two `transitions` from one state), and a
+  `transitions(..).when(..)` on the line;
+- a value copied to the line, and an amount worked out from several columns or a number: give the line a column that
+  holds it;
+- a transition of a row the line names, such as its product, and links of the line;
+- `deletes` of the line, `.many()` in the same use case, or a second entity with `.each`.
+
+At one row per entity there is no second line, so check such a rule at two or more. `verify` proves a rule on the
+lines and their parent for any number of rows where it can. A rule on a total of theirs is searched up to
+`--instance-count`, and its proof may stay open.
+
+`codegen` writes no function for such a use case yet. The header of the file names it, and the service implements the
+call itself ([Known limitations](./codegen.md#known-limitations)).
 
 #### Choosing a value again: `chooses`
 

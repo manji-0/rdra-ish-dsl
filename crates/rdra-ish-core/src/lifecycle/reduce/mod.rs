@@ -1169,7 +1169,7 @@ impl TransitionSystem {
             .filter(|a| {
                 a.steps.iter().all(|step| {
                     split.t_actions.contains(&step.act)
-                        && reads_ok(self, &step.binders, &[&step.post])
+                        && reads_ok(self, &step.binders, &[&step.post, &step.of])
                 })
             })
             .collect();

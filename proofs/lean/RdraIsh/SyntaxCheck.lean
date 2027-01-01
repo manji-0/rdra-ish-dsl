@@ -60,7 +60,7 @@ def Pred.raw (fE : E → Nat) (fC : C → Nat) (fO : O → Nat) : Pred E C O →
   | .any e p => .any (fE e) (Pred.raw fE fC fO p)
   | .count e p op m => .count (fE e) (Pred.raw fE fC fO p) op.raw m
 
-def Eff.raw (fC : C → Nat) (fO : O → Nat) : Eff C O → REff
+def Eff.raw (fE : E → Nat) (fC : C → Nat) (fO : O → Nat) : Eff E C O → REff
   | .create p => .create p
   | .delete p => .delete p
   | .setCol c p v => .setCol (fC c) p v
@@ -70,6 +70,7 @@ def Eff.raw (fC : C → Nat) (fO : O → Nat) : Eff C O → REff
   | .chooseCol c p vs => .chooseCol (fC c) p vs
   | .chooseOwn o p vs => .chooseOwn (fO o) p vs
   | .trans c p arms => .trans (fC c) p arms
+  | .each c e m amt _ => .each (fC c) (fE e) (m.raw fE fC fO) (fC amt)
   | .tick => .tick
 
 def roleRaw : Role → RRole
@@ -105,7 +106,7 @@ structure Fits (d : Data) (S : Sys K E C O A) (fK : K → Nat) (fE : E → Nat) 
   ostart : ∀ o, (S.ostart o).raw = d.ostartOf (fO o)
   params : ∀ a, (S.params a).map (paramRaw fE) = d.paramsOf (fA a)
   guards : ∀ a, (S.guards a).map (Pred.raw fE fC fO) = d.guardsOf (fA a)
-  effs : ∀ a, (S.effs a).map (Eff.raw fC fO) = d.effsOf (fA a)
+  effs : ∀ a, (S.effs a).map (Eff.raw fE fC fO) = d.effsOf (fA a)
 
 /-! ## Lemmas on the renaming -/
 
@@ -134,8 +135,8 @@ theorem refEnt_raw (fE : E → Nat) (ps : List (Param E)) (ctx : List E) (r : Re
     Data.refEnt (ps.map (paramRaw fE)) (ctx.map fE) r.raw = (refEnt ps ctx r).map fE := by
   cases r <;> simp only [Ref.raw, Data.refEnt, refEnt, pent_raw, List.getElem?_map]
 
-theorem mem_raw_eff {fC : C → Nat} {fO : O → Nat} {xs : List (Eff C O)} {y : REff}
-    (h : y ∈ xs.map (Eff.raw fC fO)) : ∃ x ∈ xs, x.raw fC fO = y := List.mem_map.1 h
+theorem mem_raw_eff {fE : E → Nat} {fC : C → Nat} {fO : O → Nat} {xs : List (Eff E C O)} {y : REff}
+    (h : y ∈ xs.map (Eff.raw fE fC fO)) : ∃ x ∈ xs, x.raw fE fC fO = y := List.mem_map.1 h
 
 namespace Fits
 
@@ -195,14 +196,19 @@ theorem pwf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) :
     simp only [Pred.raw, Data.pwf] at h
     exact F.pwf_of ps (e :: ctx) p h
 
-theorem ewf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) (x : Eff C O)
-    (h : d.ewf (ps.map (paramRaw fE)) (x.raw fC fO) = true) : S.ewf ps x := by
+theorem ewf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) (x : Eff E C O)
+    (h : d.ewf (ps.map (paramRaw fE)) (x.raw fE fC fO) = true) : S.ewf ps x := by
+  by_cases he : ∃ c e m amt f, x = .each c e m amt f
+  · obtain ⟨c, e, m, amt, f, rfl⟩ := he
+    simp only [Eff.raw, Data.ewf, Bool.and_eq_true, beq_iff_eq, ← F.cent] at h
+    exact ⟨F.pwf_of ps [S.cent c, e] m h.1, F.inj_e _ _ h.2⟩
   cases x <;> simp only [Eff.raw, Data.ewf, beq_iff_eq, pent_raw, ← F.cent, ← F.child,
     Option.isSome_map, Option.isSome_iff_ne_none] at h
   all_goals first
     | exact map_some_inj F.inj_e h
     | exact h
     | trivial
+    | exact absurd ⟨_, _, _, _, _, rfl⟩ he
 
 /-- The action of `a` is in range when it has a guard, an effect or a parameter. -/
 theorem wf_of (F : Fits d S fK fE fC fO fA) (hg : d.checkWfGuards = true)
@@ -214,7 +220,7 @@ theorem wf_of (F : Fits d S fK fE fC fO fA) (hg : d.checkWfGuards = true)
     rw [← F.params a] at this
     exact F.pwf_of (S.params a) [] φ this
   effs a x hx := by
-    have hm : x.raw fC fO ∈ d.effsOf (fA a) := F.effs a ▸ List.mem_map.2 ⟨x, hx, rfl⟩
+    have hm : x.raw fE fC fO ∈ d.effsOf (fA a) := F.effs a ▸ List.mem_map.2 ⟨x, hx, rfl⟩
     have := List.all_eq_true.1 (List.all_eq_true.1 he (fA a)
       (List.mem_range.2 (lt_of_mem_getD hm))) _ hm
     rw [← F.params a] at this
@@ -242,8 +248,66 @@ theorem isMark_raw {φ : Pred E C O} {e p : Nat}
     | _ => cases op <;> cases y <;> simp [Pred.raw, Term.raw, Data.isMark] at h
   | _ => simp [Pred.raw, Data.isMark] at h
 
+theorem termNext_raw (x : Term E C O) : Data.termNext (x.raw fE fC fO) = termNext x := by
+  cases x with
+  | col _ r => cases r <;> rfl
+  | own _ r => cases r <;> rfl
+  | index _ r => cases r <;> rfl
+  | _ => rfl
+
+theorem predNext_raw : ∀ φ : Pred E C O, Data.predNext (φ.raw fE fC fO) = predNext φ
+  | .tt => rfl
+  | .ff => rfl
+  | .cmp x _ y => by simp only [Pred.raw, Data.predNext, predNext, termNext_raw]
+  | .inn x ys => by
+    simp only [Pred.raw, Data.predNext, predNext, termNext_raw, List.any_map]
+    congr 1
+    exact any_congr_mem fun y _ => termNext_raw y
+  | .calc _ xs => by
+    simp only [Pred.raw, Data.predNext, predNext, List.any_map]
+    exact any_congr_mem fun y _ => termNext_raw y
+  | .not p => predNext_raw p
+  | .and p q => by simp only [Pred.raw, Data.predNext, predNext, predNext_raw p, predNext_raw q]
+  | .or p q => by simp only [Pred.raw, Data.predNext, predNext, predNext_raw p, predNext_raw q]
+  | .all _ p => predNext_raw p
+  | .any _ p => predNext_raw p
+  | .count _ p _ _ => predNext_raw p
+
+theorem termCol_raw {c : C} {x : Term E C O} (h : Var.col c ∈ termRd x) :
+    Data.termCol (fC c) (x.raw fE fC fO) = true := by
+  cases x <;> simp_all [termRd, Term.raw, Data.termCol]
+
+theorem predCol_raw {c : C} : ∀ φ : Pred E C O, Var.col c ∈ predRd φ →
+    Data.predCol (fC c) (φ.raw fE fC fO) = true
+  | .tt, h => by simp [predRd] at h
+  | .ff, h => by simp [predRd] at h
+  | .cmp x _ y, h => by
+    simp only [Pred.raw, Data.predCol, Bool.or_eq_true]
+    rcases List.mem_append.1 h with h | h
+    · exact .inl (termCol_raw h)
+    · exact .inr (termCol_raw h)
+  | .inn x ys, h => by
+    simp only [Pred.raw, Data.predCol, Bool.or_eq_true]
+    rcases List.mem_append.1 h with h | h
+    · exact .inl (termCol_raw h)
+    · obtain ⟨y, hy, h⟩ := List.mem_flatMap.1 h
+      exact .inr (List.any_eq_true.2 ⟨_, List.mem_map.2 ⟨y, hy, rfl⟩, termCol_raw h⟩)
+  | .calc _ xs, h => by
+    obtain ⟨y, hy, h⟩ := List.mem_flatMap.1 h
+    exact List.any_eq_true.2 ⟨_, List.mem_map.2 ⟨y, hy, rfl⟩, termCol_raw h⟩
+  | .not p, h => predCol_raw p h
+  | .and p q, h => by
+    simp only [Pred.raw, Data.predCol, Bool.or_eq_true]
+    exact (List.mem_append.1 h).imp (predCol_raw p) (predCol_raw q)
+  | .or p q, h => by
+    simp only [Pred.raw, Data.predCol, Bool.or_eq_true]
+    exact (List.mem_append.1 h).imp (predCol_raw p) (predCol_raw q)
+  | .all _ p, h => predCol_raw p (by simpa [predRd] using h)
+  | .any _ p, h => predCol_raw p (by simpa [predRd] using h)
+  | .count _ p _ _, h => predCol_raw p (by simpa [predRd] using h)
+
 theorem built_of (F : Fits d S fK fE fC fO fA) (hn : d.checkNewCreate = true)
-    (hm : d.checkEarlierMark = true) : S.Built where
+    (hm : d.checkEarlierMark = true) (hx : d.checkEachNext = true) : S.Built where
   new_create a p q hq hr := by
     have hq' : (d.paramsOf (fA a))[p]? = some (fE q.entity, RRole.new) := by
       rw [← F.params a, getElem_raw, hq]; simp [paramRaw, hr, roleRaw]
@@ -275,14 +339,22 @@ theorem built_of (F : Fits d S fK fE fC fO fA) (hn : d.checkNewCreate = true)
     obtain ⟨m, k, rfl, h1, h2⟩ := isMark_raw hk
     refine ⟨m, k, hφ, F.inj_e _ _ (by rw [F.cent, h1]), ?_⟩
     rw [F.cbase]; exact h2
+  each_next a φ c e m amt f hφ hnx hef hrd := by
+    have he : REff.each (fC c) (fE e) (m.raw fE fC fO) (fC amt) ∈ d.effsOf (fA a) :=
+      F.effs a ▸ List.mem_map.2 ⟨_, hef, rfl⟩
+    have hg : φ.raw fE fC fO ∈ d.guardsOf (fA a) := F.guards a ▸ List.mem_map.2 ⟨φ, hφ, rfl⟩
+    have := List.all_eq_true.1 (List.all_eq_true.1 hx (fA a)
+      (List.mem_range.2 (lt_of_mem_getD he))) _ he
+    have := List.all_eq_true.1 this _ hg
+    simp [predNext_raw, hnx, predCol_raw φ hrd] at this
 
 /-- **The check is sound**: a system that fits a certificate `check` accepts meets `WF`
 and `Built`. -/
 theorem check_sound (F : Fits d S fK fE fC fO fA) (h : d.check = true) :
     S.WF ∧ S.Built := by
   simp only [Data.check, Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨-, -⟩, hg⟩, he⟩, hn⟩, hm⟩ := h
-  exact ⟨F.wf_of hg he, F.built_of hn hm⟩
+  obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hg⟩, he⟩, hn⟩, hm⟩, hx⟩ := h
+  exact ⟨F.wf_of hg he, F.built_of hn hm hx⟩
 
 /-- So `local_` holds of the system's action model: the read and write sets computed from
 the syntax bound what its guards and effects look at (Theorem A8's `Local`). -/
@@ -328,7 +400,7 @@ def cookPred : RPred → Pred Nat Nat Nat
   | .any e p => .any e (cookPred p)
   | .count e p op m => .count e (cookPred p) (cookOp op) m
 
-def cookEff : REff → Eff Nat Nat
+def cookEff : REff → Eff Nat Nat Nat
   | .create p => .create p
   | .delete p => .delete p
   | .setCol c p v => .setCol c p v
@@ -338,6 +410,7 @@ def cookEff : REff → Eff Nat Nat
   | .chooseCol c p vs => .chooseCol c p vs
   | .chooseOwn o p vs => .chooseOwn o p vs
   | .trans c p arms => .trans c p arms
+  | .each c e m amt => .each c e (cookPred m) amt (fun _ _ => none)
   | .tick => .tick
 
 def cookRole : RRole → Role
@@ -402,7 +475,10 @@ theorem raw_cookPred : ∀ φ : RPred, (cookPred φ).raw id id id = φ
   | .any e p => by simp only [cookPred, Pred.raw, raw_cookPred p]; rfl
   | .count e p op m => by simp only [cookPred, Pred.raw, raw_cookPred p, raw_cookOp]; rfl
 
-theorem raw_cookEff (x : REff) : (cookEff x).raw id id = x := by cases x <;> rfl
+theorem raw_cookEff (x : REff) : (cookEff x).raw id id id = x := by
+  cases x with
+  | each c e m amt => simp only [cookEff, Eff.raw, raw_cookPred, id]
+  | _ => rfl
 
 theorem raw_cookStart (x : RStart) : (cookStart x).raw = x := by cases x <;> rfl
 

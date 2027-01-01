@@ -29,7 +29,7 @@ Two conditions on the syntax are structures:
   of its own entity, every parameter named exists).
 - `Built`: what the builder gives. A `New` parameter is created by its action
   (`build/actions.rs`); an `Earlier` parameter carries a run-mark conjunct `mark = k` whose
-  base is not `k` (`run_marks`). The `Earlier { step: 0 }` parameters of the extended
+  base is not `k` (`run_marks`); a guard on the successor reads no column an `each` writes. The `Earlier { step: 0 }` parameters of the extended
   sub-lifecycle (`reduce/extended.rs`) do not satisfy the second.
 
 Simplifications against `each_successor`: the effects are read in list order (the code
@@ -97,8 +97,14 @@ inductive Pred (E C O : Type) where
   | count (e : E) (p : Pred E C O) (op : Op) (m : Nat)
 
 /-- An effect (`Effect`), on the row of parameter `p`. `copyCol c p q` writes a data column
-from the slot of `q` and `setOwnLit` an owner from a literal. -/
-inductive Eff (C O : Type) where
+from the slot of `q` and `setOwnLit` an owner from a literal.
+
+`each c e m amt f` is one column of a step on every matching row (`Effect::Each`). A present row
+`j` of `e` adds to the row `k` of `c`'s entity when `m` holds of the two (`k` the quantifier's slot
+0, `j` its slot 1), and a row that some row adds to takes `f old xs`, `xs` what those rows
+hold in `amt`. A column each matching row sets has `m` say that `j` is `k`; an amount added to the
+row that `j` names has it say that `j`'s key is `k`. The step does not run where `f` is `none`. -/
+inductive Eff (E C O : Type) where
   | create (p : Nat)
   | delete (p : Nat)
   | setCol (c : C) (p : Nat) (v : Nat)
@@ -108,7 +114,69 @@ inductive Eff (C O : Type) where
   | chooseCol (c : C) (p : Nat) (vs : List Nat)
   | chooseOwn (o : O) (p : Nat) (vs : List (Option Nat))
   | trans (c : C) (p : Nat) (arms : List (Nat × Nat))
+  | each (c : C) (e : E) (m : Pred E C O) (amt : C) (f : Nat → List Nat → Option Nat)
   | tick
+
+/-- A variable of the slot model: an entity's existence, a data column, an owner, the
+clock. -/
+inductive Var (E C O : Type) where
+  | ex (e : E)
+  | col (c : C)
+  | own (o : O)
+  | now
+  deriving DecidableEq
+
+variable {K E C O A : Type}
+
+/-! ## What a predicate reads -/
+
+/-- `term_reads`: the variable a term reads, at a parameter, in the successor or at a
+quantifier's slot alike, and the clock. -/
+def termRd : Term E C O → List (Var E C O)
+  | .col c _ => [.col c]
+  | .own o _ => [.own o]
+  | .now => [.now]
+  | _ => []
+
+/-- `pred_reads`: every term's reads, and the existence of every quantified entity. -/
+def predRd : Pred E C O → List (Var E C O)
+  | .cmp x _ y => termRd x ++ termRd y
+  | .inn x ys => termRd x ++ ys.flatMap termRd
+  | .calc _ xs => xs.flatMap termRd
+  | .not p => predRd p
+  | .and p q => predRd p ++ predRd q
+  | .or p q => predRd p ++ predRd q
+  | .all e p => .ex e :: predRd p
+  | .any e p => .ex e :: predRd p
+  | .count e p _ _ => .ex e :: predRd p
+  | .tt => []
+  | .ff => []
+
+/-- A reference to the successor. -/
+def refNext : Ref → Bool
+  | .next _ => true
+  | _ => false
+
+/-- A term at the successor. -/
+def termNext : Term E C O → Bool
+  | .col _ r => refNext r
+  | .own _ r => refNext r
+  | .index _ r => refNext r
+  | _ => false
+
+/-- `Pred::reads_next`: some term is at the successor. -/
+def predNext : Pred E C O → Bool
+  | .cmp x _ y => termNext x || termNext y
+  | .inn x ys => termNext x || ys.any termNext
+  | .calc _ xs => xs.any termNext
+  | .not p => predNext p
+  | .and p q => predNext p || predNext q
+  | .or p q => predNext p || predNext q
+  | .all _ p => predNext p
+  | .any _ p => predNext p
+  | .count _ p _ _ => predNext p
+  | .tt => false
+  | .ff => false
 
 /-- A cone system at the level of slots. -/
 structure Sys (K E C O A : Type) where
@@ -127,7 +195,7 @@ structure Sys (K E C O A : Type) where
   ostart : O → Start
   params : A → List (Param E)
   guards : A → List (Pred E C O)
-  effs : A → List (Eff C O)
+  effs : A → List (Eff E C O)
 
 /-- A state: an existence, a value per column and per owner for every slot, and the clock. -/
 structure St (E C O : Type) where
@@ -139,8 +207,6 @@ structure St (E C O : Type) where
 theorem St.ext' {E C O : Type} {s t : St E C O} (h1 : s.ex = t.ex) (h2 : s.col = t.col)
     (h3 : s.own = t.own) (h4 : s.now = t.now) : s = t := by
   cases s; cases t; cases h1; cases h2; cases h3; cases h4; rfl
-
-variable {K E C O A : Type}
 
 /-! ## The semantics: terms, predicates, effects, steps -/
 
@@ -192,33 +258,21 @@ def tos (arms : List (Nat × Nat)) (v : Nat) : List Nat :=
   (arms.filter (fun a => decide (a.1 = v))).map Prod.snd
 
 /-- The value of the last effect that writes, from the position `i` on. -/
-def lastW {β : Type} (f : Nat → Eff C O → Option β) : Nat → List (Eff C O) → Option β
+def lastW {β : Type} (f : Nat → Eff E C O → Option β) : Nat → List (Eff E C O) → Option β
   | _, [] => none
   | i, x :: xs => (lastW f (i + 1) xs).or (f i x)
 
 /-- The existence an effect writes at `(e, k)`. -/
 def wex [DecidableEq E] (ps : List (Param E)) (b : Nat → Nat) (e : E) (k : Nat) :
-    Eff C O → Option Ex
+    Eff E C O → Option Ex
   | .create p => if pent ps p = some e ∧ b p = k then some .present else none
   | .delete p => if pent ps p = some e ∧ b p = k then some .deleted else none
   | _ => none
 
 /-- The clock an effect writes. -/
-def wnow (s : St E C O) : Eff C O → Option Nat
+def wnow (s : St E C O) : Eff E C O → Option Nat
   | .tick => some (s.now + 1)
   | _ => none
-
-/-- Whether a choice's pick is one of its values. -/
-def pickOk (s : St E C O) (b : Binding) (i : Nat) : Eff C O → Prop
-  | .chooseCol _ _ vs => ∃ v, b.choice i = some v ∧ v ∈ vs
-  | .chooseOwn _ _ vs => b.choice i ∈ vs
-  | .trans c p arms => (tos arms (s.col c (b.slot p))).isEmpty = false →
-      ∃ v, b.choice i = some v ∧ v ∈ tos arms (s.col c (b.slot p))
-  | _ => True
-
-/-- Every choice picks one of its values. -/
-def PicksOk (xs : List (Eff C O)) (s : St E C O) (b : Binding) : Prop :=
-  ∀ i x, xs[i]? = some x → pickOk s b i x
 
 /-- How a slot's existence holds its rows: the present slots, and the lowest absent one. -/
 def rows : Rows (Nat → Ex) where
@@ -251,12 +305,30 @@ def eval (s t : St E C O) (b : Nat → Nat) : List Nat → Pred E C O → Bool
   | env, .count e p op m => op.ev (some ((List.range (S.n (S.cls e))).countP
       (fun k => isPresent s e k && eval s t b (k :: env) p))) (some m)
 
+/-- The rows of `e` that add to the row `k` under the match `m`. -/
+def eachRows (s : St E C O) (sl : Nat → Nat) (e : E) (m : Pred E C O) (k : Nat) : List Nat :=
+  (List.range (S.n (S.cls e))).filter fun j => isPresent s e j && S.eval s s sl [k, j] m
+
+/-- Whether a choice's pick is one of its values, and each row's new value is one. -/
+def pickOk (s : St E C O) (b : Binding) (i : Nat) : Eff E C O → Prop
+  | .chooseCol _ _ vs => ∃ v, b.choice i = some v ∧ v ∈ vs
+  | .chooseOwn _ _ vs => b.choice i ∈ vs
+  | .trans c p arms => (tos arms (s.col c (b.slot p))).isEmpty = false →
+      ∃ v, b.choice i = some v ∧ v ∈ tos arms (s.col c (b.slot p))
+  | .each c e m amt f => ∀ k, (S.eachRows s b.slot e m k).isEmpty = false →
+      (f (s.col c k) ((S.eachRows s b.slot e m k).map (s.col amt))).isSome = true
+  | _ => True
+
+/-- Every choice picks one of its values. -/
+def PicksOk (xs : List (Eff E C O)) (s : St E C O) (b : Binding) : Prop :=
+  ∀ i x, xs[i]? = some x → S.pickOk s b i x
+
 variable [DecidableEq E] [DecidableEq C] [DecidableEq O]
 
 /-- The column value an effect writes at `(c, k)`. A delete resets the columns `creset`
 names (every column but the run marks) and keeps the owners. -/
 def wcol (ps : List (Param E)) (b : Binding) (s : St E C O) (i : Nat) (c : C) (k : Nat) :
-    Eff C O → Option Nat
+    Eff E C O → Option Nat
   | .delete p =>
       if S.creset c = true ∧ pent ps p = some (S.cent c) ∧ b.slot p = k then some (S.cbase c)
       else none
@@ -270,11 +342,16 @@ def wcol (ps : List (Param E)) (b : Binding) (s : St E C O) (i : Nat) (c : C) (k
       if c' = c ∧ pent ps p = some (S.cent c) ∧ b.slot p = k then
         (if (tos arms (s.col c (b.slot p))).isEmpty then none else b.choice i)
       else none
+  | .each c' e m amt f =>
+      if c' = c then
+        (if (S.eachRows s b.slot e m k).isEmpty then none
+        else f (s.col c k) ((S.eachRows s b.slot e m k).map (s.col amt)))
+      else none
   | _ => none
 
 /-- The owner value an effect writes at `(o, k)`. -/
 def wown (ps : List (Param E)) (b : Binding) (i : Nat) (o : O) (k : Nat) :
-    Eff C O → Option (Option Nat)
+    Eff E C O → Option (Option Nat)
   | .setOwn o' p q =>
       if o' = o ∧ pent ps p = some (S.child o) ∧ b.slot p = k then some (some (b.slot q))
       else none
@@ -318,7 +395,7 @@ def Init (s : St E C O) : Prop :=
 /-- The cone system's step relation, labelled by the action and the binding. -/
 def lts : LTS (St E C O) (A × Binding) where
   init := S.Init
-  step s l t := S.BindOk (S.params l.1) l.2.slot s ∧ PicksOk (S.effs l.1) s l.2 ∧
+  step s l t := S.BindOk (S.params l.1) l.2.slot s ∧ S.PicksOk (S.effs l.1) s l.2 ∧
     (∀ φ ∈ S.guards l.1, S.eval s t l.2.slot [] φ = true) ∧ t = S.post l.1 l.2 s
 
 /-! ## The hypotheses -/
@@ -345,7 +422,7 @@ def pwf (ps : List (Param E)) : List E → Pred E C O → Prop
   | _, .ff => True
 
 /-- An effect writes a column or an owner on a row of its own entity. -/
-def ewf (ps : List (Param E)) : Eff C O → Prop
+def ewf (ps : List (Param E)) : Eff E C O → Prop
   | .create p => pent ps p ≠ none
   | .delete p => pent ps p ≠ none
   | .setCol c p _ => pent ps p = some (S.cent c)
@@ -355,6 +432,7 @@ def ewf (ps : List (Param E)) : Eff C O → Prop
   | .setOwn o p _ => pent ps p = some (S.child o)
   | .setOwnLit o p _ => pent ps p = some (S.child o)
   | .chooseOwn o p _ => pent ps p = some (S.child o)
+  | .each c e m amt _ => S.pwf ps [S.cent c, e] m ∧ S.cent amt = e
   | .tick => True
 
 /-- Well-typedness of every guard and effect. -/
@@ -364,12 +442,16 @@ structure WF : Prop where
 
 /-- What the builder gives: a `New` parameter is created by its
 action (`build/actions.rs`), and an `Earlier` parameter carries the run-mark conjunct
-`mark = k` of `run_marks`, whose base (`none`) is not `k`. -/
+`mark = k` of `run_marks`, whose base (`none`) is not `k`. No guard that reads the successor
+reads a column that a step on every matching row writes (`build/each.rs` refuses one): its value
+there depends on more than the column. -/
 structure Built : Prop where
   new_create : ∀ a p q, (S.params a)[p]? = some q → q.role = .new → Eff.create p ∈ S.effs a
   earlier_mark : ∀ a p q st, (S.params a)[p]? = some q → q.role = .earlier st →
     ∃ m k, Pred.cmp (.col m (.param p)) .eq (.lit k) ∈ S.guards a ∧ S.cent m = q.entity ∧
       S.cbase m ≠ k
+  each_next : ∀ a φ c e m amt f, φ ∈ S.guards a → predNext φ = true →
+    Eff.each c e m amt f ∈ S.effs a → Var.col c ∉ predRd φ
 
 end Sys
 
@@ -379,8 +461,8 @@ section LastW
 
 variable {β : Type}
 
-theorem lastW_congr {f f' : Nat → Eff C O → Option β} :
-    ∀ (xs : List (Eff C O)) (j : Nat), (∀ i x, xs[i]? = some x → f (j + i) x = f' (j + i) x) →
+theorem lastW_congr {f f' : Nat → Eff E C O → Option β} :
+    ∀ (xs : List (Eff E C O)) (j : Nat), (∀ i x, xs[i]? = some x → f (j + i) x = f' (j + i) x) →
       lastW f j xs = lastW f' j xs
   | [], _, _ => rfl
   | x :: xs, j, h => by

@@ -252,8 +252,15 @@ impl TransitionSystem {
                 }
             }
             for e in &a.effects {
-                if let Effect::Transition { var, .. } = e {
-                    own.opaque.insert(*var);
+                match e {
+                    Effect::Transition { var, .. } => {
+                        own.opaque.insert(*var);
+                    }
+                    Effect::Each(e) => {
+                        self.pred_reads(&e.matches, &mut own.opaque);
+                        own.opaque.extend(e.value_reads());
+                    }
+                    _ => {}
                 }
             }
             reads.opaque.extend(own.opaque);
@@ -271,6 +278,7 @@ impl TransitionSystem {
         for a in &self.after {
             for s in &a.steps {
                 reads.walk(self, &s.post);
+                self.pred_reads(&s.of, &mut reads.opaque);
                 // D17 compares the two ends on every write. Even a literal write can
                 // become a self-loop if an earlier choice loses the old value.
                 reads
@@ -320,6 +328,7 @@ impl TransitionSystem {
             }
             Effect::Assign { var, rhs, .. } => *var != c || matches!(rhs, Rhs::Lit(_)),
             Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => true,
+            Effect::Each(e) => e.writes().all(|v| v != c),
         })
     }
 
@@ -337,6 +346,7 @@ impl TransitionSystem {
                         matches!(x, Effect::Create { param: p } | Effect::Delete { param: p } if p == param)
                     })
                 }
+                Effect::Each(e) => e.writes().all(|v| v != c),
                 _ => true,
             })
         })

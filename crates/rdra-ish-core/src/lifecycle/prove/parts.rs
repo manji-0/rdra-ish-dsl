@@ -56,6 +56,10 @@ fn action_nodes(ts: &TransitionSystem) -> Vec<Nodes> {
             for g in &a.guards {
                 ts.pred_reads(&g.pred, &mut vars);
             }
+            if let Some(each) = a.each() {
+                ts.pred_reads(&each.matches, &mut vars);
+                vars.extend(each.value_reads());
+            }
             let params = a.params.iter().map(|p| Some(p.entity));
             nodes_of(ts, &vars).chain(params).collect()
         })

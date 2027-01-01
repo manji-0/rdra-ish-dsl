@@ -101,9 +101,9 @@ pub use targets::{
 pub use trace::{Change, Inst, Replay, ReplayError, Trace, TraceStep};
 pub use types::{
     ActId, Action, ActionOrigin, AfterAssert, AfterStep, Arith, ArithOp, Arm, At, Birth, Bounds,
-    Choice, CmpOp, Domain, Effect, EntId, EntityDecl, Guard, GuardWhy, Ints, InvKind, InvText,
-    Invariant, Ltl, LtlKind, ModelRef, Numbers, Param, ParamRole, Pred, Property, Reach, Rhs, Site,
-    Start, Sum, Term, Value, VarDecl, VarId, VarKind,
+    Choice, CmpOp, Domain, Each, EachSum, EachTo, Effect, EntId, EntityDecl, Guard, GuardWhy, Ints,
+    InvKind, InvText, Invariant, Ltl, LtlKind, ModelRef, Numbers, Param, ParamRole, Pred, Property,
+    Reach, Rhs, Site, Start, Sum, SumRow, Term, Value, VarDecl, VarId, VarKind,
 };
 pub use unchecked::{UncheckedKind, UncheckedReason, UncheckedSet};
 pub use view::{

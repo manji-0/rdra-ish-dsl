@@ -551,6 +551,8 @@ const PLANTS: &[&str] = &[
     "prove_fork",
     "prove_one_of",
     "prove_havoc",
+    "prove_each_rows",
+    "prove_each_sum",
 ];
 
 /// The checks of a proof's own output, on every proof that proves a rule or keeps a lemma
@@ -1910,7 +1912,8 @@ fn show(ts: &TransitionSystem, domain: &Domain, value: &Sexp, names: &mut RowNam
     }
     match value.int() {
         Some(i) => value_name(domain, i),
-        None => format!("{value:?}"),
+        // Z3 leaves a term with a quantifier it did not evaluate, as an `.each()` step's may be.
+        None => "?".to_string(),
     }
 }
 

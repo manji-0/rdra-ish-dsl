@@ -24,8 +24,8 @@
 use std::collections::BTreeMap;
 
 use crate::lifecycle::types::{
-    Action, Arm, At, Bounds, Choice, CmpOp, Domain, Effect, Guard, GuardWhy, Ints, Pred, Rhs, Term,
-    Value, VarDecl, VarId,
+    Action, Arm, At, Bounds, Choice, CmpOp, Domain, Each, EachTo, Effect, Guard, GuardWhy, Ints,
+    Pred, Rhs, Term, Value, VarDecl, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -188,6 +188,21 @@ fn same_action(
             ) => {
                 let code = |ts: &TransitionSystem, v: &Value| ts.var(*var).domain.code(*v);
                 (var, param, site) == (var2, param2, site2) && code(a, v) == code(b, v2)
+            }
+            // A literal is the same number, as in an assignment; a match reads no number.
+            (Effect::Each(e), Effect::Each(f)) => {
+                let code = |ts: &TransitionSystem, e: &Each| {
+                    let mut e = e.clone();
+                    let mut numbers = Vec::new();
+                    for s in &mut e.sets {
+                        if let EachTo::Lit(v) = &mut s.to {
+                            numbers.push(ts.var(s.var).domain.code(*v));
+                            *v = Value::ABSENT;
+                        }
+                    }
+                    (e, numbers)
+                };
+                code(a, e) == code(b, f)
             }
             _ => e == f,
         };

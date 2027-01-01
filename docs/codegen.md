@@ -1029,6 +1029,11 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
   ordering comparison, entity whose key is not one `Int` column, list argument, or input
   other than a row's id. Verus may also reject a model in scope: a rule that holds but
   is not inductive with the key lemmas alone fails its preservation lemma.
+- A use case with [`updates(..).each(..)`](./language-reference.md#every-matching-row-in-one-call-each) gets no
+  function. The header lists it under "Use cases with no function", and the trait or interface the service implements has
+  one member for the whole call (`run_cancel_order`). Lock the rows that match in the order of their keys, check each,
+  and write them all in one transaction. No trace of `--conformance` and no case of `--pbt` calls it (the coverage lists
+  it as left out), so test it in the service.
 - The contracts and the conformance port need every entity to have a primary key. It is not
   one `Bool` column, a key over several columns does not hold the state column, and no use
   case writes a column of one. For another model the code has no contracts, its header says

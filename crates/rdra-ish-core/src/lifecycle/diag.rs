@@ -122,6 +122,9 @@ pub enum UnmetPremise {
     /// An `after(UC).assert` over entities no param of the step binds: the step runs, but
     /// never into a state with rows of them.
     NoRowsAfter { usecase: String, rows: Vec<String> },
+    /// An `after(UC).assert` on the rows an `.each()` of the use case changes: no run changes
+    /// one.
+    ChangesNoRow { usecase: String, rows: Vec<String> },
     /// A property that says something only where a condition of it holds: the trigger of a
     /// `leads_to`, what a `stable` keeps, the `.when` of an `unchanged`, the second
     /// condition of a `precedes`. `what` names it; it holds for no rows in any reachable
@@ -161,6 +164,9 @@ impl fmt::Display for UnmetPremise {
                     "no run of {usecase} ends in a state with {}",
                     rows_of(rows)
                 )
+            }
+            UnmetPremise::ChangesNoRow { usecase, rows } => {
+                write!(f, "no run of {usecase} changes {}", rows_of(rows))
             }
             UnmetPremise::Trigger { what } => {
                 write!(f, "its {what} holds in no reachable state")
@@ -606,6 +612,14 @@ pub enum StateDiag {
         why: String,
         site: Site,
     },
+    /// An `updates(UC, E).each(Parent)` that one step cannot do (`build/each.rs`).
+    UnsupportedEach {
+        usecase: String,
+        entity: String,
+        parent: String,
+        why: String,
+        site: Site,
+    },
     /// An `after(UC).assert` atom reads an entity no step of the use case's run binds and no
     /// `.along` path of its guards reaches, so it is read on every present row.
     UnboundAfterRead {
@@ -875,6 +889,9 @@ impl StateDiag {
             StateDiag::UnsupportedMany {
                 usecase, entity, ..
             } => with("UnsupportedMany", &[usecase, entity]),
+            StateDiag::UnsupportedEach {
+                usecase, entity, ..
+            } => with("UnsupportedEach", &[usecase, entity]),
             StateDiag::UnboundAfterRead { anchor, .. } => with("UnboundAfterRead", &[anchor]),
             StateDiag::AmbiguousAfterRead { anchor, .. } => with("AmbiguousAfterRead", &[anchor]),
             StateDiag::UnanchoredTrigger { event, usecase, .. } => {
@@ -989,6 +1006,7 @@ impl StateDiag {
             | StateDiag::UnjoinedGuardRead { site, .. }
             | StateDiag::UnjoinedWrite { site, .. }
             | StateDiag::UnsupportedMany { site, .. }
+            | StateDiag::UnsupportedEach { site, .. }
             | StateDiag::UnboundAfterRead { site, .. }
             | StateDiag::AmbiguousAfterRead { site, .. }
             | StateDiag::UnanchoredTrigger { site, .. }
@@ -1096,6 +1114,7 @@ impl StateDiag {
             | StateDiag::RowsCut { .. }
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
             StateDiag::UnsupportedMany { .. }
+            | StateDiag::UnsupportedEach { .. }
             | StateDiag::ConflictingEffects { .. }
             | StateDiag::DoubleModeledEnum { .. }
             | StateDiag::PatternCapReached { .. }
@@ -1737,6 +1756,16 @@ impl StateDiag {
             } => write!(
                 f,
                 "creates({usecase}, {entity}).many() is not supported: {why}"
+            ),
+            StateDiag::UnsupportedEach {
+                usecase,
+                entity,
+                parent,
+                why,
+                ..
+            } => write!(
+                f,
+                "updates({usecase}, {entity}).each({parent}) is not supported: {why}"
             ),
             StateDiag::UnboundAfterRead { anchor, entity, .. } => write!(
                 f,

@@ -15,6 +15,7 @@
 //! - `Built.new_create`: a `New` param has its `Create`.
 //! - `Built.earlier_mark`: an `Earlier` param carries a conjunct `mark = k` on its own row,
 //!   `Pred::Cmp(Slot { mark, Param(p) }, Eq, Lit(k))`, whose base is not `k`.
+//! - `Built.each_next`: no guard on the successor reads a column that `Effect::Each` writes.
 //! - The roles bind what Lean's `Rows.cand` says (`ParamRole::binds_exists`): a present row
 //!   for `Existing`, `Parent` and `Triggered`, an absent one for `New`, any for `Earlier`.
 //!   That `candidate_slots` applies that filter before any guard, and takes the lowest
@@ -27,10 +28,11 @@
 
 use std::fmt;
 
+use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    Action, Arith, At, CmpOp, Effect, EntId, Param, ParamRole, Pred, Rhs, Term, Value, VarId,
-    VarKind,
+    Action, Arith, At, CmpOp, Domain, Effect, EntId, Guard, Param, ParamRole, Pred, Rhs, SumRow,
+    Term, Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -45,6 +47,8 @@ pub(crate) enum SyntaxClause {
     NewCreate,
     /// `Built.earlier_mark`: an `Earlier` param without its run-mark conjunct.
     EarlierMark,
+    /// `Built.each_next`: a guard on the successor reads a column `Effect::Each` writes.
+    EachNext,
     /// A role binds other than `Rows.cand`.
     Role,
 }
@@ -63,6 +67,7 @@ impl fmt::Display for SyntaxFault {
             SyntaxClause::EffectWf => "WF.effs",
             SyntaxClause::NewCreate => "Built.new_create",
             SyntaxClause::EarlierMark => "Built.earlier_mark",
+            SyntaxClause::EachNext => "Built.each_next",
             SyntaxClause::Role => "Rows.cand",
         };
         write!(f, "{clause}: {}", self.what)
@@ -115,6 +120,16 @@ impl TransitionSystem {
             for eff in &a.effects {
                 if let Some(what) = self.effect_wf(&a.params, eff) {
                     fault(SyntaxClause::EffectWf, what);
+                }
+            }
+            for v in a.each().into_iter().flat_map(|e| e.writes()) {
+                let read = |g: &&Guard| {
+                    let mut reads = VarSet::new();
+                    self.pred_reads(&g.pred, &mut reads);
+                    g.reads_successor() && reads.contains(&v)
+                };
+                if a.guards.iter().any(|g| read(&g)) {
+                    fault(SyntaxClause::EachNext, self.var_name(v));
                 }
             }
             for (p, param) in a.params.iter().enumerate() {
@@ -238,6 +253,25 @@ impl TransitionSystem {
                     .then(|| format!("{} written at param {param}", self.var_name(*var)))
             }
             Effect::Tick => None,
+            Effect::Each(e) => {
+                let at = |v: VarId, of: EntId| self.row_entity(v) == Some(of);
+                let sets = e.sets.iter().all(|s| at(s.var, e.child));
+                let sums = e.sums.iter().all(|s| {
+                    at(s.amount, e.child)
+                        && match s.of {
+                            SumRow::Param(p) => named(p) == self.row_entity(s.var),
+                            SumRow::Key(k) => {
+                                at(k, e.child)
+                                    && matches!(self.var(k).domain, Domain::Instance { parent, .. }
+                                        if at(s.var, parent))
+                            }
+                        }
+                });
+                if !sets || !sums {
+                    return Some("a write of `.each()` at a row of another entity".into());
+                }
+                self.pred_wf(params, &mut vec![e.child], &e.matches)
+            }
         }
     }
 
@@ -336,7 +370,8 @@ fn written_literal(e: &Effect) -> Option<Value> {
     }
 }
 
-/// The param an effect writes the row of; `None` for `Tick`.
+/// The param an effect writes the row of; `None` for `Tick`, and for `Each`, whose vars no
+/// other effect of its action writes (`build/each.rs`).
 fn effect_param(e: &Effect) -> Option<u8> {
     match e {
         Effect::Create { param }
@@ -344,7 +379,7 @@ fn effect_param(e: &Effect) -> Option<u8> {
         | Effect::Assign { param, .. }
         | Effect::Transition { param, .. }
         | Effect::Choose { param, .. } => Some(*param),
-        Effect::Tick => None,
+        Effect::Tick | Effect::Each(_) => None,
     }
 }
 

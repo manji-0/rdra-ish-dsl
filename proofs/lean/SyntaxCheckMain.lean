@@ -14,7 +14,7 @@ The encoding: a reference is `["p", p]`, `["n", p]` or `["b", i]`; a term `["col
 `["any", e, p]` or `["count", e, p, op, m]`; an effect `["create", p]`, `["delete", p]`,
 `["setCol", c, p, v]`, `["copyCol", c, p, q]`, `["setOwn", o, p, q]`,
 `["setOwnLit", o, p, v or null]`, `["chooseCol", c, p, [v, …]]`,
-`["chooseOwn", o, p, [v or null, …]]`, `["trans", c, p, [[from, to], …]]` or `["tick"]`; a
+`["chooseOwn", o, p, [v or null, …]]`, `["trans", c, p, [[from, to], …]]`, `["each", c, e, p, amt]` or `["tick"]`; a
 role `"existing"`, `"parent"`, `"triggered"`, `"new"` or `["earlier", step]`; a start
 `"base"`, `"any"` or `"identity"`. -/
 
@@ -94,6 +94,8 @@ def parseEff (j : Json) : Except String REff := do
       | [f, t] => return ((← f.getNat?), (← t.getNat?))
       | _ => throw s!"an arm {a}"
     return .trans (← c.getNat?) (← p.getNat?) arms
+  | "each", [c, e, m, amt] =>
+    return .each (← c.getNat?) (← e.getNat?) (← parsePred m) (← amt.getNat?)
   | "tick", [] => return .tick
   | _, _ => throw s!"an effect {j}"
 

@@ -740,6 +740,36 @@ fn many_with_an_argument_or_on_another_write_is_an_error() {
     assert_eq!(model.many_creates.len(), 1);
 }
 
+/// `.each(Parent)` names one entity, once, on a use case's `updates`; anything else is an error.
+#[test]
+fn each_takes_one_entity_on_a_use_cases_update() {
+    let lend = |line: &str| library_rule(&format!("usecase Lend \"l\"\n{line}"));
+    for line in [
+        "updates(Lend, Loan).each()",
+        "updates(Lend, Loan).each(Member, Card)",
+        "updates(Lend, Loan).each(Member).each(Member)",
+        "updates(Lend, Loan).each(Member)\nupdates(Lend, Loan).each(Card)",
+        "api Post \"p\"\nupdates(Post, Loan).each(Member)",
+    ] {
+        let (_, errors) = lend(line);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::EachInvalid { .. }]),
+            "{line}: {errors:?}"
+        );
+    }
+    for line in [
+        "updates(Lend, Loan).each(Nope1)",
+        "creates(Lend, Loan).each(Member)",
+        "deletes(Lend, Loan).each(Member)",
+    ] {
+        let (_, errors) = lend(line);
+        assert_eq!(errors.len(), 1, "{line}: {errors:?}");
+    }
+    let (model, errors) = lend("updates(Lend, Loan).each(Member)");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.each_updates.len(), 1);
+}
+
 /// `.optional()` takes no argument: an argument, which nothing reads, is
 /// `OptionalRequiresNoArguments`, so a name nothing declares there is reported.
 #[test]

@@ -901,7 +901,7 @@ fn traced(
         let step = (sys.moves(from))
             .filter(|m| m.act == b.act && m.params == b.params && *m.next != **from)
             .find_map(|m| {
-                let found = sys.after_violation(b.after, m.act, &m.params, &m.next)?;
+                let found = sys.after_violation(b.after, m.act, &m.params, from, &m.next)?;
                 Some((found, m))
             });
         let (found, m) = step.ok_or(Stop::NoTrace)?;

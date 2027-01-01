@@ -95,6 +95,7 @@ fn the_havoc_split_keeps_every_verdict_of_small_models() {
         "crates/rdra-ish-cli/tests/fixtures/havoc/gen_seed27.rdra",
         "crates/rdra-ish-cli/tests/fixtures/havoc/gen_seed17.rdra",
         "crates/rdra-ish-cli/tests/engine_corpus/safety_null_derived_in.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/classes_each_step.rdra",
         "samples/ec-site",
         "samples/formal-verification/check_unmet.rdra",
         "samples/formal-verification/after_assert_unmet.rdra",

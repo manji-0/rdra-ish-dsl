@@ -361,6 +361,7 @@ fn scope(ts: &TransitionSystem, domain: &DomainModel, why: &mut Vec<String>) {
                 }
                 Effect::Choose { .. } => why.push(format!("{}: choices are not covered", a.name)),
                 Effect::Tick => why.push(format!("{}: `now` is not covered", a.name)),
+                Effect::Each(_) => why.push(format!("{}: `.each` is not covered", a.name)),
             }
         }
         // A created row's keys must be set: an unset one would name no row.

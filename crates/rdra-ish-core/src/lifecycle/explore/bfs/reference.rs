@@ -93,10 +93,10 @@ pub(super) fn check_broken(
     broken: &[usize],
     act: ActId,
     params: &[u8],
-    s2: &StateSlice,
+    (s, s2): (&StateSlice, &StateSlice),
 ) {
     let want: Vec<usize> = (0..after.len())
-        .filter(|&k| ts.after_violation(after[k], act, params, s2).is_some())
+        .filter(|&k| ts.after_violation(after[k], act, params, s, s2).is_some())
         .collect();
     assert!(
         broken == want,

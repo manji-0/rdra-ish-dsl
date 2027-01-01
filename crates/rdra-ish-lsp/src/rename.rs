@@ -441,6 +441,10 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "overlays(\"h.rdra\").invariant(Tgt.status == x).when(Tgt.status == y)",
             ),
+            ("updates", "each") => (
+                ENTITY_TGT,
+                "usecase U \"u\"\nupdates(U, A).each(Tgt)",
+            ),
             _ => panic!(
                 "`{pred}(...).{method}(...)` has no rename sample: add one, or `None` if it takes no symbol"
             ),

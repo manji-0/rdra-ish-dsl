@@ -77,35 +77,9 @@ def predPs : Pred E C O → List Nat
   | .tt => []
   | .ff => []
 
-/-- A reference to the successor. -/
-def refNext : Ref → Bool
-  | .next _ => true
-  | _ => false
-
-/-- A term at the successor. -/
-def termNext : Term E C O → Bool
-  | .col _ r => refNext r
-  | .own _ r => refNext r
-  | .index _ r => refNext r
-  | _ => false
-
-/-- `Pred::reads_next`: some term is at the successor. -/
-def predNext : Pred E C O → Bool
-  | .cmp x _ y => termNext x || termNext y
-  | .inn x ys => termNext x || ys.any termNext
-  | .calc _ xs => xs.any termNext
-  | .not p => predNext p
-  | .and p q => predNext p || predNext q
-  | .or p q => predNext p || predNext q
-  | .all _ p => predNext p
-  | .any _ p => predNext p
-  | .count _ p _ _ => predNext p
-  | .tt => false
-  | .ff => false
-
 /-- The parameters an effect names (`fold_of`'s `touched`): its row, and the row an owner or
 a column is set to. -/
-def effPs : Eff C O → List Nat
+def effPs : Eff E C O → List Nat
   | .create p => [p]
   | .delete p => [p]
   | .setCol _ p _ => [p]
@@ -115,6 +89,7 @@ def effPs : Eff C O → List Nat
   | .chooseCol _ p _ => [p]
   | .chooseOwn _ p _ => [p]
   | .trans _ p _ => [p]
+  | .each _ _ m _ _ => predPs m
   | .tick => []
 
 /-! ## A predicate's value and the successor depend only on what they name -/
@@ -125,16 +100,6 @@ theorem tval_bind {s t : St E C O} {b b' : Nat → Nat} (env : List Nat) (x : Te
   | col c r => cases r <;> simp_all [tval, slotOf, termPs, refPs]
   | own o r => cases r <;> simp_all [tval, slotOf, termPs, refPs]
   | index e r => cases r <;> simp_all [tval, slotOf, termPs, refPs]
-  | lit => rfl
-  | null => rfl
-  | now => rfl
-
-theorem tval_succ {s t t' : St E C O} {b : Nat → Nat} (env : List Nat) (x : Term E C O)
-    (h : termNext x = false) : tval s t b env x = tval s t' b env x := by
-  cases x with
-  | col c r => cases r <;> simp_all [tval, stOf, termNext, refNext]
-  | own o r => cases r <;> simp_all [tval, stOf, termNext, refNext]
-  | index e r => rfl
   | lit => rfl
   | null => rfl
   | now => rfl
@@ -178,58 +143,29 @@ theorem eval_bind {s t : St E C O} {b b' : Nat → Nat} :
     have hp := fun k => eval_bind (s := s) (t := t) p (k :: env) h
     simp only [eval, hp]
 
-/-- **A predicate that reads no successor does not depend on it.** -/
-theorem eval_succ {s t t' : St E C O} {b : Nat → Nat} :
-    ∀ (φ : Pred E C O) (env : List Nat), predNext φ = false →
-      S.eval s t b env φ = S.eval s t' b env φ
-  | .tt, _, _ => rfl
-  | .ff, _, _ => rfl
-  | .cmp x op y, env, h => by
-    simp only [predNext, Bool.or_eq_false_iff] at h
-    simp only [eval, tval_succ (s := s) (t := t) (t' := t') (b := b) env x h.1, tval_succ (s := s) (t := t) (t' := t') (b := b) env y h.2]
-  | .inn x ys, env, h => by
-    simp only [predNext, Bool.or_eq_false_iff, List.any_eq_false] at h
-    simp only [eval, tval_succ (s := s) (t := t) (t' := t') (b := b) env x h.1]
-    exact any_congr_mem fun y hy => by
-      rw [tval_succ (s := s) (t := t) (t' := t') (b := b) env y (by simpa using h.2 y hy)]
-  | .calc f xs, env, h => by
-    simp only [predNext, List.any_eq_false] at h
-    simp only [eval]
-    exact congrArg f (List.map_congr_left fun x hx =>
-      tval_succ (s := s) (t := t) (t' := t') (b := b) env x (by simpa using h x hx))
-  | .not p, env, h => by simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h]
-  | .and p q, env, h => by
-    simp only [predNext, Bool.or_eq_false_iff] at h
-    simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h.1, eval_succ (s := s) (t := t) (t' := t') (b := b) q env h.2]
-  | .or p q, env, h => by
-    simp only [predNext, Bool.or_eq_false_iff] at h
-    simp only [eval, eval_succ (s := s) (t := t) (t' := t') (b := b) p env h.1, eval_succ (s := s) (t := t) (t' := t') (b := b) q env h.2]
-  | .all e p, env, h => by
-    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
-    simp only [eval, hp]
-  | .any e p, env, h => by
-    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
-    simp only [eval, hp]
-  | .count e p op m, env, h => by
-    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
-    simp only [eval, hp]
+/-- The rows that add to a row depend on the binding only at the parameters the match names. -/
+theorem eachRows_bind {s : St E C O} {sl sl' : Nat → Nat} {e : E} {m : Pred E C O} {k : Nat}
+    (h : ∀ p ∈ predPs m, sl p = sl' p) : S.eachRows s sl e m k = S.eachRows s sl' e m k := by
+  simp only [eachRows, S.eval_bind m _ h]
 
 variable [DecidableEq E] [DecidableEq C] [DecidableEq O]
 
 omit [DecidableEq C] [DecidableEq O] in
-theorem wex_bind {ps : List (Param E)} {sl sl' : Nat → Nat} {e : E} {k : Nat} {x : Eff C O}
+theorem wex_bind {ps : List (Param E)} {sl sl' : Nat → Nat} {e : E} {k : Nat} {x : Eff E C O}
     (h : ∀ p ∈ effPs x, sl p = sl' p) : wex ps sl e k x = wex ps sl' e k x := by
   cases x <;> simp_all [wex, effPs]
 
 omit [DecidableEq O] in
 theorem wcol_bind {ps : List (Param E)} {b b' : Binding} {s : St E C O} {i : Nat} {c : C}
-    {k : Nat} {x : Eff C O} (h : ∀ p ∈ effPs x, b.slot p = b'.slot p)
+    {k : Nat} {x : Eff E C O} (h : ∀ p ∈ effPs x, b.slot p = b'.slot p)
     (hc : b.choice = b'.choice) : S.wcol ps b s i c k x = S.wcol ps b' s i c k x := by
-  cases x <;> simp_all [wcol, effPs]
+  cases x with
+  | each c' e m amt f => simp only [wcol, S.eachRows_bind (fun p hp => h p hp)]
+  | _ => simp_all [wcol, effPs]
 
 omit [DecidableEq C] in
 theorem wown_bind {ps : List (Param E)} {b b' : Binding} {i : Nat} {o : O} {k : Nat}
-    {x : Eff C O} (h : ∀ p ∈ effPs x, b.slot p = b'.slot p) (hc : b.choice = b'.choice) :
+    {x : Eff E C O} (h : ∀ p ∈ effPs x, b.slot p = b'.slot p) (hc : b.choice = b'.choice) :
     S.wown ps b i o k x = S.wown ps b' i o k x := by
   cases x <;> simp_all [wown, effPs]
 
@@ -258,9 +194,9 @@ theorem post_bind {a : A} {b b' : Binding} {s : St E C O}
 omit [DecidableEq E] [DecidableEq C] [DecidableEq O] in
 /-- The picks depend on the binding only at the parameters the effects name, and on the
 choices. -/
-theorem picks_bind {xs : List (Eff C O)} {s : St E C O} {b b' : Binding}
+theorem picks_bind {xs : List (Eff E C O)} {s : St E C O} {b b' : Binding}
     (h : ∀ x ∈ xs, ∀ p ∈ effPs x, b.slot p = b'.slot p) (hc : b.choice = b'.choice)
-    (hp : PicksOk xs s b) : PicksOk xs s b' := by
+    (hp : S.PicksOk xs s b) : S.PicksOk xs s b' := by
   intro i x hx
   have hpk := hp i x hx
   have hm : x ∈ xs := List.mem_iff_getElem?.2 ⟨_, hx⟩
@@ -271,6 +207,11 @@ theorem picks_bind {xs : List (Eff C O)} {s : St E C O} {b b' : Binding}
     rw [← hc, ← this]; exact hpk
   | chooseCol c p vs => simp only [pickOk] at hpk ⊢; rw [← hc]; exact hpk
   | chooseOwn o p vs => simp only [pickOk] at hpk ⊢; rw [← hc]; exact hpk
+  | each c e m amt f =>
+    simp only [pickOk] at hpk ⊢
+    intro k
+    rw [← S.eachRows_bind (fun p hp => h _ hm p hp)]
+    exact hpk k
   | _ => trivial
 
 end Sys
@@ -603,7 +544,7 @@ theorem rd_guard {a : A} {φ : Pred E C O} {v : Var E C O} (hφ : φ ∈ S.guard
   List.mem_append_left _ (List.mem_append_right _ (List.mem_flatMap.2 ⟨φ, hφ, hv⟩))
 
 omit [DecidableEq E] [DecidableEq C] [DecidableEq O] in
-theorem rd_eff {a : A} {x : Eff C O} {v : Var E C O} (hx : x ∈ S.effs a) (hv : v ∈ effRd x) :
+theorem rd_eff {a : A} {x : Eff E C O} {v : Var E C O} (hx : x ∈ S.effs a) (hv : v ∈ effRd x) :
     v ∈ S.rd a :=
   List.mem_append_right _ (List.mem_flatMap.2 ⟨x, hx, hv⟩)
 
@@ -625,7 +566,7 @@ theorem rawRd_none {a : A} (h : S.keyOf X LC LO a = none) : S.rawRd X LC LO a = 
   simp [rawRd, h]
 
 omit [DecidableEq C] [DecidableEq O] in
-theorem rawRd_eff {a : A} {x : Eff C O} {v : Var E C O} (hx : x ∈ S.effs a)
+theorem rawRd_eff {a : A} {x : Eff E C O} {v : Var E C O} (hx : x ∈ S.effs a)
     (hv : v ∈ effRd x) : v ∈ S.rawRd X LC LO a := by
   unfold rawRd
   split
@@ -780,7 +721,7 @@ theorem og_names {a : A} {key : Nat} (hk : S.keyOf X LC LO a = some key)
         rw [Nat.zero_add, hq]; exact hP.1))
       show b'.slot (0 + j) < _
       rw [← heq]; exact h
-  · exact Sys.picks_bind heff hb.2 h
+  · exact S.picks_bind heff hb.2 h
   · by_cases hf : foldedG X.tv (S.params a) φ = true
     · exact absurd (List.mem_append_right _
         (List.mem_map.2 ⟨φ, List.mem_filter.2 ⟨hφ, hf⟩, rfl⟩)) hn
@@ -809,6 +750,7 @@ theorem eff_bind {a : A} {key : Nat} (hk : S.keyOf X LC LO a = some key) {b b' :
   rw [S.post_bind (s := dec σ) heff hb.2]
 
 theorem eff_side {obs : Var E C O → Prop} (h5 : Act.Lemma5ab (M) X.tv X.ta obs) {a : A}
+    (hraw : ∀ v ∈ S.rawRd X LC LO a, X.inV v = true)
     (ha : Act.Sa (M) X.ta a) (b : Binding) {σ τ : Var E C O → Val}
     (hag : Act.AgreeOn (fun v => X.tv v = false ∨ X.inputs v = true) σ τ) (v : Var E C O)
     (hv : v ∈ (M).wr a) : (M).eff a b σ v = (M).eff a b τ v := by
@@ -816,15 +758,21 @@ theorem eff_side {obs : Var E C O → Prop} (h5 : Act.Lemma5ab (M) X.tv X.ta obs
   have hv' : v ∈ S.wr LC LO a := hv
   show S.eff LC LO a b σ v = S.eff LC LO a b τ v
   simp only [eff, hv', ↓reduceIte]
-  exact S.post_pt a b (enc_dec_congr (hag v (.inl hs)))
+  refine S.post_pt a b (enc_dec_congr (hag v (.inl hs))) ?_
+  intro c e m amt f _ hm w hw
+  exact enc_dec_congr (hag w (Cut.inV_iff.1 (hraw w (S.rawRd_eff X LC LO hm hw))))
 
 theorem eff_inputs (a : A) (b : Binding) {σ τ : Var E C O → Val}
+    (hne : ∀ c e m amt f, Eff.each c e m amt f ∈ S.effs a → X.inputs (.col c) = false)
     (hag : Act.AgreeOn (fun v => X.tv v = false ∨ X.inputs v = true) σ τ) (v : Var E C O)
     (hv : X.inputs v = true) : (M).eff a b σ v = (M).eff a b τ v := by
   show S.eff LC LO a b σ v = S.eff LC LO a b τ v
   simp only [eff]
   split
-  · exact S.post_pt a b (enc_dec_congr (hag v (.inr hv)))
+  · refine S.post_pt a b (enc_dec_congr (hag v (.inr hv))) ?_
+    rintro c e m amt f rfl hm
+    rw [hne c e m amt f hm] at hv
+    cases hv
   · exact hag v (.inr hv)
 
 theorem keptOg_rd {a : A} {g : Conj (Var E C O) Val} (hg : g ∈ S.keptOg X LO a) :
@@ -868,12 +816,15 @@ local notation "D" => S.ext LE LC LO LA hE hC hO hA X keys keys_all bitKey bitOf
 - `inputs_col`: the existence of a column's entity is an input when the column is
   (`split_with`'s `inputs_of` adds the `existences` of every input);
 - `raw`: every raw read of an `S_a` action (`raw_reads`) is in `S_v` or an input
-  (`inputs_of` holds the raw reads of `T_v`; `split_faults` checks it, `Clause::C`). -/
+  (`inputs_of` holds the raw reads of `T_v`; `split_faults` checks it, `Clause::C`);
+- `each_in`: no input is a column that a step on every matching row writes: an input is
+  monotone, and `write_graphs` counts such a column cyclic. -/
 structure Inputs (S : Sys K E C O A) (X : Cut E C O A) (LC : List C) (LO : List O)
     (wr : A → List (Var E C O)) : Prop where
   col_side : ∀ c, X.tv (.ex (S.cent c)) = true → X.tv (.col c) = true
   inputs_col : ∀ c, X.inputs (.col c) = true → X.inputs (.ex (S.cent c)) = true
   raw : ∀ a, X.ta a = false → wr a ≠ [] → ∀ v ∈ S.rawRd X LC LO a, X.inV v = true
+  each_in : ∀ a c e m amt f, Eff.each c e m amt f ∈ S.effs a → X.inputs (.col c) = false
 
 /-- An unfolded `S_a` action drops none of its parameters: a parameter whose role reads its
 row is on `S_v` or an input by its raw read, a `New` one is created on `S_v` (`Built`,
@@ -1043,7 +994,7 @@ theorem lemma6Hyp [DecidableEq Kb] (hb : S.Built) (h5 : Act.Lemma5ab (M) X.tv X.
   new_writes a j q hq hr := S.new_writes hb a j q hq hr
   kept_rd _ _ hg := keptOg_rd hg
   cover _ ha _ hg := og_cover hb h5 hI ha hg
-  rise_eff a b _ _ _ hag v hv := eff_inputs a b hag v hv
+  rise_eff a b _ _ _ hag v hv := eff_inputs a b (hI.each_in a) hag v hv
   fold_sa a F hF := by
     obtain ⟨key, hk, _⟩ := fold_eq hF
     obtain ⟨h1, h2, _⟩ := S.keyOf_spec X LC LO hk
@@ -1064,7 +1015,7 @@ theorem lemma6Hyp [DecidableEq Kb] (hb : S.Built) (h5 : Act.Lemma5ab (M) X.tv X.
   eff_s a F hF b σ τ hag v hv := by
     obtain ⟨key, hk, rfl⟩ := fold_eq hF
     obtain ⟨h1, h2, _⟩ := S.keyOf_spec X LC LO hk
-    exact eff_side h5 ⟨h1, h2⟩ b hag v hv
+    exact eff_side h5 (hI.raw a h1 h2) ⟨h1, h2⟩ b hag v hv
   bind := rfl
 
 /-- **Lemma 6 with the code's stages, from the syntax**: under `Built`, Lemma 5 (a)(b), the
@@ -1092,16 +1043,18 @@ theorem a8_of_syntax [DecidableEq Kb] (hb : S.Built) (h5 : Act.Lemma5ab (M) X.tv
 
 /-- Lemma 5 (a)(b) and the side rule from Definition 3: for a closed split, as `split_at`
 computes it, `lemma6_of_syntax` needs of the split only the code's inputs (`raw`,
-`inputs_col`) and step (a). -/
+`inputs_col`, `each_in`) and step (a). -/
 theorem inputs_of_closed {mono : Var E C O → Bool} {keep : A → Bool}
     {anchor : Option (Var E C O)} (hc : Act.Closed (M) mono keep anchor X.tv X.ta)
     (hio : ∀ c, X.inputs (.col c) = true → X.inputs (.ex (S.cent c)) = true)
     (hraw : ∀ a, X.ta a = false → S.wr LC LO a ≠ [] → ∀ v ∈ S.rawRd X LC LO a,
-      X.inV v = true) :
+      X.inV v = true)
+    (heach : ∀ a c e m amt f, Eff.each c e m amt f ∈ S.effs a → X.inputs (.col c) = false) :
     S.Inputs X LC LO (S.wr LC LO) where
   col_side c h := hc.down (.col c) (.ex (S.cent c)) rfl h
   inputs_col := hio
   raw := hraw
+  each_in := heach
 
 /-! ## Step (a) for the bits read off the syntax -/
 
@@ -1139,7 +1092,7 @@ noncomputable def holdsB (X : Cut E C O A) (LC : List C) (LO : List O) (B : Nat)
       b.slot key = i.val ∧ S.FC X a key b (Act.join X.tv (t, fun v => dflt v.1)))
 
 /-- `FC` reads only `T_v`. -/
-theorem fc_t {a : A} {key : Nat} {b : Binding} (t : Act.TV X.tv (Val := Val))
+theorem fc_t (hb : S.Built) {a : A} {key : Nat} {b : Binding} (t : Act.TV X.tv (Val := Val))
     (s s' : Act.SV X.tv (Val := Val)) :
     S.FC X a key b (Act.join X.tv (t, s)) → S.FC X a key b (Act.join X.tv (t, s')) := by
   rintro ⟨hp, hg⟩
@@ -1156,14 +1109,14 @@ theorem fc_t {a : A} {key : Nat} {b : Binding} (t : Act.TV X.tv (Val := Val))
       have hs : VAgree (predRd φ) (dec (Act.join X.tv (t, s))) (dec (Act.join X.tv (t, s'))) :=
         VAgree.of_dec fun v hv => by rw [Act.join_t (hφ.2.2 v hv), Act.join_t (hφ.2.2 v hv)]
       show S.eval _ (S.post a b _) b.slot [] φ = true
-      rw [← S.eval_congr b.slot φ [] hs (S.post_agree a b hs)]
+      rw [← S.guard_congr hb b hφ.1 hs]
       exact hh
 
 /-- **Step (a) for the bits of `holdsB`**: when every class has at most `B` slots, the bit
 `holdsB` gives the fold of `a` at slot `c` holds iff some binding with the key at `c` meets
 `FoldConds` (`Exact`). So the one hypothesis on the bits that `lemma6_of_syntax` keeps is
 that the code's `Fold::holds` is `holdsB`. -/
-theorem exact_holdsB {B : Nat} (hB : ∀ κ, S.n κ ≤ B) :
+theorem exact_holdsB (hb : S.Built) {B : Nat} (hB : ∀ κ, S.n κ ≤ B) :
     Act.Ext.Exact (S.ext LE LC LO LA hE hC hO hA X (keysB LA B) (keysB_all hA B) (bitKeyB B)
       (S.holdsB X LC LO B dflt) dflt) := by
   intro a F hF t s c
@@ -1176,9 +1129,9 @@ theorem exact_holdsB {B : Nat} (hB : ∀ κ, S.n κ ≤ B) :
     · rintro ⟨key', hk', b, hbk, hfc⟩
       rw [hk] at hk'
       cases hk'
-      exact ⟨b, hbk, fc_t t _ s hfc⟩
+      exact ⟨b, hbk, fc_t hb t _ s hfc⟩
     · rintro ⟨b, hbk, hfc⟩
-      exact ⟨key, hk, b, hbk, fc_t t s _ hfc⟩
+      exact ⟨key, hk, b, hbk, fc_t hb t s _ hfc⟩
   · simp only [bitKeyB, hc, ↓reduceDIte, holdsB, Bool.false_eq_true, false_iff]
     rintro ⟨b, hbk, -, hg⟩
     obtain ⟨_, _, _, q, hq, _⟩ := S.keyOf_spec X LC LO hk

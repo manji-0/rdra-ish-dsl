@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::types::{
-    ActId, Action, Effect, EntId, Param, ParamRole, Rhs, Start, Value, VarId,
+    ActId, Action, Each, EachTo, Effect, EntId, Param, ParamRole, Rhs, Start, SumRow, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -294,6 +294,64 @@ impl TransitionSystem {
         })
     }
 
+    /// Whether a step under `params` from `s` does what `e` says to the child row at `slot`.
+    pub(super) fn each_matches(&self, e: &Each, params: &[u8], s: &StateSlice, slot: u8) -> bool {
+        let mut env = Env::new(params);
+        env.bound.push(slot);
+        s.is_present(self, e.child, usize::from(slot)) && self.eval(&e.matches, s, &mut env)
+    }
+
+    /// The cells `e` writes from `s` under `params`, with their values; `None` where a sum is no
+    /// number of its column.
+    fn each_writes(
+        &self,
+        e: &Each,
+        params: &[u8],
+        s: &StateSlice,
+    ) -> Option<Vec<(VarId, usize, Value)>> {
+        let rows: Vec<usize> = (0..self.slots(e.child))
+            .filter(|&x| self.each_matches(e, params, s, id8(x)))
+            .collect();
+        let mut out = Vec::new();
+        for set in &e.sets {
+            for &x in &rows {
+                let to = match &set.to {
+                    EachTo::Lit(v) => *v,
+                    EachTo::Arms(arms) => {
+                        let from = s.get(self, set.var, x);
+                        arms.iter().find(|arm| arm.from == from)?.to
+                    }
+                };
+                out.push((set.var, x, to));
+            }
+        }
+        for sum in &e.sums {
+            let mut gains: Vec<(usize, i64)> = Vec::new();
+            for &x in &rows {
+                let row = match sum.of {
+                    SumRow::Param(p) => usize::from(params[usize::from(p)]),
+                    SumRow::Key(key) => {
+                        let parent = (0..self.most_slots())
+                            .find(|&k| self.var(key).domain.of_slot(id8(k)) == s.get(self, key, x));
+                        parent?
+                    }
+                };
+                let amount = (self.var(sum.amount).domain).number(s.get(self, sum.amount, x))?;
+                match gains.iter_mut().find(|(r, _)| *r == row) {
+                    Some((_, n)) => *n += amount,
+                    None => gains.push((row, amount)),
+                }
+            }
+            let domain = &self.var(sum.var).domain;
+            for (row, n) in gains {
+                let before = domain.number(s.get(self, sum.var, row))?;
+                let after = if sum.minus { before - n } else { before + n };
+                out.push((sum.var, row, domain.of_number(after)?));
+            }
+        }
+        Some(out)
+    }
+
     pub(super) fn successors(&self, act: ActId, params: &[u8], s: &StateSlice) -> Vec<State> {
         self.successors_by(&self.actions[act.index()], act, params, s)
     }
@@ -394,6 +452,14 @@ impl TransitionSystem {
                     slot: slot(*param),
                     values: Values::Listed(values),
                 }),
+                Effect::Each(e) => {
+                    let Some(writes) = self.each_writes(e, params, s) else {
+                        return;
+                    };
+                    for (var, slot, v) in writes {
+                        next.set(self, var, slot, v);
+                    }
+                }
                 Effect::Tick => {
                     let now = self.now.expect("tick without a clock");
                     let v = s.get(self, now, 0);
