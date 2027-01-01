@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 32] = [
+const MODELS: [&str; 33] = [
     "skeletons/shop",
     "composite_key",
     "composite_key_many",
@@ -62,6 +62,7 @@ const MODELS: [&str; 32] = [
     "past_rows",
     "many_soft_delete",
     "lookups",
+    "each_rows",
 ];
 
 /// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
@@ -185,11 +186,13 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                 && !name.starts_with("prepared.")
                 && !name.starts_with("lines.")
                 && !name.starts_with("lookups.")
+                && !name.starts_with("each.")
                 && ![
                     "keys.ts",
                     "numbered_ids.ts",
                     "key_order.ts",
                     "races.go",
+                    "each_races.go",
                     "retired.ts",
                     "typed_queries.go",
                 ]
@@ -213,9 +216,14 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
     .unwrap();
     let table = format!("stores = \"{stores}\"\nconformance_states = 256\n");
     let tables: String = languages.iter().map(|l| format!("{l}{table}")).collect();
+    // `each.*` posts more than the model's own ceiling of 5.
+    let ceilings = match model {
+        "each_rows" => "[code.ceilings]\ndefault = 1000\n",
+        _ => "",
+    };
     std::fs::write(
         dir.join("model/rdra.toml"),
-        format!("[model]\nname = \"m\"\n{tables}"),
+        format!("[model]\nname = \"m\"\n{tables}{ceilings}"),
     )
     .unwrap();
     run(
@@ -1138,6 +1146,13 @@ fn pass_as_written(stores: &str) {
         if model == "lookups" && stores == "postgres" {
             more_rows_take_no_more_statements(&dir, "lookups", &LEAVE);
         }
+        if model == "each_rows" && stores == "postgres" {
+            more_rows_take_no_more_statements(&dir, "each", &POST);
+            let said = side_by_side(&dir, "each_races");
+            let expected = "first ok, second NotEnabled\naccount 2 ok\npost ok\n\
+                            balance 2\nbalance 1\n";
+            assert_eq!(said, expected);
+        }
         if model == "many_soft_delete" && stores == "postgres" {
             let program = fixtures().join("stores/postgres/retired.ts");
             std::fs::copy(program, dir.join("src/ts/retired.ts")).unwrap();
@@ -1148,7 +1163,7 @@ fn pass_as_written(stores: &str) {
             assert_eq!(said, expected);
         }
         if model == "races" && stores == "postgres" {
-            calls_side_by_side_keep_the_conditions(&dir);
+            assert_eq!(side_by_side(&dir, "races"), RACES);
         }
     }
 }
@@ -1290,16 +1305,15 @@ fn runs_over_the_exported_schema(dir: &Path, stores: &str) {
     }
 }
 
-/// PostgreSQL runs the calls at `READ COMMITTED`: the locks of the stores alone keep what a
-/// condition read true until its call commits.
-fn calls_side_by_side_keep_the_conditions(dir: &Path) {
+/// What the program `name` says of calls at one time. PostgreSQL runs them at `READ COMMITTED`: the
+/// locks of the stores alone keep what a condition read true until its call commits.
+fn side_by_side(dir: &Path, name: &str) -> String {
     let main = dir.join("src/go/cmd/main.go");
     std::fs::create_dir_all(main.parent().unwrap()).unwrap();
-    std::fs::copy(fixtures().join("stores/postgres/races.go"), main).unwrap();
+    std::fs::copy(fixtures().join(format!("stores/postgres/{name}.go")), main).unwrap();
     export_schema(dir, "postgres");
-    let (url, before) = database(dir, "postgres", "races");
-    let said = run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before]);
-    assert_eq!(said, RACES);
+    let (url, before) = database(dir, "postgres", name);
+    run(dir, "go", &["run", "./src/go/cmd", "pgx", &url, &before])
 }
 
 /// The program `name` of `fixtures/codegen/stores/postgres/` makes a call over 1, 2 and 20 rows. One
@@ -1319,6 +1333,7 @@ fn more_rows_take_no_more_statements(dir: &Path, name: &str, expected: &[&str]) 
         )
         .unwrap();
         let said = run(dir, run_it[0], &run_it[1..]);
+        std::fs::write(&db, text).unwrap();
         let calls: Vec<Vec<String>> = (said.split("-- ").skip(1))
             .map(|call| {
                 let statements = call.lines().skip(1);
@@ -1372,6 +1387,18 @@ const ORDER_OF_LINES: [&str; 7] = [
     "INSERT Order",
     "INSERT Line",
     "UPDATE Product",
+];
+
+/// The statements of a batch that is posted: the batch is locked and read, its entries, the accounts
+/// they name, and then what the call writes.
+const POST: [&str; 7] = [
+    "SELECT Batch",
+    "SELECT Batch",
+    "SELECT Entry",
+    "SELECT Account",
+    "UPDATE Batch",
+    "UPDATE Entry",
+    "UPDATE Account",
 ];
 
 /// The statements of a member that leaves: a table is read by one, and the rows that others refer to

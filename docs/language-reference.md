@@ -1398,6 +1398,9 @@ releases one line, and the rule fails at two.
 - **Sums.** An amount of each line can be added to a column of the parent, or of another row the line has a key to:
   `updates(Post, Account)` with `sets(Post, Account.balance == Account.balance + Line.amount)` adds to each account
   the amounts of all its lines. The call is refused where a result is below 0.
+- **Values.** `sets` gives every line the call changes one value: a literal, null, `present`, or the time of the call
+  (`sets(Post, Line.posted_at == now)`). Where a rule or a condition compares that time with another or with `now`, the
+  call is not supported yet; a test for null or `present` is.
 - **`after(CancelOrder).assert(...)`** reads the lines the call changed.
 - **`.fair(CancelOrder)`** is fairness of the call on each order, whatever its lines do.
 
@@ -1409,14 +1412,15 @@ checks can not read as one such step is the error `UnsupportedEach`, which gives
 - a value copied to the line, and an amount worked out from several columns or a number: give the line a column that
   holds it;
 - a transition of a row the line names, such as its product, and links of the line;
-- `deletes` of the line, `.many()` in the same use case, or a second entity with `.each`.
+- `deletes` of the line, `.many()` in the same use case, a second entity with `.each`, or a use case that runs as
+  several transactions.
 
 At one row per entity there is no second line, so check such a rule at two or more. `verify` proves a rule on the
 lines and their parent for any number of rows where it can. A rule on a total of theirs is searched up to
 `--instance-count`, and its proof may stay open.
 
-`codegen` writes no function for such a use case yet. The header of the file names it, and the service implements the
-call itself ([Known limitations](./codegen.md#known-limitations)).
+`codegen` writes one function that takes the order and its lines, and an `execute` that locks, changes and stores them in
+one transaction ([A call on every matching row](./codegen.md#a-call-on-every-matching-row)).
 
 #### Choosing a value again: `chooses`
 

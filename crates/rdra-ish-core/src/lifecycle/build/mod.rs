@@ -18,6 +18,8 @@ mod syntax_dump;
 mod transitions;
 mod vars;
 
+pub(in crate::lifecycle) use many::rebind;
+
 use std::collections::{HashMap, HashSet};
 
 use super::diag::{Diag, StateDiag};

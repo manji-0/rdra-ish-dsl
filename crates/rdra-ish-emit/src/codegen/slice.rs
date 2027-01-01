@@ -298,6 +298,12 @@ pub(super) fn result_fields(f: &FnDecl) -> impl Iterator<Item = (Cow<'_, str>, &
                 .iter()
                 .map(|out| (Cow::Owned(out.expected_name()), "ExpectedSource")),
         )
+        .chain((f.each.iter().flat_map(|e| e.lists())).map(|list| {
+            (
+                Cow::Borrowed(list.field.as_str()),
+                f.row(list.elem).ty.as_str(),
+            )
+        }))
         .chain(
             f.marks_out
                 .iter()

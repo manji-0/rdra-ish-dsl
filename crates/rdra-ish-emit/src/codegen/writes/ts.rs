@@ -144,6 +144,17 @@ fn companion(
     let (mut rows, mut marks, mut events) = (Vec::new(), Vec::new(), Vec::new());
     for item in items {
         match item {
+            Item::Rows { field, stored } => {
+                let s = &m.stored[stored];
+                let id = s.key.as_ref().map_or("null".to_string(), |k| {
+                    key_of(k, |f| format!("changed.row.{}", property(&f.wire)))
+                });
+                rows.push(format!(
+                    "...r.{}.map((changed) => ({{ kind: \"put\" as const, entity: {} as const, id: {id}, row: changed.row, expected: changed.expected }}))",
+                    property(&field),
+                    string_literal(s.entity)
+                ));
+            }
             Item::Put {
                 field,
                 expected,

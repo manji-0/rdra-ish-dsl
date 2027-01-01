@@ -170,6 +170,8 @@ fn print_part(domain: &DomainModel, out: &mut String) {
     for f in &domain.fns {
         let mut lets = String::new();
         let (mut rows, mut marks, mut events) = (Vec::new(), Vec::new(), Vec::new());
+        // The rows of a list, each an iterator of writes.
+        let mut lists: Vec<String> = Vec::new();
         for item in items(domain, &m, f) {
             match item {
                 Item::Put {
@@ -221,6 +223,23 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                         ident(&expected)
                     ));
                 }
+                Item::Rows { field, stored } => {
+                    let s = &m.stored[stored];
+                    let id = match &s.key {
+                        Some(key) => {
+                            let read = |f: &Field| {
+                                format!("changed.row.{}{}", ident(&f.wire), clone_of(domain, &f.ty))
+                            };
+                            format!("{stored_id}::{}({})", case(s), key_of(key, read))
+                        }
+                        None => format!("{stored_id}::{}", case(s)),
+                    };
+                    lists.push(format!(
+                        "self.{}.into_iter().map(|changed| {row_write}::Put {{ id: {id}, row: {stored_row}::{}(changed.row), expected: changed.expected }})",
+                        ident(&field),
+                        case(s)
+                    ));
+                }
                 Item::Mark {
                     field,
                     mark,
@@ -254,11 +273,21 @@ fn print_part(domain: &DomainModel, out: &mut String) {
                 )
             }
         };
+        if !lists.is_empty() {
+            let first = list(std::mem::take(&mut rows));
+            lets.push_str(&format!("        let mut rows = {first};\n"));
+            for l in &lists {
+                lets.push_str(&format!("        rows.extend({l});\n"));
+            }
+        }
         out.push_str(&format!(
-            "impl {into} for {} {{\n    fn into_writes(self) -> {writes} {{\n{lets}        {writes} {{\n            usecase: {},\n            rows: {},\n            marks: {},\n            events: {},\n        }}\n    }}\n}}\n\n",
+            "impl {into} for {} {{\n    fn into_writes(self) -> {writes} {{\n{lets}        {writes} {{\n            usecase: {},\n            {},\n            marks: {},\n            events: {},\n        }}\n    }}\n}}\n\n",
             f.result,
             string_literal(&f.usecase),
-            list(rows),
+            match lists.is_empty() {
+                true => format!("rows: {}", list(rows)),
+                false => "rows".to_string(),
+            },
             list(marks),
             list(events),
         ));

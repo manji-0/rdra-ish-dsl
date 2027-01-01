@@ -88,6 +88,9 @@ pub(super) enum Item {
         expected: String,
         stored: usize,
     },
+    /// Each row in the list `field` (flat rows of `stored`) is stored where it is still what it
+    /// expects.
+    Rows { field: String, stored: usize },
     /// The row whose id `field` holds is deleted; `None` when its entity has no id type.
     Delete {
         field: Option<String>,
@@ -114,6 +117,7 @@ pub(super) fn shape(items: &[Item]) -> Vec<String> {
         .iter()
         .map(|i| match i {
             Item::Put { field, stored, .. } => format!("put {field} {stored}"),
+            Item::Rows { field, stored } => format!("rows {field} {stored}"),
             Item::Delete { field, stored, .. } => format!("delete {field:?} {stored}"),
             Item::Mark {
                 field,
@@ -273,6 +277,12 @@ pub(super) fn items(domain: &DomainModel, model: &Model<'_>, f: &FnDecl) -> Vec<
                 });
             }
         }
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        items.push(Item::Rows {
+            field: list.field.clone(),
+            stored: stored_of(&f.row(list.elem).entity).expect("a written row's entity is stored"),
+        });
     }
     for m in &f.marks_out {
         let (mark, _) = mark_of(&m.ty).expect("a mark a step leaves is declared");

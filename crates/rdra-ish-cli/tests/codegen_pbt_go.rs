@@ -772,6 +772,23 @@ fn the_go_property_covers_keys_over_several_columns() {
     sampled_cases_replay(&dir, &model, 24);
 }
 
+/// Calls of `updates(..).each(..)` (tests/fixtures/codegen/each_rows.rdra): generated cases cancel an
+/// order and post a batch, and sampled cases replay to the service.
+#[test]
+fn the_go_property_covers_a_call_on_every_matching_row() {
+    let Some(proxy) = rapid() else {
+        return;
+    };
+    let model = fixtures().join("each_rows.rdra");
+    let dir = model_project("each-rows", &model, &proxy, None);
+    model_passes(&dir);
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    for call in ["CancelOrder", "Post"] {
+        let called = |l: &str| l.starts_with("C ") && l.split(' ').nth(2) == Some(call);
+        assert!(ran.lines().any(called), "no generated case runs {call}");
+    }
+}
+
 #[test]
 fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
     let Some(proxy) = rapid() else {

@@ -240,7 +240,7 @@ impl Cx<'_> {
         }
         out.push_str(&doc(
             "svcBatch",
-            &["holds the stores of a call that adds several rows. They keep the rows the call reads and writes, so a further row reads again nothing the call has, and flush stores what the call wrote: one statement per table, in the order of the first write to each, where the store has the methods on several rows. A lookup by a column asks the database once per value.".to_string()],
+            &["holds the stores of a call that adds or changes several rows. They keep the rows the call reads and writes, so a further row reads again nothing the call has, and flush stores what the call wrote: one statement per table, in the order of the first write to each, where the store has the methods on several rows. A lookup by a column asks the database once per value.".to_string()],
             "",
         ));
         out.push_str(&super::struct_decl("svcBatch", &fields));
@@ -324,6 +324,12 @@ impl Cx<'_> {
                             string_literal(name),
                             passed(&m),
                             row = e.port.ty
+                        )
+                    } else if e.changed.contains(&f.wire) {
+                        format!(
+                            "{}\trows, err := {}\n\tfor _, row := range rows {{\n\t\t{kept}.keep(row, true)\n\t}}\n\treturn rows, err\n",
+                            stored("nil"),
+                            passed(&m)
                         )
                     } else {
                         format!("{}\treturn {}\n", stored("nil"), passed(&m))

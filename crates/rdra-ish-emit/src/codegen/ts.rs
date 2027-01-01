@@ -4,8 +4,9 @@
 //! a self-contained `Result`, errors as values, and no `as` but `as const`.
 
 use super::ir::{
-    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
-    Limit, Local, Operand, RecordDecl, RecordKind, RowKey, Scalar, Step, SumDecl, SENSITIVE,
+    Amount, ChangedRows, DateLine, DateLocal, DomainModel, EachTotal, Expr, Field, FieldType,
+    FnDecl, FnInput, InputType, Limit, Local, Operand, RecordDecl, RecordKind, RowKey, Scalar,
+    Step, SumDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -1429,6 +1430,12 @@ fn print_functions(cx: &Cx<'_>, out: &mut String) {
         "",
     ));
     out.push_str("export type ExpectedSource =\n  | Readonly<{ kind: \"absent\" }>\n  | Readonly<{ kind: \"present\" }>\n  | Readonly<{ kind: \"in\"; column: string; value: string }>;\n\n");
+    if cx.domain.fns.iter().any(|f| f.each.is_some()) {
+        out.push_str(&doc1("A row of a list that a call changes: the row to write, and what it must still be when it is written."));
+        out.push_str(
+            "export type ChangedRow<R> = Readonly<{ row: R; expected: ExpectedSource }>;\n\n",
+        );
+    }
 
     print_errors(domain, out);
 
@@ -1572,6 +1579,15 @@ fn print_result(f: &FnDecl, out: &mut String) {
         out.push_str(&format!(
             "  {}: ExpectedSource;\n",
             property(&o.expected_name())
+        ));
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        let row = f.row(list.elem);
+        out.push_str(&format!(
+            "  /** The {} rows the call changes, in the order it was given them. */\n  {}: readonly ChangedRow<{}>[];\n",
+            row.entity,
+            property(&list.field),
+            row.ty
         ));
     }
     for m in &f.marks_out {
@@ -1727,7 +1743,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
     use super::ir::{Adapt, ArgCheck, Assigned, OutKind};
     let domain = cx.domain;
     let mut lines = f.doc.clone();
-    for c in &f.conditions {
+    for c in f.all_conditions() {
         lines.push(format!(
             "Requires the condition {} ({}){}; Rejected when it does not hold.",
             c.id,
@@ -1820,6 +1836,25 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             }
         }
     }
+    let total = |t: &EachTotal, elem: usize, rows: &str| {
+        format!(
+            "const {} = {rows}.reduce(($sum, {}) => $sum + {}, 0);\n",
+            local(&t.name),
+            row(elem),
+            compared(elem, &t.amount)
+        )
+    };
+    if let Some(each) = &f.each {
+        out.push_str(&format!(
+            "  // The rows the call changes.\n  const $matching = {}.filter(({}) => {});\n",
+            input(each.rows.input),
+            row(each.rows.elem),
+            expr(cx.domain, &each.matches, &row, &compared_input)
+        ));
+        for t in &each.totals {
+            out.push_str(&format!("  {}", total(t, each.rows.elem, "$matching")));
+        }
+    }
     for step in f.steps() {
         match step {
             Step::Condition(c) => out.push_str(&format!(
@@ -1885,6 +1920,165 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             }
         }
     }
+    let written = |target: &Field, assigned: &Assigned| match assigned {
+        Assigned::From {
+            row: r,
+            field,
+            adapt,
+        } => match adapt {
+            Adapt::Same | Adapt::Wrap | Adapt::Unwrap(_) => rewrap(
+                read(*r, field),
+                field.nullable && !matches!(adapt, Adapt::Unwrap(_)),
+                field.wrapped,
+                target.wrapped,
+            ),
+            Adapt::AbsentNull => "null".to_string(),
+        },
+        Assigned::Lit { lit, .. } => rewrap(
+            lit_ts(domain, lit, &target.ty),
+            false,
+            false,
+            target.wrapped,
+        ),
+        Assigned::Input { input: i, .. } => rewrap(
+            input(*i),
+            f.inputs[*i].nullable,
+            f.inputs[*i].wrapped,
+            target.wrapped,
+        ),
+        Assigned::ParentId { row: r, field, .. } => rewrap(
+            read(*r, field),
+            field.nullable,
+            field.wrapped,
+            target.wrapped,
+        ),
+        Assigned::Sum { row: r, field, k } => rewrap(
+            format!("{}{}", compared(*r, field), SetValue::offset_text(*k)),
+            false,
+            false,
+            target.wrapped,
+        ),
+        Assigned::SumOf {
+            base,
+            amount,
+            minus,
+        } => {
+            let by = |amount: &Amount| match amount {
+                Amount::Field { row, field } => compared(*row, field),
+                Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
+                Amount::Number(n) => n.to_string(),
+                Amount::Local(name) => local(name),
+            };
+            let v = super::ir::sum_text(&by(base), &by(amount), *minus, super::Lang::TypeScript);
+            rewrap(v, false, false, target.wrapped)
+        }
+        Assigned::Switch {
+            row: r,
+            field,
+            arms,
+            ..
+        } => {
+            // The check above leaves only the arms' sources: the last
+            // arm needs no test.
+            let value = read(*r, field);
+            let mut arms = arms.iter().rev();
+            let (_, last) = arms.next().expect("a switch has an arm");
+            let mut v = string_literal(&last.wire);
+            for (from, to) in arms {
+                v = format!(
+                    "{value} === {} ? {} : {v}",
+                    string_literal(&from.wire),
+                    string_literal(&to.wire)
+                );
+            }
+            format!("({v})")
+        }
+        Assigned::EventId { field, .. } => format!(
+            "{}.{}",
+            local(&f.event_in.as_ref().expect("an event id has an event").name),
+            property(field)
+        ),
+        Assigned::MarkId { mark, .. } => {
+            format!("{}.id", local(&f.marks_in[*mark].name))
+        }
+        Assigned::Null => "null".to_string(),
+        Assigned::Derived { expr: e, fails, .. } => {
+            let test = |e| expr(cx.domain, e, &row, &compared_input);
+            match fails {
+                                // Each value has its own wrapper, since only a name narrows.
+                                Some(fails) if target.wrapped => format!(
+                                    "{} ? {SENSITIVE}.of<boolean>(true) : {} ? {SENSITIVE}.of<boolean>(false) : null",
+                                    test(e),
+                                    test(fails)
+                                ),
+                                Some(fails) => format!("$truth({}, {})", test(e), test(fails)),
+                                None => rewrap(test(e), false, false, target.wrapped),
+                            }
+        }
+        Assigned::Local { name, nullable, .. } => {
+            let name = local(name);
+            let v = match domain.scalar(&target.ty) {
+                Some(ty @ (Scalar::Money | Scalar::Decimal)) => {
+                    format!("$written({}, {name})", ty.name())
+                }
+                _ => name.clone(),
+            };
+            match (*nullable, v == name && !target.wrapped) {
+                (_, true) => v,
+                (false, _) => rewrap(v, false, false, target.wrapped),
+                (true, _) => format!(
+                    "{name} === null ? null : {}",
+                    rewrap(v, false, false, target.wrapped)
+                ),
+            }
+        }
+    };
+    if let Some(each) = &f.each {
+        let changed = |list: &ChangedRows, rows: &str| {
+            let (name, entity) = (row(list.elem), &f.row(list.elem).entity);
+            let fields: String = (list.writes.iter())
+                .map(|(target, a)| format!(", {}: {}", dprop(target), written(target, a)))
+                .collect();
+            let expected = match domain.sums.iter().find(|s| s.entity == *entity) {
+                Some(sum) => format!(
+                    "{{ kind: \"in\", column: {}, value: {} }}",
+                    string_literal(&sum.tag.wire),
+                    compared(list.elem, &sum.tag)
+                ),
+                None => "{ kind: \"present\" }".to_string(),
+            };
+            format!("{rows}.push({{ row: {{ ...{name}{fields} }}, expected: {expected} }});\n")
+        };
+        for n in &each.named {
+            let rows = changed_list(&n.rows);
+            out.push_str(&format!(
+                "  const {rows}: ChangedRow<{}>[] = [];\n  for (const {} of {}) {{\n    const $naming = $matching.filter(({}) => {});\n    if ($naming.length === 0) {{\n      continue;\n    }}\n",
+                f.row(n.rows.elem).ty,
+                row(n.rows.elem),
+                input(n.rows.input),
+                row(each.rows.elem),
+                expr(cx.domain, &n.key, &row, &compared_input)
+            ));
+            for t in &n.totals {
+                out.push_str(&format!("    {}", total(t, each.rows.elem, "$naming")));
+            }
+            for c in &n.conditions {
+                out.push_str(&format!(
+                    "    if (!({})) {{\n{}    }}\n",
+                    expr(cx.domain, &c.expr, &row, &compared_input),
+                    fail("      ", &rejected(&c.id, &c.label, c.site.as_deref()))
+                ));
+            }
+            out.push_str(&format!("    {}  }}\n", changed(&n.rows, &rows)));
+        }
+        let rows = changed_list(&each.rows);
+        out.push_str(&format!(
+            "  const {rows}: ChangedRow<{}>[] = [];\n  for (const {} of $matching) {{\n    {}  }}\n",
+            f.row(each.rows.elem).ty,
+            row(each.rows.elem),
+            changed(&each.rows, &rows)
+        ));
+    }
     out.push_str("  return {\n    ok: true,\n    value: {\n");
     for o in &f.outputs {
         match &o.kind {
@@ -1905,124 +2099,7 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                     }
                 }
                 for (target, assigned) in fields {
-                    let v = match assigned {
-                        Assigned::From {
-                            row: r,
-                            field,
-                            adapt,
-                        } => match adapt {
-                            Adapt::Same | Adapt::Wrap | Adapt::Unwrap(_) => rewrap(
-                                read(*r, field),
-                                field.nullable && !matches!(adapt, Adapt::Unwrap(_)),
-                                field.wrapped,
-                                target.wrapped,
-                            ),
-                            Adapt::AbsentNull => "null".to_string(),
-                        },
-                        Assigned::Lit { lit, .. } => rewrap(
-                            lit_ts(domain, lit, &target.ty),
-                            false,
-                            false,
-                            target.wrapped,
-                        ),
-                        Assigned::Input { input: i, .. } => rewrap(
-                            input(*i),
-                            f.inputs[*i].nullable,
-                            f.inputs[*i].wrapped,
-                            target.wrapped,
-                        ),
-                        Assigned::ParentId { row: r, field, .. } => rewrap(
-                            read(*r, field),
-                            field.nullable,
-                            field.wrapped,
-                            target.wrapped,
-                        ),
-                        Assigned::Sum { row: r, field, k } => rewrap(
-                            format!("{}{}", compared(*r, field), SetValue::offset_text(*k)),
-                            false,
-                            false,
-                            target.wrapped,
-                        ),
-                        Assigned::SumOf {
-                            base,
-                            amount,
-                            minus,
-                        } => {
-                            let by = |amount: &Amount| match amount {
-                                Amount::Field { row, field } => compared(*row, field),
-                                Amount::Input(i) => value(&input(*i), false, f.inputs[*i].wrapped),
-                                Amount::Number(n) => n.to_string(),
-                                Amount::Local(name) => local(name),
-                            };
-                            let v = super::ir::sum_text(
-                                &by(base),
-                                &by(amount),
-                                *minus,
-                                super::Lang::TypeScript,
-                            );
-                            rewrap(v, false, false, target.wrapped)
-                        }
-                        Assigned::Switch {
-                            row: r,
-                            field,
-                            arms,
-                            ..
-                        } => {
-                            // The check above leaves only the arms' sources: the last
-                            // arm needs no test.
-                            let value = read(*r, field);
-                            let mut arms = arms.iter().rev();
-                            let (_, last) = arms.next().expect("a switch has an arm");
-                            let mut v = string_literal(&last.wire);
-                            for (from, to) in arms {
-                                v = format!(
-                                    "{value} === {} ? {} : {v}",
-                                    string_literal(&from.wire),
-                                    string_literal(&to.wire)
-                                );
-                            }
-                            format!("({v})")
-                        }
-                        Assigned::EventId { field, .. } => format!(
-                            "{}.{}",
-                            local(&f.event_in.as_ref().expect("an event id has an event").name),
-                            property(field)
-                        ),
-                        Assigned::MarkId { mark, .. } => {
-                            format!("{}.id", local(&f.marks_in[*mark].name))
-                        }
-                        Assigned::Null => "null".to_string(),
-                        Assigned::Derived { expr: e, fails, .. } => {
-                            let test = |e| expr(cx.domain, e, &row, &compared_input);
-                            match fails {
-                                // Each value has its own wrapper, since only a name narrows.
-                                Some(fails) if target.wrapped => format!(
-                                    "{} ? {SENSITIVE}.of<boolean>(true) : {} ? {SENSITIVE}.of<boolean>(false) : null",
-                                    test(e),
-                                    test(fails)
-                                ),
-                                Some(fails) => format!("$truth({}, {})", test(e), test(fails)),
-                                None => rewrap(test(e), false, false, target.wrapped),
-                            }
-                        }
-                        Assigned::Local { name, nullable, .. } => {
-                            let name = local(name);
-                            let v = match domain.scalar(&target.ty) {
-                                Some(ty @ (Scalar::Money | Scalar::Decimal)) => {
-                                    format!("$written({}, {name})", ty.name())
-                                }
-                                _ => name.clone(),
-                            };
-                            match (*nullable, v == name && !target.wrapped) {
-                                (_, true) => v,
-                                (false, _) => rewrap(v, false, false, target.wrapped),
-                                (true, _) => format!(
-                                    "{name} === null ? null : {}",
-                                    rewrap(v, false, false, target.wrapped)
-                                ),
-                            }
-                        }
-                    };
+                    let v = written(target, assigned);
                     out.push_str(&format!("        {}: {v},\n", dprop(target)));
                 }
                 for wire in always_null {
@@ -2056,6 +2133,13 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         out.push_str(&format!(
             "      {}: {expected},\n",
             property(&o.expected_name())
+        ));
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        out.push_str(&format!(
+            "      {}: {},\n",
+            property(&list.field),
+            changed_list(list)
         ));
     }
     let part = |s: &super::ir::MarkSource| match s {
@@ -2112,6 +2196,11 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
         domain.error_name(&f.usecase)
     ));
     out.push_str(&body);
+}
+
+/// The variable that holds the changed rows of `list`.
+fn changed_list(list: &ChangedRows) -> String {
+    format!("$out_{}", list.field)
 }
 
 /// Whether `code` reads the identifier `name`: an occurrence not inside a longer identifier

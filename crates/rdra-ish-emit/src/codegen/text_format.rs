@@ -21,7 +21,7 @@ pub(super) fn checked(domain: &DomainModel) -> impl Iterator<Item = TextFormat> 
             matches!(c, Expr::Takes { column, .. }
                 if matches!(&column.limit, Limit::Text { format: Some(f), .. } if f == format))
         };
-        (domain.fns.iter()).any(|f| f.conditions.iter().any(|c| checks(&c.expr)))
+        (domain.fns.iter()).any(|f| f.all_conditions().any(|c| checks(&c.expr)))
     })
 }
 

@@ -312,8 +312,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}",
+                    "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}{}",
                     f.wire,
+                    e.changed_doc(f),
                     super::joins_doc(e.guarded.contains(&f.wire)),
                     e.left_out_doc(f)
                 ),
@@ -773,14 +774,14 @@ impl Cx<'_> {
         let changed = (a.more.iter()).any(|more| more.total(&self.service).is_some());
         let out_is = if changed { "let mut out" } else { "let out" };
         // The rows of a call that adds several are stored at its end.
-        let [begun, over] = match a.more.is_empty() {
+        let [begun, over] = match !a.batched() {
             true => [String::new(), format!("&mut {tx}")],
             false => [
                 format!("    let mut {tx} = @@TxBatch::new({tx});\n"),
                 format!("&mut {tx}.tx"),
             ],
         };
-        let mutable = if a.more.is_empty() { "mut " } else { "" };
+        let mutable = if !a.batched() { "mut " } else { "" };
         // `execute_.._if` links the function whose comment has them.
         let costs = if open { &costs[..] } else { &[] };
         out.push_str(&doc(&[&lines[..], &rules, costs].concat(), ""));
@@ -835,7 +836,7 @@ impl Cx<'_> {
     fn more_rows(&self, a: &ActionPlan<'_>, taken: &[String], tx: &str) -> (String, String) {
         let error = &a.contract.error;
         let usecase = string_literal(&a.method.usecase);
-        if a.more.is_empty() {
+        if !a.batched() {
             return (
                 String::new(),
                 format!(
@@ -1179,6 +1180,7 @@ impl Cx<'_> {
                 let looked_up = (e.lookups.iter())
                     .any(|f| matches!(source, Source::Column { column, .. } if *column == f.wire))
                     && a.several(from);
+                let ordered = a.in_order(l, source);
                 let mut indent = "    ".to_string();
                 let mut close: Vec<String> = Vec::new();
                 // `before`: a statement that runs first.
@@ -1208,6 +1210,17 @@ impl Cx<'_> {
                         );
                         values
                     }
+                    From::List(i) if ordered => {
+                        let (start, ids) = (free("start", &taken), free("ids", &taken));
+                        let at = format!("{start}.{}", ident(&value.wire));
+                        let copy = clone_of(self.domain, &value.ty);
+                        let each = if value.nullable { "filter_map" } else { "map" };
+                        b.push_str(&format!(
+                            "    // In the order of their ids, so that two calls do not wait for each other.\n    let mut {ids}: {VEC}<_> = {}.iter().{each}(|{start}| {at}{copy}).collect();\n    {ids}.sort_unstable();\n    {ids}.dedup();\n",
+                            ident(&a.lists[*i].name)
+                        ));
+                        ids
+                    }
                     From::List(i) => {
                         let start = free("start", &taken);
                         enter(
@@ -1220,19 +1233,22 @@ impl Cx<'_> {
                 };
                 let mut at = match looked_up {
                     true => format!("&{place}"),
+                    false if ordered => format!("&{place}"),
                     false => format!("&{place}.{}", ident(&value.wire)),
                 };
                 let call = if looked_up {
                     format!("{call}_many")
+                } else if ordered {
+                    batch::many("load", e)
                 } else {
                     call
                 };
-                if value.nullable && !looked_up {
+                if value.nullable && !looked_up && !ordered {
                     let v = free("value", &taken);
                     enter("", format!("if let {OPTION}::Some({v}) = {at}"), b);
                     at = v;
                 }
-                let by_key = matches!(source, Source::Key { .. });
+                let by_key = matches!(source, Source::Key { .. }) && !ordered;
                 let hold_at = |id: &str| match held {
                     true => format!("{tx}.{}({id})AWAIT.map_err({failed})?;", hold(e)),
                     false => String::new(),

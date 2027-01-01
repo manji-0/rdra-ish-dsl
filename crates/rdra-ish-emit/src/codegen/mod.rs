@@ -133,7 +133,7 @@ impl Ceilings {
     fn apply(&self, domain: &mut DomainModel) -> Result<(), CodegenError> {
         let mut used = std::collections::BTreeSet::new();
         for f in &mut domain.fns {
-            for c in &mut f.conditions {
+            for c in f.all_conditions_mut() {
                 let mut label = None;
                 for limit in c.expr.column_limits_mut() {
                     let Some(n) = self.columns.get(&limit.key()).copied() else {

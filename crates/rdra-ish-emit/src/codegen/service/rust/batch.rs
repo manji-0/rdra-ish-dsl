@@ -178,7 +178,7 @@ impl Cx<'_> {
         let held = || self.service.entities.iter().filter(|e| e.batch.is_some());
         out.push_str(&doc(
             &[
-                "The stores of a call that adds several rows. They keep the rows the call reads and writes, so a".to_string(),
+                "The stores of a call that adds or changes several rows. They keep the rows the call reads and writes, so a".to_string(),
                 "further row reads again nothing the call has, and `rdra_flush` stores what the call wrote: one".to_string(),
                 "statement per table, in the order of the first write to each, where the store has the methods on".to_string(),
                 "several rows. A lookup by a column asks the database once per value.".to_string(),
@@ -303,6 +303,12 @@ impl Cx<'_> {
         let members: Vec<Member> = (self.store_members(e).into_iter())
             .chain(self.locking_members(e))
             .chain(self.list_members(e).into_iter().map(|(m, _)| m))
+            .chain(
+                (self.several_members(e).into_iter().map(|(m, _)| m)).filter(|m| {
+                    // What a call asks of the rows that those of a list name.
+                    e.batch.is_some_and(|b| b.load) && m.name == many("load", e)
+                }),
+            )
             .collect();
         if e.batch.is_none() {
             return members
@@ -338,6 +344,8 @@ impl Cx<'_> {
                     format!("match {rows}.update(&{}, row, {from}) {{\n    {OPTION}::Some(there) => {{\n        if there {{\n            self.wrote({place}, false);\n        }}\n        {RESULT}::Ok(there)\n    }}\n    {OPTION}::None => {{\n        self.rdra_store()AWAIT?;\n        {}\n    }}\n}}", self.own_id(e, "row"), passed(m))
                 } else if name == format!("delete_{noun}") {
                     format!("self.rdra_store()AWAIT?;\nlet deleted = {}?;\nif deleted {{\n    {rows}.delete(id);\n}}\n{RESULT}::Ok(deleted)", passed(m))
+                } else if name == many("load", e) {
+                    format!("self.rdra_load_ahead_{noun}(&ids.iter().collect::<{VEC}<_>>())AWAIT?;\nlet mut rows = {VEC}::with_capacity(ids.len());\nfor id in ids {{\n    rows.extend(self.load_{noun}(id)AWAIT?);\n}}\n{RESULT}::Ok(rows)")
                 } else if e.hold_many && name == many("hold", e) {
                     format!("let ids: {VEC}<_> = ids.iter().filter(|id| {rows}.locks(id)).cloned().collect();\nif !ids.is_empty() {{\n    {}?;\n}}\n{RESULT}::Ok(())", passed(m).replace("(ids)", "(&ids)"))
                 } else if e.lookups.iter().any(|f| name == format!("{}_many", finder(e, f))) {
@@ -354,6 +362,8 @@ impl Cx<'_> {
                             format!("|row| row.{at} == *value")
                         };
                         looked_up(m, "value.to_string()", &matches)
+                    } else if e.changed.contains(&f.wire) {
+                        format!("self.rdra_store()AWAIT?;\nlet found = {}?;\nfor row in &found {{\n    {rows}.keep({}, row.clone(), true);\n}}\n{RESULT}::Ok(found)", passed(m), self.own_id(e, "row"))
                     } else {
                         format!("self.rdra_store()AWAIT?;\n{}", passed(m))
                     }

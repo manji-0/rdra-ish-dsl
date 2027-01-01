@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 132 cases with 351 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 133 cases with 357 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -278,6 +278,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_derived_dates` | a `@derived` date is the date it moves plus or less its marks, past the clock's top, before mark 0, and null with it; a copy keeps the date it had | `--int-range-max 3` | `Forbidden_Loan_0`, `Forbidden_Loan_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Loan_2` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Loan_1`, `Forbidden_Loan_3` cex, z3 refuted |
 | `safety_derived_sets` | a `sets` writes the true value of a derived number: the step does not run where the Int range does not hold it, and taking a negative one away adds | `--int-range-max 2` | `Forbidden_Bill_0`, `Forbidden_Tank_4` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Bill_1` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Bill_2`, `Forbidden_Tank_3` cex, z3 refuted |
 | `safety_each_rows` | `updates(UC, E).each(Parent)` changes every matching row in one call; a row that does not match stays, and one that fails a condition refuses the call |  | `MultiForbidden_Alloc_0`, `MultiForbidden_Item_2` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Alloc_1`, `MultiForbidden_Item_3` cex, z3 refuted; `AfterAssert_Cancel_0` ok; `AfterAssert_Cancel_1`, `Deadlock_Alloc_status_held` cex |
+| `safety_each_times` | a call of `.each()` leaves a time, or that there is a value, in each row it changes, and a row that does not match keeps its null |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_2` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_3`, `MultiForbidden_Item_0` cex, z3 refuted; `AfterAssert_Seal_0` ok |
 | `safety_each_totals` | a call of `.each()` adds the amounts of all its rows to a row they share, once | `--int-range-max 3` | `Forbidden_Account_0` cex, z3 refuted, BFS ok/cex/cex; `Quantifier_Jar_0`, `Quantifier_Jar_1` ok, z3 unproved; `MultiForbidden_Line_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_edge_free_cone` | A cone of checks alone keeps no edge list |  | `AfterAssert_Deliver_0`, `AfterAssert_Refund_1` ok; `Forbidden_Ticket_0` cex, z3 refuted; `Witness_Order_status_refunded` cex |
 | `safety_event_overflow` | A raise past `k` is `EventOverflow`, and the raiser never waits for it |  | `EventOverflow_Inbox_EvNoted_Read` cex, z3 refuted; `EventOverflow_Outbox_EvQueued_Send` ok, z3 proved, BFS ok/ok/ok |

@@ -1,0 +1,42 @@
+// trap: a call of `.each()` leaves one value in a column of each row it changes: the time of the call, or
+// that the column has a value. A row that does not match keeps its null. A lost item in a sealed box
+// has no time, and every packed one has one.
+// expect Forbidden_Item_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_3: native=counterexample tlc=counterexample z3=refuted
+// expect MultiForbidden_Item_0: native=counterexample tlc=counterexample z3=refuted
+// expect AfterAssert_Seal_0: native=ok tlc=ok
+entity Box "B" {
+  id: Int @pk
+  status: Enum(open, sealed) @default(open)
+}
+entity Item "I" {
+  id: Int @pk
+  status: Enum(loose, packed, lost) @default(loose)
+  packed_at: DateTime @null
+  label: String @null
+}
+relate(Item, Box, N:1)
+usecase Bring "bring"
+usecase Put "put"
+usecase Lose "lose"
+usecase Seal "seal"
+creates(Bring, Box)
+creates(Put, Item)
+condition BoxOpen "box open"
+holds(BoxOpen, Box.status == open)
+applies_to(BoxOpen, Put)
+applies_to(BoxOpen, Lose)
+transitions(Lose, Item.status, loose -> lost)
+transitions(Seal, Box.status, open -> sealed)
+transitions(Seal, Item.status, loose -> packed)
+updates(Seal, Item).each(Box)
+sets(Seal, Item.packed_at == now)
+sets(Seal, Item.label == present)
+forbidden(Item, Item.status == packed, Item.packed_at == null)
+forbidden(Item, Item.status == lost, Item.packed_at == present)
+forbidden(Item, Item.status == packed, Item.label == null)
+forbidden(Item, Item.label == present)
+forbidden(Item, Box, Item.packed_at == null, Box.status == sealed).along(Item, Box)
+after(Seal).assert(Item.packed_at == present)

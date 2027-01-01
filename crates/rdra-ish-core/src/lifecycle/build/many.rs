@@ -797,7 +797,7 @@ fn quantified(pred: &Pred) -> Option<EntId> {
 }
 
 /// `pred` with each slot it reads moved by `at`.
-pub(in crate::lifecycle::build) fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
+pub(in crate::lifecycle) fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred {
     let term = |t: &Term| {
         t.map_leaves(&mut |t| match t {
             Term::Slot { var, at: a } => Term::Slot {

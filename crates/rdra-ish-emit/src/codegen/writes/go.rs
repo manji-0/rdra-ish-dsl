@@ -141,8 +141,26 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
     for f in &domain.fns {
         let mut lets = String::new();
         let (mut rows, mut marks, mut events) = (Vec::new(), Vec::new(), Vec::new());
+        // The loops that add the rows of a list.
+        let mut lists = String::new();
         for item in items(domain, &m, f) {
             match item {
+                Item::Rows { field, stored } => {
+                    let s = &m.stored[stored];
+                    let id = (s.key.as_ref())
+                        .map(|k| {
+                            format!(
+                                "Id: {}, ",
+                                key_of(k, |f| format!("changed.Row.{}", f.pascal))
+                            )
+                        })
+                        .unwrap_or_default();
+                    lists.push_str(&format!(
+                        "\tfor _, changed := range r.{} {{\n\t\trows = append(rows, {row_write}{{Entity: {}, {id}Row: changed.Row, Expected: changed.Expected}})\n\t}}\n",
+                        type_ident(&field),
+                        string_literal(s.entity)
+                    ));
+                }
                 Item::Put {
                     field,
                     expected,
@@ -205,6 +223,11 @@ pub(in crate::codegen) fn print(domain: &DomainModel, out: &mut String) {
             }
         }
         let mut parts = vec![format!("UseCase: {}", string_literal(&f.usecase))];
+        if !lists.is_empty() {
+            let first = std::mem::take(&mut rows).join(", ");
+            lets.push_str(&format!("\trows := []{row_write}{{{first}}}\n{lists}"));
+            parts.push("Rows: rows".to_string());
+        }
         for (label, ty, list) in [
             ("Rows", &row_write, rows),
             ("Marks", &mark_write, marks),
@@ -256,6 +279,7 @@ pub(in crate::codegen) fn writes_method(domain: &DomainModel) -> String {
             }
             fields.push(type_ident(&o.expected_name()));
         }
+        fields.extend((f.each.iter().flat_map(|e| e.lists())).map(|l| type_ident(&l.field)));
         fields.extend(f.marks_out.iter().map(|m| type_ident(&m.name)));
         fields.extend(f.raises.iter().map(|e| e.ty.clone()));
         fields.extend(f.marks_ended().into_iter().map(|(_, n)| type_ident(&n)));

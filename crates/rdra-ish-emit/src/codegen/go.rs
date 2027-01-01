@@ -9,9 +9,9 @@ use rdra_ish_core::model::{SetValue, TextFormat};
 use std::collections::BTreeSet;
 
 use super::ir::{
-    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
-    Limit, ListDecl, Local, Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step,
-    SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
+    Amount, ChangedRows, DateLine, DateLocal, DomainModel, EachTotal, Expr, Field, FieldType,
+    FnDecl, FnInput, InputType, Limit, ListDecl, Local, Operand, RecordDecl, RecordKind, RowDecl,
+    RowKey, Scalar, Step, SumDecl, VariantDecl, SENSITIVE, SENSITIVE_OF,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -65,6 +65,9 @@ pub(super) fn print(
     if options.skeletons {
         super::service::go::print(domain, &mut service);
     }
+    if service.contains("slices.") {
+        imports.insert("slices");
+    }
     let text_ceiling = |c: &super::ir::CondGuard| match &c.expr {
         super::ir::Expr::ValueCeiling { value, .. } => value.scalar() != Some(Scalar::Int),
         _ => false,
@@ -75,11 +78,11 @@ pub(super) fn print(
         }
         _ => false,
     };
-    if (domain.fns.iter()).any(|f| f.conditions.iter().any(counts)) {
+    if (domain.fns.iter()).any(|f| f.all_conditions().any(counts)) {
         imports.insert("unicode/utf8");
     }
     if service.contains("strconv.")
-        || (domain.fns.iter()).any(|f| f.conditions.iter().any(text_ceiling))
+        || (domain.fns.iter()).any(|f| f.all_conditions().any(text_ceiling))
     {
         imports.insert("strconv");
     }
@@ -1350,6 +1353,16 @@ fn print_errors(domain: &DomainModel, out: &mut String) {
             Line::Cells(vec!["Value".into(), "string".into()]),
         ],
     ));
+    if domain.fns.iter().any(|f| f.each.is_some()) {
+        out.push_str("// ChangedRow is a row of a list that a call changes: the row to write, and what it must still be\n// when it is written.\n");
+        out.push_str(&struct_decl(
+            "ChangedRow[R any]",
+            &[
+                Line::Cells(vec!["Row".into(), "R".into()]),
+                Line::Cells(vec!["Expected".into(), "ExpectedSource".into()]),
+            ],
+        ));
+    }
     let mut seen: Vec<&str> = Vec::new();
     for f in &domain.fns {
         if seen.contains(&f.usecase.as_str()) {
@@ -1492,6 +1505,14 @@ fn print_result(f: &FnDecl, out: &mut String) {
             "ExpectedSource".into(),
         ]));
     }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        let (name, row) = (super::type_ident(&list.field), f.row(list.elem));
+        lines.push(Line::Comment(format!(
+            "{name} are the {} rows the call changes, in the order it was given them.",
+            row.entity
+        )));
+        lines.push(Line::Cells(vec![name, format!("[]ChangedRow[{}]", row.ty)]));
+    }
     for m in &f.marks_out {
         lines.push(Line::Cells(vec![super::type_ident(&m.name), m.ty.clone()]));
     }
@@ -1529,7 +1550,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
 
     let (rejects, _) = error_cases(domain, &f.usecase);
     let mut doc_lines = vec![format!("runs {}", one_line(&f.doc.join(" ")))];
-    for c in &f.conditions {
+    for c in f.all_conditions() {
         doc_lines.push(format!(
             "Requires the condition {} ({}){}.",
             c.id,
@@ -1544,7 +1565,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     if go_invalid(domain, f) || domain.invalid_argument_possible(f) {
         errs.push("InvalidArgument when its arguments break what the verified model keeps");
     }
-    if rejects && !f.conditions.is_empty() {
+    if rejects && f.all_conditions().next().is_some() {
         errs.push("Rejected when a condition does not hold");
     }
     if errs.is_empty() {
@@ -1695,6 +1716,40 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         };
         out.push_str(&format!("\tif {cond} {{\n{}\t}}\n", invalid(message, "\t")));
     }
+    let tested = |e: &Expr, ind: usize| expr(domain, e, &row, &row_ty, &acc, &compared_input, ind);
+    // A call of `helper` with a function of each row, `ind` tabs in.
+    let over = |helper: &str, rows: &str, elem: usize, (ty, body): (&str, String), ind: usize| {
+        format!(
+            "{helper}({rows}, func({} {}) {ty} {{\n{2}\treturn {body}\n{2}}})\n",
+            row(elem),
+            f.row(elem).ty,
+            "\t".repeat(ind)
+        )
+    };
+    let total = |t: &EachTotal, elem: usize, rows: &str, ind: usize| {
+        let amount = value(&acc(elem, &t.amount), t.amount.wrapped);
+        format!(
+            "{}{} := {}",
+            "\t".repeat(ind),
+            local(&t.name),
+            over("sumOf", rows, elem, ("int64", amount), ind)
+        )
+    };
+    if let Some(each) = &f.each {
+        out.push_str(&format!(
+            "\t// The rows the call changes.\n\tmatching_ := {}",
+            over(
+                "rowsWhere",
+                &input(each.rows.input),
+                each.rows.elem,
+                ("bool", tested(&each.matches, 2)),
+                1
+            )
+        ));
+        for t in &each.totals {
+            out.push_str(&total(t, each.rows.elem, "matching_", 1));
+        }
+    }
     for step in f.steps() {
         let c = match step {
             Step::Condition(c) => c,
@@ -1733,6 +1788,109 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             )
         ));
     }
+    let written = |target: &Field, assigned: &Assigned| {
+        let wrap = |v: String, w: bool| if w { format!("ptrTo({v})") } else { v };
+        match assigned {
+            Assigned::From {
+                row: r,
+                field,
+                adapt,
+            } => {
+                let read = acc(*r, field);
+                let (from, to) = (field.wrapped, target.wrapped);
+                match adapt {
+                    Adapt::Same => {
+                        if is_state(domain, &f.row(*r).ty) {
+                            rewrap(read, field.nullable, from, to)
+                        } else {
+                            rewrap_copy(read, field.nullable, from, to)
+                        }
+                    }
+                    Adapt::Wrap => {
+                        format!("ptrTo({})", rewrap(read, false, from, to))
+                    }
+                    Adapt::Unwrap(_) => unreachable!("read before the result"),
+                    Adapt::AbsentNull => "nil".to_string(),
+                }
+            }
+            Assigned::Lit { lit, wrap: w } => {
+                let v = lit_go(domain, lit, &target.ty);
+                wrap(rewrap(v, false, false, target.wrapped), *w)
+            }
+            Assigned::Input { input: i, wrap: w } => {
+                let from = &f.inputs[*i];
+                let v = rewrap_copy(input(*i), from.nullable, from.wrapped, target.wrapped);
+                wrap(v, *w)
+            }
+            Assigned::Sum { row: r, field, k } => {
+                let read = value(&acc(*r, field), field.wrapped);
+                let v = format!("{read}{}", SetValue::offset_text(*k));
+                rewrap(v, false, false, target.wrapped)
+            }
+            Assigned::SumOf {
+                base,
+                amount,
+                minus,
+            } => {
+                let by = |amount: &Amount| match amount {
+                    Amount::Field { row, field } => value(&acc(*row, field), field.wrapped),
+                    Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
+                    Amount::Number(n) => n.to_string(),
+                    Amount::Local(name) => local(name),
+                };
+                let v = super::ir::sum_text(&by(base), &by(amount), *minus, super::Lang::Go);
+                rewrap(v, false, false, target.wrapped)
+            }
+            Assigned::ParentId {
+                row: r,
+                field,
+                wrap: w,
+            } => {
+                let read = acc(*r, field);
+                let v = if is_state(domain, &f.row(*r).ty) {
+                    rewrap(read, field.nullable, field.wrapped, target.wrapped)
+                } else {
+                    rewrap_copy(read, field.nullable, field.wrapped, target.wrapped)
+                };
+                wrap(v, *w)
+            }
+            Assigned::MarkId { mark, wrap: w } => {
+                wrap(format!("{}.Id", local(&f.marks_in[*mark].name)), *w)
+            }
+            Assigned::EventId { field, wrap: w, .. } => wrap(
+                format!(
+                    "{}.{}",
+                    f.event_in
+                        .as_ref()
+                        .map(|e| local(&e.name))
+                        .unwrap_or_default(),
+                    super::type_ident(field)
+                ),
+                *w,
+            ),
+            Assigned::Null => "nil".to_string(),
+            Assigned::Derived {
+                expr: e,
+                fails,
+                wrap: w,
+            } => {
+                let test = |e| expr(domain, e, &row, &row_ty, &acc, &compared_input, 3);
+                match fails {
+                    Some(fails) => {
+                        let v = format!("truth({}, {})", test(e), test(fails));
+                        rewrap(v, true, false, target.wrapped)
+                    }
+                    None => wrap(rewrap(test(e), false, false, target.wrapped), *w),
+                }
+            }
+            Assigned::Local {
+                name,
+                nullable,
+                wrap: w,
+            } => wrap(rewrap(local(name), *nullable, false, target.wrapped), *w),
+            Assigned::Switch { .. } => unreachable!("read before the result"),
+        }
+    };
     // Values read before the result: a nullable column the model keeps present, and a
     // second lifecycle column's next value.
     let mut temps = 0usize;
@@ -1742,92 +1900,24 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             OutKind::Row { ty, fields, .. } => {
                 let mut inits = Vec::new();
                 for (target, assigned) in fields {
-                    let wrap = |v: String, w: bool| if w { format!("ptrTo({v})") } else { v };
                     let v = match assigned {
                         Assigned::From {
                             row: r,
                             field,
-                            adapt,
+                            adapt: Adapt::Unwrap(message),
                         } => {
                             let read = acc(*r, field);
                             let (from, to) = (field.wrapped, target.wrapped);
-                            match adapt {
-                                Adapt::Same => {
-                                    if is_state(domain, &f.row(*r).ty) {
-                                        rewrap(read, field.nullable, from, to)
-                                    } else {
-                                        rewrap_copy(read, field.nullable, from, to)
-                                    }
-                                }
-                                Adapt::Wrap => {
-                                    format!("ptrTo({})", rewrap(read, false, from, to))
-                                }
-                                Adapt::Unwrap(message) => {
-                                    let t = format!("v_{temps}");
-                                    temps += 1;
-                                    out.push_str(&format!(
-                                        "\t{t} := {read}\n\tif {t} == nil {{\n{}\t}}\n",
-                                        invalid(message, "\t")
-                                    ));
-                                    match (from, to) {
-                                        (true, false) => value(&t, true),
-                                        _ => rewrap(format!("*{t}"), false, from, to),
-                                    }
-                                }
-                                Adapt::AbsentNull => "nil".to_string(),
+                            let t = format!("v_{temps}");
+                            temps += 1;
+                            out.push_str(&format!(
+                                "\t{t} := {read}\n\tif {t} == nil {{\n{}\t}}\n",
+                                invalid(message, "\t")
+                            ));
+                            match (from, to) {
+                                (true, false) => value(&t, true),
+                                _ => rewrap(format!("*{t}"), false, from, to),
                             }
-                        }
-                        Assigned::Lit { lit, wrap: w } => {
-                            let v = lit_go(domain, lit, &target.ty);
-                            wrap(rewrap(v, false, false, target.wrapped), *w)
-                        }
-                        Assigned::Input { input: i, wrap: w } => {
-                            let from = &f.inputs[*i];
-                            let v =
-                                rewrap_copy(input(*i), from.nullable, from.wrapped, target.wrapped);
-                            wrap(v, *w)
-                        }
-                        Assigned::Sum { row: r, field, k } => {
-                            let read = value(&acc(*r, field), field.wrapped);
-                            let v = format!("{read}{}", SetValue::offset_text(*k));
-                            rewrap(v, false, false, target.wrapped)
-                        }
-                        Assigned::SumOf {
-                            base,
-                            amount,
-                            minus,
-                        } => {
-                            let by = |amount: &Amount| match amount {
-                                Amount::Field { row, field } => {
-                                    value(&acc(*row, field), field.wrapped)
-                                }
-                                Amount::Input(i) => value(&input(*i), f.inputs[*i].wrapped),
-                                Amount::Number(n) => n.to_string(),
-                                Amount::Local(name) => local(name),
-                            };
-                            let v = super::ir::sum_text(
-                                &by(base),
-                                &by(amount),
-                                *minus,
-                                super::Lang::Go,
-                            );
-                            rewrap(v, false, false, target.wrapped)
-                        }
-                        Assigned::ParentId {
-                            row: r,
-                            field,
-                            wrap: w,
-                        } => {
-                            let read = acc(*r, field);
-                            let v = if is_state(domain, &f.row(*r).ty) {
-                                rewrap(read, field.nullable, field.wrapped, target.wrapped)
-                            } else {
-                                rewrap_copy(read, field.nullable, field.wrapped, target.wrapped)
-                            };
-                            wrap(v, *w)
-                        }
-                        Assigned::MarkId { mark, wrap: w } => {
-                            wrap(format!("{}.Id", local(&f.marks_in[*mark].name)), *w)
                         }
                         Assigned::Switch {
                             row: r,
@@ -1859,37 +1949,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                             ));
                             t
                         }
-                        Assigned::EventId { field, wrap: w, .. } => wrap(
-                            format!(
-                                "{}.{}",
-                                f.event_in
-                                    .as_ref()
-                                    .map(|e| local(&e.name))
-                                    .unwrap_or_default(),
-                                super::type_ident(field)
-                            ),
-                            *w,
-                        ),
-                        Assigned::Null => "nil".to_string(),
-                        Assigned::Derived {
-                            expr: e,
-                            fails,
-                            wrap: w,
-                        } => {
-                            let test = |e| expr(domain, e, &row, &row_ty, &acc, &compared_input, 3);
-                            match fails {
-                                Some(fails) => {
-                                    let v = format!("truth({}, {})", test(e), test(fails));
-                                    rewrap(v, true, false, target.wrapped)
-                                }
-                                None => wrap(rewrap(test(e), false, false, target.wrapped), *w),
-                            }
-                        }
-                        Assigned::Local {
-                            name,
-                            nullable,
-                            wrap: w,
-                        } => wrap(rewrap(local(name), *nullable, false, target.wrapped), *w),
+                        other => written(target, other),
                     };
                     let key = if is_variant(domain, ty) {
                         state_field(target)
@@ -1920,6 +1980,90 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             OutKind::Deleted { id: None, .. } => {}
         }
     }
+    if let Some(each) = &f.each {
+        let changed = |list: &ChangedRows, tab: &str| {
+            let (elem, name) = (list.elem, row(list.elem));
+            let (ty, entity) = (&f.row(elem).ty, &f.row(elem).entity);
+            let mut text = format!("{tab}next_ := {name}\n");
+            // The new row shares no value with the one the function was given.
+            for field in domain.flat_row(entity).1 {
+                if field.nullable && !list.writes.iter().any(|(t, _)| t.wire == field.wire) {
+                    let at = acc(elem, field);
+                    let copy = rewrap_copy(at, true, field.wrapped, field.wrapped);
+                    text.push_str(&format!("{tab}next_.{} = {copy}\n", field.pascal));
+                }
+            }
+            for (target, assigned) in &list.writes {
+                let to = format!("next_.{}", target.pascal);
+                let Assigned::Switch {
+                    row: r,
+                    field,
+                    enum_ty,
+                    arms,
+                } = assigned
+                else {
+                    text.push_str(&format!("{tab}{to} = {}\n", written(target, assigned)));
+                    continue;
+                };
+                text.push_str(&format!("{tab}switch {} {{\n", acc(*r, field)));
+                for (from, into) in arms {
+                    text.push_str(&format!(
+                        "{tab}case {enum_ty}{}:\n{tab}\t{to} = {enum_ty}{}\n",
+                        from.ident, into.ident
+                    ));
+                }
+                text.push_str(&format!("{tab}}}\n"));
+            }
+            let expected = match domain.sums.iter().find(|s| s.entity == *entity) {
+                Some(sum) => format!(
+                    "ExpectedSource{{Column: {}, Value: string({})}}",
+                    string_literal(&sum.tag.wire),
+                    value(&acc(elem, &sum.tag), sum.tag.wrapped)
+                ),
+                None => "ExpectedSource{}".to_string(),
+            };
+            let rows = changed_list(list);
+            format!("{text}{tab}{rows} = append({rows}, ChangedRow[{ty}]{{Row: next_, Expected: {expected}}})\n")
+        };
+        for n in &each.named {
+            out.push_str(&format!(
+                "\tvar {} []ChangedRow[{}]\n\tfor _, {} := range {} {{\n\t\tnaming_ := {}\t\tif len(naming_) == 0 {{\n\t\t\tcontinue\n\t\t}}\n",
+                changed_list(&n.rows),
+                f.row(n.rows.elem).ty,
+                row(n.rows.elem),
+                input(n.rows.input),
+                over(
+                    "rowsWhere",
+                    "matching_",
+                    each.rows.elem,
+                    ("bool", tested(&n.key, 3)),
+                    2
+                )
+            ));
+            for t in &n.totals {
+                out.push_str(&total(t, each.rows.elem, "naming_", 2));
+            }
+            for c in &n.conditions {
+                out.push_str(&format!(
+                    "\t\tif {} {{\n{}\t\t}}\n",
+                    tested(&Expr::Not(Box::new(c.expr.clone())), 2),
+                    fail(
+                        "Rejected",
+                        format!("&{}", rejected(&c.id, &c.label, c.site.as_deref())),
+                        "\t\t"
+                    )
+                ));
+            }
+            out.push_str(&format!("{}\t}}\n", changed(&n.rows, "\t\t")));
+        }
+        out.push_str(&format!(
+            "\tvar {} []ChangedRow[{}]\n\tfor _, {} := range matching_ {{\n{}\t}}\n",
+            changed_list(&each.rows),
+            f.row(each.rows.elem).ty,
+            row(each.rows.elem),
+            changed(&each.rows, "\t\t")
+        ));
+    }
     for o in &f.outputs {
         let expected = match f.expected(o) {
             super::ir::Expected::Absent => "ExpectedSource{Absent: true}".to_string(),
@@ -1933,6 +2077,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         parts.push(format!(
             "{}: {expected}",
             super::type_ident(&o.expected_name())
+        ));
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        parts.push(format!(
+            "{}: {}",
+            super::type_ident(&list.field),
+            changed_list(list)
         ));
     }
     let part = |s: &super::ir::MarkSource| match s {
@@ -1976,6 +2127,11 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         f.result,
         parts.join(", ")
     ));
+}
+
+/// The variable that holds the changed rows of `list`.
+fn changed_list(list: &ChangedRows) -> String {
+    format!("out_{}", list.field)
 }
 
 /// Whether the statement of `l` turns an int64 into its text, or a text into an int64.
@@ -3059,6 +3215,8 @@ pub(super) fn print_helpers(out: &mut String) {
         ("intOf", INT_OF),
         ("movedDate", MOVED),
         ("truth", TRUTH),
+        ("rowsWhere", "// rowsWhere returns the rows of rows that make p hold.\nfunc rowsWhere[T any](rows []T, p func(T) bool) []T {\n\tvar out []T\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tout = append(out, r)\n\t\t}\n\t}\n\treturn out\n}\n\n"),
+        ("sumOf", "// sumOf adds up n of every row of rows. It ends at the largest int64, or the least, where the sum goes past it.\nfunc sumOf[T any](rows []T, n func(T) int64) int64 {\n\tvar sum int64\n\tfor _, r := range rows {\n\t\tv := n(r)\n\t\tnext := sum + v\n\t\tif v > 0 && next < sum {\n\t\t\tnext = 1<<63 - 1\n\t\t} else if v < 0 && next > sum {\n\t\t\tnext = -1 << 63\n\t\t}\n\t\tsum = next\n\t}\n\treturn sum\n}\n\n"),
         ("countOf", "// countOf counts the rows of rows that make p hold.\nfunc countOf[T any](rows []T, p func(T) bool) int {\n\tn := 0\n\tfor _, r := range rows {\n\t\tif p(r) {\n\t\t\tn++\n\t\t}\n\t}\n\treturn n\n}\n\n"),
     ];
     for (name, text) in formats.into_iter().chain(helpers) {

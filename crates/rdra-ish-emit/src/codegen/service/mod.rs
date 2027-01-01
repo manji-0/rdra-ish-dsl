@@ -110,6 +110,8 @@ pub(super) struct EntityStore<'d> {
     /// The finders, by column, whose condition no row held by [`ActionPlan::holds`] guards against
     /// a row that joins: the store locks the table.
     pub guarded: BTreeSet<String>,
+    /// The finders, by column, whose rows some call changes, so that the store locks them for it.
+    pub changed: BTreeSet<String>,
     /// Whether some action reads every row for a condition.
     pub whole: bool,
     /// Whether some action keeps rows from being added below a row of it ([`ActionPlan::holds`]).
@@ -147,6 +149,14 @@ impl EntityStore<'_> {
         states
             .filter(|s| !counting.iter().any(|c| c == s))
             .collect()
+    }
+
+    /// What the doc of a finder says of a call that changes the rows it returns.
+    pub fn changed_doc(&self, finder: &Field) -> &'static str {
+        match self.changed.contains(&finder.wire) {
+            true => " A call changes the rows: lock each for a write, in the order of their ids, or two calls can each wait for the other.",
+            false => "",
+        }
     }
 
     /// What the doc of a finder says of the rows it may leave out.
@@ -442,11 +452,31 @@ impl<'d> ActionPlan<'d> {
                 .filter_map(|m| f.rows.iter().find(|r| r.param == Some(m.param)))
                 .any(|r| r.entity == e.port.entity);
             marked
+                || (f.each.iter().flat_map(|e| e.lists()))
+                    .any(|list| f.row(list.elem).entity == e.port.entity)
                 || (f.outputs.iter()).any(|o| match &o.kind {
                     OutKind::Deleted { row, .. } => f.row(*row).entity == e.port.entity,
                     OutKind::Row { ty, .. } => is_of(e, ty) && f.expected(o) != Expected::Absent,
                 })
         })
+    }
+
+    /// Whether its call runs over stores that keep what it writes until its end, since it may
+    /// write many rows ([`batch`]).
+    pub fn batched(&self) -> bool {
+        !self.more.is_empty() || self.fns.iter().any(|f| f.each.is_some())
+    }
+
+    /// Whether a function of it changes rows of the list `l`.
+    fn changes(&self, l: &RowList) -> bool {
+        (self.fns.iter().filter_map(|f| Some((f, f.each.as_ref()?))))
+            .any(|(f, each)| each.lists().any(|x| f.inputs[x.input].name == l.name))
+    }
+
+    /// Whether the rows of `l` that `source` names are loaded in the order of their ids, each
+    /// once: two calls that change the same rows then do not wait for each other.
+    pub fn in_order(&self, l: &RowList, source: &Source) -> bool {
+        matches!(source, Source::Key { from, .. } if self.several(from)) && self.changes(l)
     }
 
     /// Whether it loads rows of `e` by their ids.
@@ -786,6 +816,7 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 finders: Vec::new(),
                 counting: BTreeMap::new(),
                 guarded: BTreeSet::new(),
+                changed: BTreeSet::new(),
                 whole: false,
                 hold: false,
                 update: false,
@@ -810,6 +841,15 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 }
             }
             store.finders.sort_by(|a, b| a.wire.cmp(&b.wire));
+            store.changed = (actions.iter())
+                .flat_map(|a| a.lists.iter().filter(|l| a.changes(l)))
+                .filter(|l| l.entity == e.entity)
+                .flat_map(|l| &l.sources)
+                .filter_map(|s| match s {
+                    Source::Column { column, .. } => Some(column.clone()),
+                    _ => None,
+                })
+                .collect();
             store.counting = (store.finders.iter())
                 .filter_map(|f| {
                     let of = |l: &&RowList| {
@@ -853,6 +893,8 @@ pub(super) fn service(domain: &DomainModel) -> Option<Service<'_>> {
                 // such write names the state the row must still be in.
                 assert!(store.sum.is_none() || expected != Expected::Present);
             }
+            store.update |= (domain.fns.iter().flat_map(|f| f.each.iter().map(move |e| (f, e))))
+                .any(|(f, each)| each.lists().any(|l| f.row(l.elem).entity == e.entity));
             // A row that is marked as deleted keeps its key.
             store.buries = store.delete && (e.key.column().is_some() || e.marker.is_some());
             store
@@ -1128,6 +1170,21 @@ fn lists(port: &PortDecl, sums: &[SumDecl], fns: &[&FnDecl]) -> Vec<RowList> {
         }
     }
     for f in fns {
+        if let Some(each) = &f.each {
+            // The matching rows, and those each of them names: one more changes what is written.
+            let named = each.named.iter().map(|n| Expr::Exists {
+                input: n.rows.input,
+                elem: n.rows.elem,
+                body: Box::new(n.key.clone()),
+            });
+            let body = std::iter::once(each.matches.clone()).chain(named).collect();
+            let rows = Expr::Exists {
+                input: each.rows.input,
+                elem: each.rows.elem,
+                body: Box::new(Expr::And(body)),
+            };
+            quantifiers(port, sums, f, &rows, None, &mut Vec::new(), &mut found);
+        }
         let derived = f.outputs.iter().flat_map(|o| match &o.kind {
             OutKind::Row { fields, .. } => fields.as_slice(),
             OutKind::Deleted { .. } => &[],

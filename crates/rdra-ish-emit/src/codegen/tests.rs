@@ -625,6 +625,73 @@ creates(Calculate, Calc)
     }
 }
 
+/// A call on every matching row (`updates(..).each(..)`) is one function over the list. Where the
+/// caller gives each row a value, or a handler runs on each row, the service writes it.
+#[test]
+fn a_call_on_every_matching_row_is_one_function_or_has_a_reason() {
+    let src = |more: &str| {
+        format!(
+            r#"
+entity Order "O" {{
+  id: Int @pk
+  status: Enum(open, cancelled) @default(open)
+}}
+entity OrderLine "L" {{
+  id: Int @pk
+  hold: Enum(held, released) @default(held) @end(held, released)
+  note: String @null
+  seen: Enum(no, yes) @default(no) @end(no, yes)
+}}
+entity Log "G" {{ id: Int @pk }}
+relate(OrderLine, Order, N:1)
+usecase Start "S"
+usecase Add "A"
+usecase Cancel "C"
+usecase Tell "T"
+event Gone "g"
+creates(Start, Order)
+creates(Add, OrderLine)
+transitions(Cancel, Order.status, open -> cancelled)
+transitions(Cancel, OrderLine.hold, held -> released)
+updates(Cancel, OrderLine).each(Order)
+{more}
+"#
+        )
+    };
+    let handled = "raises(Cancel, Gone)\ntriggers(Gone, Tell)\n";
+    for (more, why) in [
+        (String::new(), None),
+        (format!("{handled}creates(Tell, Log)"), None),
+        (
+            format!("{handled}transitions(Tell, OrderLine.seen, no -> yes)"),
+            Some("raises Gone once for each row of `.each`, which its handlers read"),
+        ),
+        (
+            "sets(Cancel, OrderLine.note == present)".to_string(),
+            Some("the caller gives OrderLine.note of each row of `.each`"),
+        ),
+    ] {
+        for (lang, name) in [
+            (Lang::TypeScript, "export function cancel("),
+            (Lang::Rust, "pub fn cancel("),
+            (Lang::Go, "func Cancel("),
+        ] {
+            let code = generated_from(&src(&more), "each.rdra", lang);
+            assert_eq!(
+                code.contains(name),
+                why.is_none(),
+                "{lang:?} {more}\n{code}"
+            );
+            if let Some(why) = why {
+                assert!(
+                    code.contains(&format!("// - Cancel: {why}")),
+                    "{lang:?} {more}\n{code}"
+                );
+            }
+        }
+    }
+}
+
 /// A key has a type of its own, and of two sums that read each other neither can be made first: a
 /// step that adds either gets no function, with the reason, in place of code that does not compile.
 #[test]

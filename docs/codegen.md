@@ -734,6 +734,40 @@ their ids, and a store without `loadMany` in the order you give. Two orders that
 products in opposite orders deadlock. The database ends one of them with `40P01` after its
 `deadlock_timeout`, 1 s by default, and the order has to run again.
 
+#### A call on every matching row
+
+[`updates(CancelOrder, OrderLine).each(Order)`](./language-reference.md#every-matching-row-in-one-call-each) is one
+function for the whole call. It takes the order and the lines, and returns the order and the lines it changes:
+
+```rust
+pub fn cancel_order(order: OrderOpen, order_line_rows: &[OrderLineRow]) -> Result<CancelOrderResult, CancelOrderError>;
+
+pub struct CancelOrderResult {
+    pub order: OrderCancelled,
+    pub order_expected: ExpectedSource,
+    /// The lines the call changes, in the order given, each with what it must still be when it is written.
+    pub order_line_rows: Vec<ChangedRow<OrderLineRow>>,
+}
+```
+
+- **Which lines.** Pass the lines as the store holds them. The function picks the ones the model changes: those of the
+  order that hold a `from` value. Lines of another order, and those already shipped, are neither changed nor returned.
+  With no line to change, the order alone changes.
+- **Conditions.** One line that fails a condition of the use case makes the call `Rejected`, and nothing is written.
+- **Amounts.** Where the lines add to a row they name, as entries do to their account, the function takes those rows as
+  a list too (`account_rows`) and returns each once, with the sum of its lines. A sum past the
+  column's ceiling, or below 0, is `Rejected`.
+
+`execute_cancel_order(db, order)` takes the id of the order alone. It reads the lines itself, calls the function and
+stores what it returns in one transaction. It locks the order, then the lines in the order of their ids, then the rows
+they name in the order of theirs, so two calls that share accounts wait for each other and do not deadlock. A change
+to a line waits too, and is checked again after the call. The number of SQL statements does not grow with the lines
+where the store has the [members on several rows](./cli-reference.md#members-on-several-rows).
+
+The service writes the call itself, with the reason under "Use cases with no function" in the header, where the
+caller gives each line a value (`sets(CancelOrder, OrderLine.reason == present)`), or where the handler of an event the
+call raises runs on each line.
+
 #### What a call costs
 
 Where the generated code cannot ask the database for less, the comment of `execute<UseCase>` says so in a
@@ -1026,14 +1060,13 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
 - The Verus crate covers no `Int` or nullable column, `now`, proposition, run mark, split use
   case, event, choice, entity no use case creates, optional key, deleted parent, nested
   quantifier, condition on a successor or created row, two rows of one entity in one action,
-  ordering comparison, entity whose key is not one `Int` column, list argument, or input
+  ordering comparison, entity whose key is not one `Int` column, list argument, `.each`, or input
   other than a row's id. Verus may also reject a model in scope: a rule that holds but
   is not inductive with the key lemmas alone fails its preservation lemma.
-- A use case with [`updates(..).each(..)`](./language-reference.md#every-matching-row-in-one-call-each) gets no
-  function. The header lists it under "Use cases with no function", and the trait or interface the service implements has
-  one member for the whole call (`run_cancel_order`). Lock the rows that match in the order of their keys, check each,
-  and write them all in one transaction. No trace of `--conformance` and no case of `--pbt` calls it (the coverage lists
-  it as left out), so test it in the service.
+- Two shapes of [`updates(..).each(..)`](#a-call-on-every-matching-row) get no function: the trait or interface the
+  service implements has one member for the whole call (`run_cancel_order`). Lock the rows that match in the order of
+  their keys, check each, and write them all in one transaction. No trace of `--conformance` and no case of `--pbt`
+  calls such a use case (the coverage lists it as left out), so test it in the service.
 - The contracts and the conformance port need every entity to have a primary key. It is not
   one `Bool` column, a key over several columns does not hold the state column, and no use
   case writes a column of one. For another model the code has no contracts, its header says

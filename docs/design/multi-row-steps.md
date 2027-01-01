@@ -5,7 +5,7 @@
 <!-- constrained-by ../language-reference.md#several-rows-in-one-call-many -->
 
 Status (2027-01-02): every matching child (`.each`) is in `check` and `verify`, with the proof, TLC, and the Lean
-model. The generators and two roles are not built. The [decisions](#decisions) are the owner's.
+model, and in the generated Rust, TypeScript and Go. Two roles are not built. The [decisions](#decisions) are the owner's.
 
 ## Problem
 
@@ -20,7 +20,7 @@ The evaluation behind this work counted 14 requirements that were bent or droppe
 
 | Shape | Example | Requirements | State |
 |---|---|---|---|
-| Every matching child of a row | Cancel an order and release all its lines | 5 | In `check` and `verify` |
+| Every matching child of a row | Cancel an order and release all its lines | 5 | In `check`, `verify` and `codegen` |
 | Two rows told apart by a role | Transfer, swap | 4 | Designed, not prototyped |
 | A new row beside an old one | A new price ends the old one | 1 | Designed as two roles, not prototyped |
 | Several new rows under a row that exists | Allocate a line over lots | 4 | Out of scope: an extension of `creates(..).many()` |
@@ -98,14 +98,57 @@ Both prototypes give the "all at once" counts.
 ## What is left
 
 - **Shapes refused today** (`UnsupportedEach`): a choice of each row's next state, a chosen value (`chooses`), a copy to
-  the row, a calculated amount, and a transition of the row a child names.
+  the row, a calculated amount, a transition of the row a child names, a time that a rule compares with another, and a
+  split use case.
 - **Cones.** A rule on the order alone reads the lines too, though lines that only take fixed values cannot refuse a call.
 - **Totals in the proof.** A rule on a sum of lines needs an argument of its own (the sum changes by
   what the matching lines add). Until then those rules stay searched only.
 - **The semantic reference** (`semref/`) leaves the effect out, as it does `.many()`, so claim I1 has no second reading of it.
-- **The generators** write no function for such a use case; the service does. They have to load the matching rows under a
-  lock, in key order, and store them in one transaction. For two roles, lock in key order as well, or opposite transfers
-  deadlock.
+- **Two roles in the generators.** Lock both rows in key order, or opposite transfers deadlock.
+
+## The generated code
+
+<!-- derived-from #representation -->
+<!-- constrained-by ./codegen-skeletons.md#the-choices -->
+
+Status: built. The names are those of Rust.
+
+**One function for the whole call**, as the model has one step:
+
+```rust
+pub fn cancel_order(order: OrderOpen, order_line_rows: &[OrderLineRow])
+    -> Result<CancelOrderResult, CancelOrderError>;
+
+pub struct CancelOrderResult {
+    pub order: OrderCancelled,
+    pub order_expected: ExpectedSource,
+    /// The lines the call changes, in the order given, each with the state it must still be in.
+    pub order_line_rows: Vec<ChangedRow<OrderLineRow>>,
+}
+```
+
+- The caller passes the lines as the store holds them, as it does for a condition over a list. The function picks those
+  of the order that match, so no service repeats the condition, and a line of another order changes nothing.
+- A matching line that fails a condition of the use case is `Rejected`, and nothing is written. No matching line is a success.
+- An amount added to a row the lines name takes those rows as a list too (`account_rows: &[Account]`) and returns the changed ones.
+- `execute_cancel_order(db, order)` loads, calls and stores in one transaction, as for any use case. It takes no line ids.
+
+**The stores** have no new member. The lines are found by the parent's key, and `hold` on the parent keeps lines from
+being added. Rows lock in one order in every call: the parent, then the lines by id, then the rows they name by id. The changed lines go back by
+`update_many`, one statement, where the store has it, and by one `update` each where it does not.
+
+**The traces** call it with two lines under one order, as they do for `.many()`: both match, one matches, none does, and one
+fails a condition. So a service that changes the first line only fails.
+
+**Left to the service**, with the reason in the header: an event whose handler runs on a line, since one call
+would raise it once for each line; and a value the caller gives each line, which needs a list of its own. The Verus crate
+covers no such call.
+
+Rejected:
+
+- **One function for the order and one for each line**, as `.many()` has. Each line would be right by itself and the call as a whole would be
+  nobody's: which lines to pass, and that all of them are, would be the service's to get right.
+- **Taking the ids of the lines from the caller.** A line left out breaks the rule the step is for.
 
 ## Order of work
 
@@ -113,7 +156,7 @@ Both prototypes give the "all at once" counts.
 
 1. Done: a second prototype with one action, the two false violations gone, the same counts.
 2. Done: every matching child, in `check` and `verify`, with the checks of the proof complete.
-3. The same in the three generators and the conformance traces.
+3. Done: the same in the three generators, the conformance traces and the property tests.
 4. Two roles, and with them a new row beside an old one.
 
 ## Decisions

@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{
-    Addend, Amount, ArgCheck, Assigned, CmpOp, DateLocal, DomainModel, Expr, Field, FnDecl,
-    InputType, Lit, Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar, TimeOperand,
+    Addend, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, DateLocal, DomainModel, Expr, Field,
+    FnDecl, InputType, Lit, Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar,
+    TimeOperand,
 };
 use super::super::service::computed::{self, Number};
 
@@ -298,6 +299,29 @@ impl Call<'_, '_> {
                 maybe.push(refusal());
             }
         }
+        // What the use case asks of each row that the matching ones add to.
+        for n in self.f.each.iter().flat_map(|e| &e.named) {
+            let Some(rows) = self.changed(&n.rows) else {
+                return Verdict::Unknown;
+            };
+            for at in rows {
+                self.bind(n.rows.elem, at);
+                for c in &n.conditions {
+                    match self.eval(&c.expr) {
+                        Some(true) => {}
+                        Some(false) => {
+                            return Verdict::Refused(Refusal {
+                                kind: "Rejected",
+                                status: 422,
+                                code: c.id.clone(),
+                                detail: c.label.clone(),
+                            })
+                        }
+                        None => return Verdict::Unknown,
+                    }
+                }
+            }
+        }
         if self.f.locals.iter().any(|l| self.local(l).is_none())
             || self.f.dates.iter().any(|d| self.date(d).is_none())
         {
@@ -312,6 +336,65 @@ impl Call<'_, '_> {
             None => self.elems.borrow()[r - self.found.len()],
         };
         &self.rows[at]
+    }
+
+    /// Has the row `elem` of a list stand for the one at `at`.
+    fn bind(&self, elem: usize, at: usize) {
+        self.elems.borrow_mut()[elem - self.found.len()] = at;
+    }
+
+    /// The places in `rows` of those that `body` holds for, as the row `elem`.
+    fn places(&self, elem: usize, body: &Expr) -> Option<Vec<usize>> {
+        let entity = self.machine.entity(&self.f.row(elem).entity)?;
+        let of = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.entity == entity);
+        let held = self.over(elem, body)?;
+        Some(
+            (of.zip(held))
+                .filter(|(_, v)| *v)
+                .map(|((at, _), _)| at)
+                .collect(),
+        )
+    }
+
+    /// The places in `rows` of the rows of `list` that the function changes.
+    fn changed(&self, list: &ChangedRows) -> Option<Vec<usize>> {
+        let each = self.f.each.as_ref()?;
+        match each.named.iter().find(|n| n.rows.elem == list.elem) {
+            None => self.places(each.rows.elem, &each.matches),
+            Some(n) => {
+                let named = Expr::Exists {
+                    input: each.rows.input,
+                    elem: each.rows.elem,
+                    body: Box::new(Expr::And(vec![each.matches.clone(), n.key.clone()])),
+                };
+                self.places(n.rows.elem, &named)
+            }
+        }
+    }
+
+    /// The sum `name` of a number of each matching row, or of those that name the row at hand.
+    fn total(&self, name: &str) -> Option<Val> {
+        let each = self.f.each.as_ref()?;
+        let (total, body) = match each.totals.iter().find(|t| t.name == name) {
+            Some(t) => (t, each.matches.clone()),
+            None => each.named.iter().find_map(|n| {
+                let t = n.totals.iter().find(|t| t.name == name)?;
+                Some((t, Expr::And(vec![each.matches.clone(), n.key.clone()])))
+            })?,
+        };
+        let mut sum = 0_i64;
+        for at in self.places(each.rows.elem, &body)? {
+            self.bind(each.rows.elem, at);
+            let Val::Is(text) = self.field(each.rows.elem, &total.amount) else {
+                return None;
+            };
+            sum = sum.saturating_add(text.parse().ok()?);
+        }
+        Some(Val::Is(sum.to_string()))
     }
 
     fn field(&self, r: usize, field: &Field) -> Val {
@@ -383,6 +466,7 @@ impl Call<'_, '_> {
             .find(|l| l.name == name)
             .and_then(|l| self.local(l))
             .or_else(|| date.and_then(|d| self.date(d)))
+            .or_else(|| self.total(name))
             .unwrap_or(Val::Unknown)
     }
 
@@ -666,6 +750,24 @@ impl Call<'_, '_> {
                         None => created.push(row),
                     }
                 }
+            }
+        }
+        for list in self.f.each.iter().flat_map(|e| e.lists()) {
+            let Some(rows) = self.changed(list) else {
+                return Verdict::Unknown;
+            };
+            for at in rows {
+                self.bind(list.elem, at);
+                let mut row = self.rows[at].clone();
+                let columns = &machine.port.entities[row.entity].columns;
+                for (field, assigned) in &list.writes {
+                    let at = columns.iter().position(|c| c.wire == field.wire);
+                    let (Some(at), Some(text)) = (at, self.assigned(assigned)) else {
+                        return Verdict::Unknown;
+                    };
+                    row.texts[at] = text;
+                }
+                next[at] = Some(row);
             }
         }
         let mut next: Vec<Row> = next.into_iter().flatten().collect();

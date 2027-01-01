@@ -170,11 +170,9 @@ fn files_of(model: &str, name: &str, table: &str) -> PathBuf {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     std::fs::write(dir.join("model/rdra.toml"), table).unwrap();
-    std::fs::copy(
-        fixtures().join(format!("{model}.rdra")),
-        dir.join(format!("model/{model}.rdra")),
-    )
-    .unwrap();
+    let from = fixtures().join(format!("{model}.rdra"));
+    let to = dir.join("model").join(from.file_name().unwrap());
+    std::fs::copy(from, to).unwrap();
     dir
 }
 
@@ -407,6 +405,44 @@ fn a_mistake_in_the_lines_of_a_request_fails_the_run() {
         "{all}"
     );
     assert!(!all.contains("no call ran of"), "{all}");
+}
+
+/// The APIs of two calls of each_rows.rdra.
+const EACH_APIS: &str = r#"
+api CancelApi "Cancel" method POST path "/orders/{order_id}/cancel" auth none
+api PostApi "Post" method POST path "/batches/{batch_id}/post" auth none
+maps_field(CancelApi.order_id, Order.id)
+maps_field(PostApi.batch_id, Batch.id)
+invokes(CancelOrder, CancelApi)
+invokes(Post, PostApi)
+"#;
+
+/// A call of `updates(..).each(..)` changes the rows that the model does, sent through a handler.
+#[test]
+fn a_call_on_every_matching_row_goes_through_a_handler() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let dir = project_of("../each_rows", "each", SMALL_NUMBERS);
+    let model = dir.join("model/each_rows.rdra");
+    let text = std::fs::read_to_string(&model).unwrap();
+    // The cases hold no value for a time that an earlier call wrote.
+    let text = text.replace("sets(Post, Entry.done_at == now)\n", "");
+    std::fs::write(&model, format!("{text}{EACH_APIS}")).unwrap();
+    generate(&dir);
+    let send = r#"    let status = ticket::app::answer(db, &request.path);
+    HttpResponse { status, body: String::new() }
+"#;
+    finish(&dir, "each.rs", send);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
+    let faults = [
+        ("cancel_closes", "CancelApi", "and the model has"),
+        ("refusal_hidden", "PostApi", "the model refuses the call"),
+    ];
+    finds_each(&dir, &faults);
 }
 
 /// Each mistake in a handler, as [`LINE_FAULTS`] has those of the lines.

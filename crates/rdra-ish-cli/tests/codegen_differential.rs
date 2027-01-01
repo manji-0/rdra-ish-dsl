@@ -43,8 +43,8 @@ use rdra_ish_core::model::{
 use rdra_ish_core::SemanticModel;
 use rdra_ish_emit::codegen::conformance::eval::{now, Given};
 use rdra_ish_emit::codegen::ir::{
-    Adapt, Amount, Assigned, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType, Lit,
-    MarkSource, Operand, OutKind, Scalar,
+    Adapt, Amount, Assigned, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
+    Limit, Lit, MarkSource, Operand, OutKind, Scalar,
 };
 use rdra_ish_emit::codegen::{generate, CheckStatus, Lang, Options};
 use rdra_ish_syntax::ast::ArithOp;
@@ -241,6 +241,17 @@ fn scalar_sentinels_have_the_shapes_the_parsers_take() {
     );
 }
 
+/// Whether the values of `f` have a `@format`.
+fn formatted(f: &Field) -> bool {
+    matches!(
+        f.limit,
+        Some(Limit::Text {
+            format: Some(_),
+            ..
+        })
+    )
+}
+
 /// How a column's value is known.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Known {
@@ -274,6 +285,12 @@ impl Conc<'_> {
         match id_repr(self.domain, &ty) {
             Scalar::Int => json!(100 * (slot as i64 + 1) + 7),
             Scalar::Bool => json!(slot % 2 == 1),
+            // The one format of a key here is a UUID.
+            _ if (entity_fields(self.domain, entity).iter())
+                .any(|f| f.ty == FieldType::Id(ty.clone()) && formatted(f)) =>
+            {
+                json!(format!("00000000-0000-4000-8000-{slot:012}"))
+            }
             _ => json!(format!("{entity}#{slot}")),
         }
     }
@@ -504,7 +521,11 @@ fn arguments(
         let value = match &input.ty {
             InputType::Rows(ty) => c.rows(pre, &list_entity(c.domain, ty)),
             InputType::Value(ty) if f.clock() == Some(i) => {
-                json!(date_of(c.domain, ty, now(ts, pre).expect("a clock"), true))
+                match now(ts, pre) {
+                    Some(mark) => json!(date_of(c.domain, ty, mark, true)),
+                    // No rule reads the time.
+                    None => sentinel(c.domain, ty, "now"),
+                }
             }
             // Of a refusal a value of the test's own, or the one the row holds where a condition
             // compares it: BFS refuses the values of its range alone, and a function may well
@@ -809,6 +830,48 @@ fn expected(
                     row.insert(target.wire.clone(), value.clone());
                     out.push((format!("{prefix}{}", target.wire), value, Known::Derived));
                 }
+            }
+        }
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        let InputType::Rows(ty) = &f.inputs[list.input].ty else {
+            panic!("{}: {} is no list", f.name, list.field);
+        };
+        let entity = list_entity(c.domain, ty);
+        let e = c.entity(&entity);
+        let fields = entity_fields(c.domain, &entity);
+        let written = |field: &Field| (list.writes.iter()).find(|(w, _)| w.wire == field.wire);
+        // The rows a tracked column of which the move writes, in the order of the list.
+        let changed: Vec<usize> = (0..ts.slots(e))
+            .filter(|s| pre.is_present(ts, e, *s))
+            .filter(|s| {
+                let value = |state, field| c.column(state, &entity, *s, field);
+                (fields.iter().filter(|x| written(x).is_some()))
+                    .any(|x| value(pre, x).1 == Known::Exact && value(pre, x) != value(post, x))
+            })
+            .collect();
+        out.push((
+            format!("count.{}", list.field),
+            json!(changed.len()),
+            Known::Exact,
+        ));
+        for (at, slot) in changed.into_iter().enumerate() {
+            for field in fields {
+                let (held, known) = c.column(pre, &entity, slot, field);
+                let (value, known) = match (written(field), known) {
+                    (Some((_, Assigned::Input { input, .. })), _) => {
+                        (input_arg(*input).clone(), Known::Untracked)
+                    }
+                    (Some((_, Assigned::Sum { k, .. })), Known::Untracked) => {
+                        let n = held.as_i64().expect("a number");
+                        (json!(n + k), Known::Untracked)
+                    }
+                    (Some(_), Known::Exact) => c.column(post, &entity, slot, field),
+                    (Some((_, a)), _) => panic!("{}: {} is {a:?}", f.name, field.wire),
+                    (None, known) => (held, known),
+                };
+                let path = format!("each.{}.{at}.{}", list.field, field.wire);
+                out.push((path, value, known));
             }
         }
     }
@@ -1445,6 +1508,18 @@ fn rust_driver(d: &DomainModel) -> String {
                 OutKind::Deleted { id: None, .. } => {}
             }
         }
+        for list in f.each.iter().flat_map(|e| e.lists()) {
+            let InputType::Rows(ty) = &f.inputs[list.input].ty else {
+                panic!("{}: {} is no list", f.name, list.field);
+            };
+            let (name, rows) = (&list.field, rs_ident(&list.field));
+            pairs.push(format!(
+                "(\"each.{name}\", DrvJ::Arr(r.{rows}.iter().map(|c| enc_{ty}(&c.row)).collect()))"
+            ));
+            pairs.push(format!(
+                "(\"count.{name}\", DrvJ::Num(r.{rows}.len() as i64))"
+            ));
+        }
         for m in &f.marks_out {
             let id_ty = d
                 .marks
@@ -1734,6 +1809,15 @@ fn go_driver(d: &DomainModel) -> String {
                 OutKind::Deleted { id: None, .. } => {}
             }
         }
+        for list in f.each.iter().flat_map(|e| e.lists()) {
+            let InputType::Rows(ty) = &f.inputs[list.input].ty else {
+                panic!("{}: {} is no list", f.name, list.field);
+            };
+            let (name, rows) = (&list.field, type_ident(&list.field));
+            pairs.push(format!(
+                "\"each.{name}\": drvChanged(r.{rows}, drvEnc{ty}), \"count.{name}\": len(r.{rows})"
+            ));
+        }
         for m in &f.marks_out {
             let id_ty = d
                 .marks
@@ -1779,6 +1863,9 @@ fn go_driver(d: &DomainModel) -> String {
     }
     run.push_str("\t}\n\tpanic(fmt.Sprintf(\"driver: no function %d\", f))\n}\n");
     out.push_str(&run);
+    if d.fns.iter().any(|f| f.each.is_some()) {
+        out.push_str("\nfunc drvChanged[R any](rows []ChangedRow[R], enc func(R) map[string]any) []any {\n\tout := []any{}\n\tfor _, c := range rows {\n\t\tout = append(out, enc(c.Row))\n\t}\n\treturn out\n}\n");
+    }
     out
 }
 
@@ -1870,8 +1957,15 @@ fn drive(exe: &Path, cases: &[Case]) -> Vec<Json> {
 
 /// The value at a path: `row.<out>.<column>` is a column of a returned row (the driver
 /// returns the row as an object under `row.<out>`); `deleted.<out>`, `mark.<name>` and
-/// `event.<type>.<field>` are ids under their own keys.
+/// `event.<type>.<field>` are ids under their own keys. `each.<list>.<n>.<column>` is a column of
+/// the changed row `n` of a list, of which `count.<list>` is the number.
 fn at<'j>(ran: &'j Json, path: &str) -> Option<&'j Json> {
+    if let Some(rest) = path.strip_prefix("each.") {
+        let mut parts = rest.splitn(3, '.');
+        let rows = ran.get(format!("each.{}", parts.next()?))?;
+        let row = rows.get(parts.next()?.parse::<usize>().ok()?)?;
+        return row.get(parts.next()?);
+    }
     match path.strip_prefix("row.") {
         Some(rest) => {
             let (name, column) = rest.split_once('.')?;
@@ -2176,6 +2270,15 @@ fn printed_code_adds_to_a_column() {
         "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_stock.rdra".to_string(),
         "crates/rdra-ish-cli/tests/fixtures/codegen/many_total.rdra".to_string(),
+    ]);
+}
+
+/// A call of `updates(..).each(..)` takes the rows of the parent as a list, changes those that match
+/// and adds their amounts to the rows they name (tests/fixtures/codegen/each_rows.rdra).
+#[test]
+fn printed_code_changes_every_matching_row() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/each_rows.rdra".to_string(),
     ]);
 }
 

@@ -1,7 +1,8 @@
 //! What a call that adds several rows (`creates(..).many()`) runs once for all of them. Such a call
 //! runs over stores of its own, which keep the rows it has read and written until it commits. A
 //! further row then takes no statement of its own: the rows they name are read by one, their ids
-//! numbered by one, and what they write is stored by one per table.
+//! numbered by one, and what they write is stored by one per table. A call that changes every
+//! matching row (`updates(..).each(..)`) runs so too: those it changes are stored by one per table.
 //!
 //! The operations on several rows are members a store may leave out: without them the call runs
 //! the ones on one row.
@@ -24,7 +25,8 @@ pub(in crate::codegen) struct Batch {
     pub number: bool,
 }
 
-/// Per entity of `service`: `None` where no call that adds several rows reads or writes it.
+/// Per entity of `service`: `None` where no call that adds several rows reads or writes it, and
+/// none changes its rows as those of a list.
 pub(super) fn plan(service: &Service<'_>) -> Vec<Option<Batch>> {
     let calls = || service.actions.iter().filter(|a| !a.more.is_empty());
     let steps = || calls().flat_map(|a| &a.more);
@@ -45,9 +47,24 @@ pub(super) fn plan(service: &Service<'_>) -> Vec<Option<Batch>> {
                     || writes(a, true)
                     || writes(a, false)
             };
-            let used = calls().any(touches) || steps().any(|m| touches(m.step(service)));
+            // The lists of `e` whose rows a call changes.
+            let changed = || {
+                let lists = |a: &'_ ActionPlan<'_>| {
+                    (a.lists.iter().filter(|l| of(&l.entity) && a.changes(l)))
+                        .map(|l| l.sources.iter().any(|s| a.in_order(l, s)))
+                        .collect::<Vec<bool>>()
+                };
+                service.actions.iter().flat_map(lists)
+            };
+            let used = calls().any(touches)
+                || steps().any(|m| touches(m.step(service)))
+                || changed().next().is_some();
             used.then(|| {
-                let mut batch = Batch::default();
+                let mut batch = Batch {
+                    update: changed().next().is_some(),
+                    load: changed().any(|by_id| by_id),
+                    ..Batch::default()
+                };
                 for more in steps() {
                     let step = more.step(service);
                     if (more.given_rows(service).into_iter())
@@ -136,7 +153,7 @@ fn reads_more(
             e.whole
         }
         Source::Key { from, value } => {
-            if a.several(from) {
+            if a.several(from) && !a.in_order(list, source) {
                 out.push(format!(
                     "the {of} rows that `{}` of the {} rows names are loaded one by one, a statement each.",
                     value.wire,

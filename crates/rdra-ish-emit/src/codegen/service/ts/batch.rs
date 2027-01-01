@@ -89,6 +89,11 @@ pub(super) fn print_of_lists(service: &Service<'_>, out: &mut String) {
     if service.entities.iter().any(|e| e.hold_many) {
         out.push_str(HOLD_ALL);
     }
+    let in_order =
+        |a: &ActionPlan<'_>| (a.lists.iter()).any(|l| l.sources.iter().any(|s| a.in_order(l, s)));
+    if service.actions.iter().any(in_order) {
+        out.push_str(LOADED);
+    }
 }
 
 /// Holds the rows of the store `at` with the ids of the list `ids`.
@@ -125,7 +130,7 @@ pub(super) fn print(domain: &DomainModel, service: &Service<'_>, out: &mut Strin
     out.push_str(ROWS);
     out.push_str(&doc(
         &[
-            "The stores of a call that adds several rows. They keep the rows the call reads and writes, so a".to_string(),
+            "The stores of a call that adds or changes several rows. They keep the rows the call reads and writes, so a".to_string(),
             "further row reads again nothing the call has, and `flush` stores what the call wrote: one".to_string(),
             "statement per table, in the order of the first write to each, where the store has the members on".to_string(),
             "several rows. A lookup by a column asks the database once per value.".to_string(),
@@ -255,6 +260,8 @@ fn store(domain: &DomainModel, e: &EntityStore<'_>, batch: Batch, binding: &str)
                 "    {find}: (value) => {binding}.find(`{find} ${{value}}`, () => {at}.{find}(value), (row) => row.{} === value),\n",
                 property(&f.wire)
             )
+        } else if e.changed.contains(&f.wire) {
+            format!("    {find}: (value) => {binding}.locked(() => {at}.{find}(value)),\n")
         } else {
             format!("    {find}: (value) => pending.after(() => {at}.{find}(value)),\n")
         });
@@ -516,6 +523,14 @@ function $rows<Id, Row, From, E>(pending: $Pending<E>, store: $RowStore<Id, Row,
       }
       return { ok: true, value: [...rows] };
     },
+    /** The rows `ask` finds and locks to be written. */
+    locked: async (ask: () => $Ran<readonly Row[], E>): $Ran<readonly Row[], E> => {
+      const r = await pending.after(ask);
+      for (const row of r.ok ? r.value : []) {
+        keep(row, true);
+      }
+      return r;
+    },
     find: async (lookup: string, ask: () => $Ran<readonly Row[], E>, matches: (row: Row) => boolean): $Ran<readonly Row[], E> => {
       let stored = found.get(lookup);
       if (stored === undefined) {
@@ -613,6 +628,31 @@ async function $lookedUp<Value, Row, E>(
     }
     for (const row of r.value) {
       rows.push(row);
+    }
+  }
+  return { ok: true, value: rows };
+}
+
+"#;
+
+const LOADED: &str = r#"/** The rows with these ids: by one statement, `many`, where the store has it. */
+async function $loaded<Id, Row, E>(
+  ids: readonly Id[],
+  one: (id: Id) => Promise<Result<Row | null, E>>,
+  many: (ids: readonly Id[]) => Promise<Result<readonly Row[], E>> | undefined,
+): Promise<Result<readonly Row[], E>> {
+  const found = ids.length > 1 ? await many(ids) : undefined;
+  if (found !== undefined) {
+    return found;
+  }
+  const rows: Row[] = [];
+  for (const id of ids) {
+    const r = await one(id);
+    if (!r.ok) {
+      return r;
+    }
+    if (r.value !== null) {
+      rows.push(r.value);
     }
   }
   return { ok: true, value: rows };

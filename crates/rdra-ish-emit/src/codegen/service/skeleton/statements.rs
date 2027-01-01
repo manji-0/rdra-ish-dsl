@@ -565,6 +565,14 @@ fn for_write(dialect: Dialect) -> &'static str {
     }
 }
 
+/// The lock of the rows that `finder` returns.
+fn for_found(e: &EntityStore<'_>, finder: &Field, dialect: Dialect) -> &'static str {
+    match e.changed.contains(&finder.wire) {
+        true => for_write(dialect),
+        false => for_read(dialect),
+    }
+}
+
 fn for_update(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::Postgres => " FOR UPDATE",
@@ -837,7 +845,7 @@ impl EntityQueries<'_> {
                             given(c, &cells.text(Source::Value)),
                             self.counting(f),
                             self.ordered(table),
-                            for_read(self.dialect)
+                            for_found(self.e, f, self.dialect)
                         )
                     },
                 );
@@ -1036,7 +1044,7 @@ pub(super) fn statements(
                 "{select} WHERE {} = {}{counting}{live}{ordered}{}",
                 c.name,
                 c.given(q.wire, &at),
-                for_read(dialect)
+                for_found(e, f, dialect)
             );
             let by = named(&format!("by_{}", f.wire));
             b.done(by, Cardinality::Many, sql, row())

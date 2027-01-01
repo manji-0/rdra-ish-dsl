@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::ir::{
-    Amount, DateLine, DateLocal, DomainModel, Expr, Field, FieldType, FnDecl, FnInput, InputType,
-    Limit, ListDecl, Local, Operand, RecordDecl, RecordKind, RowDecl, RowKey, Scalar, Step,
-    UseCaseErrorDecl, SENSITIVE,
+    Amount, Assigned, ChangedRows, CondGuard, DateLine, DateLocal, DomainModel, EachTotal, Expr,
+    Field, FieldType, FnDecl, FnInput, InputType, Limit, ListDecl, Local, Operand, RecordDecl,
+    RecordKind, RowDecl, RowKey, Scalar, Step, UseCaseErrorDecl, SENSITIVE,
 };
 use super::limit::LARGEST_INT;
 use super::{header_lines, obligation_lines, one_line, string_literal, text_format, Options};
@@ -1695,6 +1695,9 @@ pub(super) fn print_functions(domain: &DomainModel, serde: bool, out: &mut Strin
     out.push_str("/// What a row a result writes must still be when the write commits, so the store can write\n/// it conditionally and take a write that matches no row as `NotEnabled` (see the obligations).\n");
     out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("pub enum ExpectedSource {\n    /// The row is created: no row has its id.\n    Absent,\n    /// The row exists.\n    Present,\n    /// The row exists, and its `column` holds `value`.\n    In {\n        /// The column, as the row spells it.\n        column: &'static str,\n        /// The value, as the model spells it.\n        value: &'static str,\n    },\n}\n\n");
+    if domain.fns.iter().any(|f| f.each.is_some()) {
+        out.push_str("/// A row of a list that a call changes.\n#[derive(Debug, Clone, PartialEq, Eq)]\npub struct ChangedRow<R> {\n    /// The row to write.\n    pub row: R,\n    /// What the row must still be when it is written.\n    pub expected: ExpectedSource,\n}\n\n");
+    }
     for f in &domain.fns {
         print_result(f, out);
         print_function(domain, f, out);
@@ -1777,6 +1780,15 @@ fn print_result(f: &FnDecl, out: &mut String) {
             "    /// What `{}` must still be when it is written.\n    pub {}: ExpectedSource,\n",
             o.name,
             ident(&o.expected_name())
+        ));
+    }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        let row = f.row(list.elem);
+        out.push_str(&format!(
+            "    /// The {} rows the call changes, in the order it was given them.\n    pub {}: ::std::vec::Vec<ChangedRow<{}>>,\n",
+            row.entity,
+            ident(&list.field),
+            row.ty
         ));
     }
     for m in &f.marks_out {
@@ -2060,6 +2072,36 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             invalid(message)
         ));
     }
+    // The name of the list that holds the changed rows of `list`.
+    let out_rows = |list: &ChangedRows| ident(&format!("out_{}", list.field));
+    let total = |t: &EachTotal, elem: usize, rows: &str| {
+        let amount = value(&read(elem, &t.amount), t.amount.wrapped);
+        format!(
+            "let {} = {rows}.iter().fold(0_i64, |rdra_sum, {}| rdra_sum.saturating_add({amount}));\n",
+            ident(&t.name),
+            row(elem)
+        )
+    };
+    if let Some(each) = &f.each {
+        let (elem, rows) = (each.rows.elem, input(each.rows.input));
+        body.push_str(&format!(
+            "    // The rows the call changes.\n    let rdra_matching: ::std::vec::Vec<&{}> = {rows}.iter().filter(|{}| {}).collect();\n",
+            f.row(elem).ty,
+            row(elem),
+            expr(&each.matches, &row, &compared_input)
+        ));
+        for t in &each.totals {
+            body.push_str(&format!("    {}", total(t, elem, "rdra_matching")));
+        }
+    }
+    let refused = |c: &CondGuard| {
+        format!(
+            "return {RESULT}::Err({error}::Rejected(Rejected {{\n            condition: {},\n            label: {},\n            site: {},\n        }}));",
+            string_literal(&c.id),
+            string_literal(&c.label),
+            c.site.as_ref().map_or(format!("{OPTION}::None"), |s| format!("{OPTION}::Some({})", string_literal(s)))
+        )
+    };
     for step in f.steps() {
         let c = match step {
             Step::Condition(c) => c,
@@ -2076,12 +2118,69 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             }
         };
         body.push_str(&format!(
-                "    if {} {{\n        return {RESULT}::Err({error}::Rejected(Rejected {{\n            condition: {},\n            label: {},\n            site: {},\n        }}));\n    }}\n",
-                expr(&c.expr.fails(), &row, &compared_input),
-                string_literal(&c.id),
-                string_literal(&c.label),
-                c.site.as_ref().map_or(format!("{OPTION}::None"), |s| format!("{OPTION}::Some({})", string_literal(s)))
+            "    if {} {{\n        {}\n    }}\n",
+            expr(&c.expr.fails(), &row, &compared_input),
+            refused(c)
+        ));
+    }
+    if let Some(each) = &f.each {
+        let changed = |list: &ChangedRows, indent: &str| {
+            let (name, ty) = (row(list.elem), &f.row(list.elem).ty);
+            let fields: String = (list.writes.iter())
+                .map(|(target, a)| {
+                    let v = changed_value(domain, f, target, a);
+                    format!("{}, ", init(&ident(&target.name), &v))
+                })
+                .collect();
+            let expected = match domain
+                .sums
+                .iter()
+                .find(|s| s.entity == f.row(list.elem).entity)
+            {
+                Some(sum) => format!(
+                    "ExpectedSource::In {{ column: {}, value: {name}.{}.as_str() }}",
+                    string_literal(&sum.tag.wire),
+                    ident(&sum.tag.wire)
+                ),
+                None => "ExpectedSource::Present".to_string(),
+            };
+            format!(
+                "{indent}{}.push(ChangedRow {{\n{indent}    row: {ty} {{ {fields}..{name}.clone() }},\n{indent}    expected: {expected},\n{indent}}});\n",
+                out_rows(list)
+            )
+        };
+        for n in &each.named {
+            let (elem, rows) = (n.rows.elem, input(n.rows.input));
+            body.push_str(&format!(
+                "    let mut {} = ::std::vec::Vec::new();\n    for {} in {rows} {{\n        let rdra_naming: ::std::vec::Vec<&{}> = rdra_matching.iter().copied().filter(|{}| {}).collect();\n        if rdra_naming.is_empty() {{\n            continue;\n        }}\n",
+                out_rows(&n.rows),
+                row(elem),
+                f.row(each.rows.elem).ty,
+                row(each.rows.elem),
+                expr(&n.key, &row, &compared_input)
             ));
+            for t in &n.totals {
+                body.push_str(&format!(
+                    "        {}",
+                    total(t, each.rows.elem, "rdra_naming")
+                ));
+            }
+            for c in &n.conditions {
+                body.push_str(&format!(
+                    "        if {} {{\n            {}\n        }}\n",
+                    expr(&c.expr.fails(), &row, &compared_input),
+                    refused(c).replace('\n', "\n    ")
+                ));
+            }
+            body.push_str(&changed(&n.rows, "        "));
+            body.push_str("    }\n");
+        }
+        body.push_str(&format!(
+            "    let mut {} = ::std::vec::Vec::with_capacity(rdra_matching.len());\n    for {} in rdra_matching {{\n{}    }}\n",
+            out_rows(&each.rows),
+            row(each.rows.elem),
+            changed(&each.rows, "        ")
+        ));
     }
     let part = |s: &super::ir::MarkSource| match s {
         super::ir::MarkSource::Row { row: r, field } => copied(*r, field),
@@ -2395,6 +2494,13 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             ident(&o.expected_name())
         ));
     }
+    for list in f.each.iter().flat_map(|e| e.lists()) {
+        result.push_str(&format!(
+            "        {}: {},\n",
+            ident(&list.field),
+            out_rows(list)
+        ));
+    }
     for m in &f.marks_out {
         result.push_str(&format!("        {}: out_{},\n", ident(&m.name), m.name));
     }
@@ -2443,7 +2549,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
     if lines.is_empty() {
         lines.push(format!("Runs {}.", f.usecase));
     }
-    for c in &f.conditions {
+    for c in f.all_conditions() {
         lines.push(format!(
             "Requires the condition {} ({}){}.",
             c.id,
@@ -2455,7 +2561,7 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         ));
     }
     let mut errors = Vec::new();
-    if !f.conditions.is_empty() {
+    if f.all_conditions().next().is_some() {
         errors.push("`Rejected` when a condition does not hold");
     }
     if domain.invalid_argument_possible(f) {
@@ -2475,6 +2581,79 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
         params.join(", "),
         f.result,
     ));
+}
+
+/// What `assigned` writes to the column `target` of a row of a list, which the function reads by
+/// reference.
+fn changed_value(domain: &DomainModel, f: &FnDecl, target: &Field, assigned: &Assigned) -> String {
+    let place =
+        |r: usize, field: &Field| format!("{}.{}", ident(&f.row(r).name), ident(&field.name));
+    let number = |amount: &Amount| match amount {
+        Amount::Field { row, field } => value(&place(*row, field), field.wrapped),
+        Amount::Input(i) => value(&ident(&f.inputs[*i].name), f.inputs[*i].wrapped),
+        Amount::Number(n) => n.to_string(),
+        Amount::Local(name) => ident(name),
+    };
+    let (v, wrap, nullable, wrapped) = match assigned {
+        Assigned::Lit { lit, wrap } => (lit_rust(domain, lit, &target.ty), *wrap, false, false),
+        Assigned::Null => return format!("{OPTION}::None"),
+        Assigned::Input { input, wrap } => {
+            let from = &f.inputs[*input];
+            let v = format!("{}{}", ident(&from.name), clone_of(domain, &target.ty));
+            (v, *wrap, from.nullable, from.wrapped)
+        }
+        Assigned::Sum { row, field, k } => {
+            let v = number(&Amount::Field {
+                row: *row,
+                field: field.clone(),
+            });
+            (
+                format!("i64::saturating_add({v}, {k})"),
+                false,
+                false,
+                false,
+            )
+        }
+        Assigned::SumOf {
+            base,
+            amount,
+            minus,
+        } => {
+            let lang = super::Lang::Rust;
+            let v = super::ir::sum_text(&number(base), &number(amount), *minus, lang);
+            (v, false, false, false)
+        }
+        Assigned::Switch {
+            row,
+            field,
+            enum_ty,
+            arms,
+        } => {
+            let arms: String = (arms.iter())
+                .map(|(from, to)| {
+                    let case = |v: &super::ir::EnumValue| variant_ident(&v.ident);
+                    format!("{enum_ty}::{} => {enum_ty}::{}, ", case(from), case(to))
+                })
+                .collect();
+            // A matching row holds one of them.
+            let v = format!(
+                "match {0} {{ {arms}rdra_other => rdra_other }}",
+                place(*row, field)
+            );
+            (v, false, false, false)
+        }
+        Assigned::Local {
+            name,
+            nullable,
+            wrap,
+        } => (format!("{}.clone()", ident(name)), *wrap, *nullable, false),
+        other => unreachable!("a row of a list takes no {other:?}"),
+    };
+    let v = rewrap(v, nullable, wrapped, target.wrapped);
+    match wrap {
+        true => format!("{OPTION}::Some({v})"),
+        false => v,
+    }
 }
 
 /// A field of a struct literal: `name: value`, or `name` alone when the value is a variable of

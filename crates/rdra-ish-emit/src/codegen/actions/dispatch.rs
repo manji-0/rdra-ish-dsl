@@ -77,7 +77,7 @@ pub(super) fn dispatchers(fns: &[FnDecl], domain: &DomainModel) -> Vec<DispatchD
                 } else {
                     case.to_string()
                 },
-                rejects: !f.conditions.is_empty(),
+                rejects: f.all_conditions().next().is_some(),
                 states,
                 inputs: taken,
                 choice,

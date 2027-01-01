@@ -666,6 +666,26 @@ fn the_rust_property_covers_keys_over_several_columns() {
     sampled_cases_replay(&exe, &dir, &model, 24);
 }
 
+/// Calls of `updates(..).each(..)` (tests/fixtures/codegen/each_rows.rdra): generated cases cancel an
+/// order and post a batch, and sampled cases replay to the service.
+#[test]
+fn the_rust_property_covers_a_call_on_every_matching_row() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = scratch("each-rows");
+    let model = fixtures().join("each_rows.rdra");
+    let exe = project(&model, &dir, &vendor, "pbt-each-rows", None, &[]);
+    let ported = run(&exe, &dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let ran = sampled_cases_replay(&exe, &dir, &model, 24);
+    for call in ["CancelOrder", "Post"] {
+        let called = |l: &str| l.starts_with("C ") && l.split(' ').nth(2) == Some(call);
+        assert!(ran.lines().any(called), "no generated case runs {call}");
+    }
+}
+
 /// The fixtures of codegen_pbt.rs's edge cases: a seed row that refers to a row not created
 /// yet (reserved), a triggered use case with a condition (event-first), a later split step
 /// that moves a row the core also refuses to move (mark-first), additions up to a ceiling

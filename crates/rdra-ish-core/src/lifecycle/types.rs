@@ -1197,6 +1197,14 @@ pub enum SumRow {
 }
 
 impl Each {
+    /// `matches` on the row at `child`, a param.
+    pub fn matches_at(&self, child: u8) -> Pred {
+        super::build::rebind(&self.matches, &|at| match at {
+            At::Bound(0) => At::Param(child),
+            other => other,
+        })
+    }
+
     /// The `transitions` arms on `var`.
     pub fn arms_of(&self, var: VarId) -> impl Iterator<Item = &Arm> + '_ {
         (self.sets.iter().filter(move |s| s.var == var)).flat_map(|s| match &s.to {

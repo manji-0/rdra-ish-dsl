@@ -322,6 +322,10 @@ For a `.many()` use case whose lines each update a row of their own, such as a p
 return the lines in the order of the ids of those rows, the first line included. Two calls that
 lock the same rows in opposite orders deadlock.
 
+For a use case with `updates(..).each(..)`, such as a cancellation that releases every held line, call
+`execute<UseCase>` with the id of the order: it finds, locks and stores the lines. Do not choose the lines in the
+service, and do not call it once for each line.
+
 A values function that reads a row for each further line, such as its price, reads them in one statement:
 `stores.menuItem.readMany` or `loadMany` in TypeScript where the store has it, else a query of your own. The generated
 part of the call takes the same number of statements for any number of lines.

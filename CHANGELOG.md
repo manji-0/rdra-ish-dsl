@@ -8,8 +8,11 @@
   case one step on the order and on all its lines that the `transitions` apply to, so a rule such as "no line of a
   cancelled order is held" is no longer broken between two lines. Conditions are asked of each line, an
   amount of each can be added to a row they name, and `check`, `verify` and its proof, and TLC read the same step.
-  What it cannot do yet is the error `UnsupportedEach`. `codegen` lists such a use case as one the service writes
-  ([Every matching row in one call](docs/language-reference.md#every-matching-row-in-one-call-each)).
+  What it cannot do yet is the error `UnsupportedEach`
+  ([Every matching row in one call](docs/language-reference.md#every-matching-row-in-one-call-each)). `codegen` writes it in
+  Rust, TypeScript and Go as one function over the lines; `execute_cancel_order` takes the order's id, locks the lines and
+  stores them in one transaction, and the traces and the property tests call it
+  ([A call on every matching row](docs/codegen.md#a-call-on-every-matching-row)).
 
 ## v7.0.0 - 2027-01-01
 

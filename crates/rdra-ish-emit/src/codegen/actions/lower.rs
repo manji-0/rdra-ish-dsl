@@ -5,15 +5,16 @@ use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
-use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
+use rdra_ish_core::lifecycle::{Guard, ModelRef, Param, Site};
 use rdra_ish_core::model::{ColumnChoice, ConditionKey, LinkKind, SetValue};
 use rdra_ish_syntax::ast::ArithOp;
 
+use super::each::{gather, one_target, Parts, Spread};
 use super::pred::Given;
 use super::*;
 use crate::codegen::ir::{
-    Addend, Ceiling, Chosen, ColumnLimit, EventIn, Limit, Local, MarkDecl, MarkIn, MarkOut,
-    MarkSource, RaisedEvent, RowKey, StateCondition,
+    Addend, Ceiling, ChangedRows, Chosen, ColumnLimit, EachTotal, EventIn, Limit, Local, LocalOf,
+    MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent, RowKey, StateCondition,
 };
 
 mod dates;
@@ -36,6 +37,8 @@ pub(super) struct ActionCx<'a> {
     /// The type of the current time its guards read.
     pub(super) clock: Option<Scalar>,
     pub(super) names: &'a InputNames,
+    /// The rows it changes several of (`.each`), whose params are the action's last.
+    pub(super) each: Option<&'a Spread>,
 }
 
 /// The arms a function takes of each param's state tag: `(from, to)` by value names.
@@ -91,7 +94,8 @@ pub(super) fn function(
     f.mark_row_checks(&mut checks)?;
     let mut doc = cx.doc();
     let drafts = f.outputs(&effects, &mut inputs, &mut checks)?;
-    let (outputs, locals) = f.calculate(drafts, &mut inputs, &mut doc)?;
+    let (mut outputs, mut locals) = f.calculate(drafts, &mut inputs, &mut doc)?;
+    f.check_lists(&outputs, &inputs)?;
     cx.limit_inputs(&outputs, &mut inputs);
     let targets = cx.targets(&outputs);
     // First, so that a value the model does not list is refused as one, not by the `.when` of
@@ -113,6 +117,34 @@ pub(super) fn function(
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
     let chosen = f.chosen();
     let state_conditions = f.state_conditions();
+    let of_rows = f.each_parts(&mut locals)?;
+    let (mut rows, dates) = (f.rows, f.dates.into_inner().held);
+    let mut elems = elems;
+    let each = of_rows
+        .zip(cx.each)
+        .map(|((matches, keys, totals), spread)| {
+            let parts = Parts {
+                rows: &mut rows,
+                outputs: &mut outputs,
+                conditions: &mut conditions,
+                inputs: &mut inputs,
+            };
+            let gathered = gather(spread, parts, matches, keys, totals);
+            // The rows a quantifier binds are numbered after these, as they were.
+            elems.splice(0..0, gathered.elems);
+            gathered.each
+        });
+    if let Some(each) = &each {
+        let of_list =
+            |r: &dyn Fn(usize) -> bool| each.lists().any(|list: &ChangedRows| r(list.elem));
+        let reads =
+            |r| locals.iter().any(|l| l.reads_row(r)) || dates.iter().any(|d| d.reads_row(r));
+        if of_list(&reads) {
+            return Err(unsupported(
+                "a number or a date it calculates for each row of `.each`",
+            ));
+        }
+    }
     Ok(FnDecl {
         name: name.to_string(),
         usecase: cx.usecase.to_string(),
@@ -123,14 +155,15 @@ pub(super) fn function(
         marks_in,
         marks_out,
         doc,
-        rows: f.rows,
+        rows,
         inputs,
         checks,
         conditions,
         state_conditions,
         locals,
-        dates: f.dates.into_inner().held,
+        dates,
         outputs,
+        each,
         raises: raised,
         event_in,
         result: format!("{name}Result"),
@@ -829,7 +862,16 @@ impl ActionCx<'_> {
                     let VarKind::Column { column, .. } = &ts.var(*var).kind else {
                         return Err(unsupported("a transition of a var that is not a column"));
                     };
-                    let is_tag = matches!(self.declared.get(&self.entity_id(p)),
+                    // A flat row of a list holds its tag as any other column.
+                    let in_list = self.each.is_some_and(|e| e.is_row(p));
+                    if let Some(to) = one_target(a).filter(|_| in_list) {
+                        let write = literal(&ts.var(*var).domain, to)
+                            .ok_or_else(|| unsupported("a value the generator does not print"))?;
+                        writes.insert((p, column.clone()), write);
+                        continue;
+                    }
+                    let is_tag = !in_list
+                        && matches!(self.declared.get(&self.entity_id(p)),
                         Some(Declared::Sum(sum)) if sum.tag.wire == *column);
                     if !is_tag {
                         let domain = &ts.var(*var).domain;
@@ -968,6 +1010,16 @@ impl ActionCx<'_> {
         for (cell, line) in untracked_dates(self.model, ts, self.action) {
             writes.insert(cell, Write::Date(vec![line]));
         }
+        for sum in self.each.iter().flat_map(|e| &e.added) {
+            let (to, _) = self.added(sum)?;
+            let total = Amount::Local(self.total_name(sum.param, &to));
+            let write = Write::AddOf {
+                base: None,
+                amount: Box::new(Side::Held(total)),
+                minus: sum.minus,
+            };
+            writes.insert((sum.param, to), write);
+        }
         // `sets(UC, E.column == F.source)`: the column takes the source row's value, in place
         // of the choice the effect forks.
         for guard in &self.action.guards {
@@ -1038,6 +1090,21 @@ impl ActionCx<'_> {
             choices,
             raised_at,
         })
+    }
+
+    /// The column that matching rows add to, and the one of theirs they add.
+    fn added(&self, sum: &super::each::Added) -> Result<(String, String), Skip> {
+        let column = |var: VarId| match &self.ts.var(var).kind {
+            VarKind::Column { column, .. } => Ok(column.clone()),
+            _ => Err(unsupported("a sum of a var that is not a column")),
+        };
+        Ok((column(sum.var)?, column(sum.amount)?))
+    }
+
+    /// The name of what matching rows add to `column` of the row `p`.
+    fn total_name(&self, p: usize, column: &str) -> String {
+        let entity = snake(&self.entity_id(p));
+        format!("{}_to_{entity}_{column}", self.local_prefix())
     }
 
     /// The column `term` reads, a `@derived` one among them, and of which row.
@@ -1504,11 +1571,15 @@ impl Frame<'_> {
     }
 
     fn condition(&self, guard: &Guard, id: String, label: String, expr: Expr) -> CondGuard {
+        self.condition_at(&guard.site, id, label, expr)
+    }
+
+    fn condition_at(&self, site: &Site, id: String, label: String, expr: Expr) -> CondGuard {
         CondGuard {
             id,
             label,
             expr,
-            site: guard.site.span.as_ref().and_then(self.cx.site),
+            site: site.span.as_ref().and_then(self.cx.site),
         }
     }
 
@@ -1634,7 +1705,12 @@ impl Frame<'_> {
             }
             let target = self.target(p, param, &effects.writes)?;
             let mut fields = Vec::new();
+            let in_list = self.in_list(p);
             for field in &target.fields {
+                // A row of a list keeps what the call does not write.
+                if in_list && !self.changes(p, field, &effects.writes)? {
+                    continue;
+                }
                 // `calculate` gives a derived column its value, from what the others hold.
                 let assigned = if field.derived.is_some() {
                     Draft::Derived
@@ -1677,13 +1753,14 @@ impl Frame<'_> {
         doc: &mut Vec<String>,
     ) -> Result<(Vec<RowOut>, Vec<Local>), Skip> {
         let prefix = self.cx.local_prefix();
+        let totals = self.totals()?;
         let mut cells = Cells {
             frame: self,
             outputs,
             inputs,
             doc,
             prefix: &prefix,
-            locals: Vec::new(),
+            locals: totals.iter().map(|(_, total)| stand_in(total)).collect(),
             begun: BTreeSet::new(),
         };
         for derived in [false, true] {
@@ -1708,6 +1785,139 @@ impl Frame<'_> {
         Ok((outputs, locals))
     }
 
+    /// Whether the row of param `p` is one of a list (`.each`).
+    fn in_list(&self, p: usize) -> bool {
+        self.cx.each.is_some_and(|e| e.is_row(p))
+    }
+
+    /// Whether the call writes the column `field` of the rows of a list at param `p`.
+    fn changes(
+        &self,
+        p: usize,
+        field: &Field,
+        writes: &BTreeMap<(usize, String), Write>,
+    ) -> Result<bool, Skip> {
+        let written = |column: &String| writes.contains_key(&(p, column.clone()));
+        let Some(derived) = &field.derived else {
+            return Ok(written(&field.wire));
+        };
+        match derived::reads(derived).iter().any(written) {
+            true => Err(Skip::Action(format!(
+                "{}.{} is calculated from what the call changes in each row of `.each`",
+                self.cx.entity_id(p),
+                field.wire
+            ))),
+            false => Ok(false),
+        }
+    }
+
+    /// Refuses what the function cannot write to the rows of a list.
+    fn check_lists(&self, outputs: &[RowOut], inputs: &[FnInput]) -> Result<(), Skip> {
+        for o in outputs.iter().filter(|o| self.in_list(o.param)) {
+            let entity = self.cx.entity_id(o.param);
+            if let Some(Declared::Sum(sum)) = self.cx.declared.get(&entity) {
+                if sum.tag.nullable {
+                    return Err(unsupported("`.each` on rows whose state may be null"));
+                }
+            }
+            let OutKind::Row { fields, .. } = &o.kind else {
+                unreachable!("`.each` deletes no row");
+            };
+            let takes = |a: &Assigned| {
+                !matches!(
+                    a,
+                    Assigned::From { .. }
+                        | Assigned::ParentId { .. }
+                        | Assigned::EventId { .. }
+                        | Assigned::MarkId { .. }
+                        | Assigned::Derived { .. }
+                )
+            };
+            let given =
+                |a: &Assigned| matches!(a, Assigned::Input { input, .. } if !inputs[*input].clock);
+            if let Some((f, _)) = fields.iter().find(|(_, a)| given(a)) {
+                return Err(Skip::Action(format!(
+                    "the caller gives {entity}.{} of each row of `.each`",
+                    f.wire
+                )));
+            }
+            if !fields.iter().all(|(_, a)| takes(a)) {
+                return Err(unsupported("a copy into each row of `.each`"));
+            }
+        }
+        Ok(())
+    }
+
+    /// What the matching rows of a list add up to, each with the param of the row it goes to.
+    fn totals(&self) -> Result<Vec<(usize, EachTotal)>, Skip> {
+        let Some(each) = self.cx.each else {
+            return Ok(Vec::new());
+        };
+        let amount = |column: &str| {
+            (self.field(self.row_of[&each.child], column))
+                .filter(|f| f.ty == FieldType::Scalar(Scalar::Int) && !f.nullable)
+                .cloned()
+                .ok_or_else(|| unsupported("a sum of a column that is not an Int without @null"))
+        };
+        (each.added.iter())
+            .map(|sum| {
+                let (to, from) = self.cx.added(sum)?;
+                let total = EachTotal {
+                    name: self.cx.total_name(sum.param, &to),
+                    amount: amount(&from)?,
+                };
+                Ok((sum.param, total))
+            })
+            .collect()
+    }
+
+    /// What makes a row of the list match, that it names each row it adds to, and the totals,
+    /// whose stand-ins leave `locals`.
+    #[allow(clippy::type_complexity)]
+    fn each_parts(
+        &self,
+        locals: &mut Vec<Local>,
+    ) -> Result<Option<(Expr, Vec<Expr>, Vec<(usize, EachTotal)>)>, Skip> {
+        let Some(each) = self.cx.each else {
+            return Ok(None);
+        };
+        let bind = |at: At| self.bind(at);
+        let read = |pred: &Pred| {
+            // It binds no row and reads no written value: only the keys of the model.
+            let mut quant = Quant {
+                model: self.cx.model,
+                row_type: &|_| None,
+                next_input: &|_| None,
+                next_value: &|_, _| None,
+                base: 0,
+                n_rows: self.rows.len(),
+                elems: Vec::new(),
+                stack: Vec::new(),
+                lists: Vec::new(),
+                clock: None,
+            };
+            let e = expr(self.cx.ts, pred, &self.rows, &bind, &mut Some(&mut quant));
+            e.map(Expr::simplify).map_err(Skip::Action)
+        };
+        let matches = read(&each.matches)?;
+        if matches == Expr::False {
+            return Err(Skip::Combination);
+        }
+        let at = |p: usize| At::Param(u8::try_from(p).expect("an action binds few rows"));
+        let keys = (each.named.iter())
+            .map(|(p, var)| {
+                let slot = Term::Slot {
+                    var: *var,
+                    at: at(each.child),
+                };
+                read(&Pred::Cmp(slot, TsCmp::Eq, Term::Index(at(*p))))
+            })
+            .collect::<Result<_, _>>()?;
+        let totals = self.totals()?;
+        locals.retain(|l| !totals.iter().any(|(_, t)| t.name == l.name));
+        Ok(Some((matches, keys, totals)))
+    }
+
     /// The state and type row `p` ends in.
     fn target(
         &self,
@@ -1716,6 +1926,14 @@ impl Frame<'_> {
         writes: &BTreeMap<(usize, String), Write>,
     ) -> Result<Target, Skip> {
         let cx = self.cx;
+        if self.in_list(p) {
+            return Ok(Target {
+                ty: self.picked[p].ty.clone(),
+                tag: None,
+                fields: self.picked[p].fields.clone(),
+                null: Vec::new(),
+            });
+        }
         match cx.declared.get(&cx.entity_id(p)) {
             Some(Declared::Sum(sum)) => {
                 let value = if param.role == ParamRole::New {
@@ -1798,6 +2016,13 @@ impl Frame<'_> {
     ) -> Vec<CondGuard> {
         let cx = self.cx;
         let mut out = Vec::new();
+        // What each sum writes, whether it takes away (`None` for a copy), and its line.
+        let mut sums: Vec<(usize, String, Option<bool>, &Site)> = Vec::new();
+        for sum in cx.each.iter().flat_map(|e| &e.added) {
+            if let Ok((column, _)) = cx.added(sum) {
+                sums.push((sum.param, column, Some(sum.minus), &sum.site));
+            }
+        }
         for guard in &cx.action.guards {
             // A date has no ceiling.
             if matches!(self.dated(guard), Ok(Some(_))) {
@@ -1812,18 +2037,21 @@ impl Frame<'_> {
                 (None, Some((to, _))) => to,
                 (None, None) => continue,
             };
-            let Some((At::Next(p), column)) = cx.column_read(to) else {
+            if let Some((At::Next(p), column)) = cx.column_read(to) {
+                let minus = sum.as_ref().map(|sum| sum.minus);
+                sums.push((usize::from(p), column, minus, &guard.site));
+            }
+        }
+        for (p, column, sum, site) in sums {
+            let Some(assigned) = assigned_to(outputs, p, &column) else {
                 continue;
             };
-            let Some(assigned) = assigned_to(outputs, usize::from(p), &column) else {
-                continue;
-            };
-            let entity = cx.entity_id(usize::from(p));
+            let entity = cx.entity_id(p);
             // `limit_conditions` holds the number in the column's own range.
             if cx.has_range(&entity, &column) {
                 continue;
             }
-            let minus = sum.as_ref().is_some_and(|sum| sum.minus);
+            let minus = sum == Some(true);
             let ceiling = Ceiling {
                 entity: entity.clone(),
                 column: column.clone(),
@@ -1870,8 +2098,8 @@ impl Frame<'_> {
                     "stays at or below its ceiling after the addition",
                 ),
             };
-            out.push(self.condition(
-                guard,
+            out.push(self.condition_at(
+                site,
                 format!("{id}_{entity}_{column}"),
                 format!("{entity}.{column} {label}"),
                 expr,
@@ -2501,6 +2729,37 @@ impl Frame<'_> {
                 }
                 // A key between rows an earlier step wrote, read as they are now: the step
                 // waits (`Rejected`, a retry) until it holds, as `verify` explored it.
+                // Every matching row of a list names a row that is there.
+                GuardWhy::Owner if matches!(guard.pred, Pred::Forall { .. }) => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        // The other key it reads is the one a matching row names its parent by.
+                        let matches = |var: &VarId| {
+                            let of = |t: &Term| matches!(t, Term::Slot { var: v, .. } if v == var);
+                            cx.each.is_some_and(|e| e.matches.terms().any(of))
+                        };
+                        let key = guard.pred.terms().find_map(|t| match t {
+                            Term::Slot { var, .. } if !matches(var) => match cx.ts.var(*var).kind {
+                                VarKind::Owner { fk, .. } => Some(fk),
+                                _ => None,
+                            },
+                            _ => None,
+                        });
+                        let key = key.ok_or_else(|| {
+                            unsupported("a link guard on a var that is not a key")
+                        })?;
+                        let fk = cx.model.foreign_key(key);
+                        let (child, parent) = (
+                            &cx.model.entities[fk.child].id,
+                            &cx.model.entities[fk.parent].id,
+                        );
+                        conditions.push(self.condition(
+                            guard,
+                            format!("Key_{child}_{}", fk.role_or(parent)),
+                            format!("each {child} names a {parent} that is there"),
+                            e,
+                        ));
+                    }
+                }
                 GuardWhy::Owner if self.between_earlier_rows(guard) => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
                         let Some(VarKind::Owner { fk, .. }) =
@@ -2912,6 +3171,31 @@ fn held(name: &str, locals: &[Local]) -> Operand {
     (locals.iter().find(|l| l.name == name))
         .expect("a row holds a local of the function")
         .operand()
+}
+
+/// A total as a number the function calculates, for what reads its type and its sign. The
+/// function has the total in [`EachDecl`] instead.
+fn stand_in(total: &EachTotal) -> Local {
+    let number = |n| Operand::Number { n, ty: Scalar::Int };
+    let least = match takes_negatives(&total.amount.limit) {
+        true => -1,
+        false => 0,
+    };
+    Local {
+        name: total.name.clone(),
+        of: LocalOf {
+            row: String::new(),
+            column: total.name.clone(),
+            cast: None,
+        },
+        left: number(0),
+        op: ArithOp::Add,
+        right: number(least),
+        ty: Scalar::Int,
+        precision: None,
+        scale: None,
+        message: String::new(),
+    }
 }
 
 /// Whether a side of a sum may be below 0: one its column's `@range` lets be, or a calculated

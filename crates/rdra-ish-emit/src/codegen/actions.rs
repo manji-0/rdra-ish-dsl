@@ -29,6 +29,7 @@ use super::{snake, type_ident, CodegenError, Lang, Names};
 mod alike;
 mod derived;
 mod dispatch;
+mod each;
 mod guards;
 mod input_names;
 mod lower;
@@ -164,6 +165,12 @@ pub(super) fn add_functions(
         names.claim(d.outcome.clone(), format!("the outcome of {}", d.name))?;
     }
     domain.dispatchers = dispatchers;
+    if fns.iter().any(|f| f.each.is_some()) {
+        names.claim(
+            "ChangedRow".to_string(),
+            "a row of a list that a call changes".to_string(),
+        )?;
+    }
     // `check` and `verify` run each action as one atomic step.
     if !fns.is_empty() {
         names.claim(
@@ -260,7 +267,7 @@ pub(super) fn add_functions(
         let invalid = domain.invalid_argument_possible(f);
         match errors.iter_mut().find(|e| e.usecase == f.usecase) {
             Some(e) => {
-                e.rejects |= !f.conditions.is_empty();
+                e.rejects |= f.all_conditions().next().is_some();
                 e.invalid_argument |= invalid;
             }
             None => errors.push(super::ir::UseCaseErrorDecl {
@@ -273,7 +280,7 @@ pub(super) fn add_functions(
                     format!("the error of {}", f.usecase),
                 )?,
                 usecase: f.usecase.clone(),
-                rejects: !f.conditions.is_empty(),
+                rejects: f.all_conditions().next().is_some(),
                 invalid_argument: invalid,
             }),
         }
@@ -382,6 +389,10 @@ fn functions_with(
     inputs: &InputNames,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> Result<Vec<FnDecl>, String> {
+    let each = each::spread(model, ts, action)?;
+    let action = each.as_ref().map_or(action, |e| &e.action);
+    // Whether the row of a param is one of a list, in any state.
+    let in_list = |p: usize| each.as_ref().is_some_and(|e| e.is_row(p));
     printable_guards(action)?;
     // The tag var of each param's entity, when it is a state type.
     let tag_var = |p: usize| -> Option<VarId> {
@@ -395,8 +406,8 @@ fn functions_with(
         })
     };
     let clock = clock_type(model, ts, action)?;
-    let (arms, column_choices) = transition_arms(ts, action, &tag_var)?;
-    let sources = param_sources(model, ts, action, declared, &arms)?;
+    let (arms, column_choices) = transition_arms(ts, action, &tag_var, &in_list)?;
+    let sources = param_sources(model, ts, action, declared, &arms, &in_list)?;
 
     let combos = combinations(&sources).len();
     if combos > MAX_COMBINATIONS {
@@ -417,6 +428,7 @@ fn functions_with(
         steps,
         clock,
         names: inputs,
+        each: each.as_ref(),
     };
     let build = |sources: &[Vec<Source<'_>>],
                  varies: &[bool],
@@ -462,6 +474,9 @@ fn functions_with(
     let mut built = build(&sources, &varies, &mut marks.clone())?;
     let mut any_state: Vec<(usize, &SumDecl)> = Vec::new();
     for (p, param) in action.params.iter().enumerate() {
+        if in_list(p) {
+            continue;
+        }
         let Ok(&Declared::Sum(sum)) = type_of(model, ts, declared, param.entity) else {
             continue;
         };
@@ -604,11 +619,6 @@ fn type_of<'a, 'd>(
 
 /// Why the action's guards cannot be printed, if they cannot.
 fn printable_guards(action: &Action) -> Result<(), String> {
-    if action.each().is_some() {
-        return Err(
-            "changes every matching row (`.each`), which the generator does not write".into(),
-        );
-    }
     for guard in &action.guards {
         match guard.why {
             GuardWhy::TransitionFrom | GuardWhy::Owner | GuardWhy::Link => {}
@@ -638,6 +648,7 @@ fn transition_arms(
     ts: &TransitionSystem,
     action: &Action,
     tag_var: &dyn Fn(usize) -> Option<VarId>,
+    in_list: &dyn Fn(usize) -> bool,
 ) -> Result<(TagArms, ColumnArms), String> {
     let mut arms: TagArms = BTreeMap::new();
     let mut column_choices: ColumnArms = BTreeMap::new();
@@ -650,6 +661,9 @@ fn transition_arms(
         } = effect
         {
             let p = usize::from(*param);
+            if in_list(p) {
+                continue;
+            }
             let domain = &ts.var(*var).domain;
             if domain.names().is_none() {
                 return Err("a transition on a column that is not an enum".into());
@@ -685,6 +699,7 @@ fn param_sources<'d>(
     action: &Action,
     declared: &BTreeMap<String, Declared<'d>>,
     arms: &TagArms,
+    in_list: &dyn Fn(usize) -> bool,
 ) -> Result<Vec<Vec<Source<'d>>>, String> {
     let mut sources: Vec<Vec<Source<'d>>> = Vec::new();
     for (p, param) in action.params.iter().enumerate() {
@@ -698,6 +713,22 @@ fn param_sources<'d>(
                 variant: None,
             }],
             (ParamRole::Earlier { .. }, &Declared::Record(r)) => vec![record_source(r)],
+            // A row of a list, which holds flat rows.
+            (_, &Declared::Record(r)) if in_list(p) => {
+                let (ty, fields) = r.stored();
+                vec![Source {
+                    ty: ty.clone(),
+                    fields: fields.clone(),
+                    always_null: Vec::new(),
+                    variant: None,
+                }]
+            }
+            (_, &Declared::Sum(sum)) if in_list(p) => vec![Source {
+                ty: sum.row.clone(),
+                fields: sum.row_fields.clone(),
+                always_null: Vec::new(),
+                variant: None,
+            }],
             // The row an event was raised on: read only, in any state, as its flat row.
             (ParamRole::Triggered, &Declared::Sum(sum)) => vec![Source {
                 ty: sum.row.clone(),

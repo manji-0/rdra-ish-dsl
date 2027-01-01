@@ -1067,7 +1067,7 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 16] = [
+const MORE: [&str; 17] = [
     "composite_key_many",
     "composite_key_marks",
     "composite_key_raised",
@@ -1079,6 +1079,7 @@ const MORE: [&str; 16] = [
     "many_stock",
     "many_total",
     "many_sale",
+    "each_rows",
     "helper_names",
     "numbered_ids",
     "value_limits",

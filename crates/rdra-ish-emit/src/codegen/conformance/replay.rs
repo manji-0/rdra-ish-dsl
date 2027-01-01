@@ -1130,7 +1130,7 @@ impl<'a> Trace<'a> {
                     elsewhere.get_or_insert(reached);
                 }
                 Some(_) => {
-                    cx.advance(f, &ts.actions()[act.index()], &params);
+                    cx.advance(f, &ts.actions()[act.index()], &params, here);
                     return Ok((act, next, renamed));
                 }
                 None => return Ok((act, next, renamed)),

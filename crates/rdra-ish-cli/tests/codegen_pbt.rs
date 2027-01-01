@@ -753,6 +753,26 @@ fn the_property_covers_keys_over_several_columns() {
     sampled_cases_replay(&dir, &model, 24);
 }
 
+/// Calls of `updates(..).each(..)` (tests/fixtures/codegen/each_rows.rdra): generated cases cancel an
+/// order and post a batch, and sampled cases replay to the service.
+#[test]
+fn the_property_covers_a_call_on_every_matching_row() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("each-rows");
+    let model = fixtures().join("each_rows.rdra");
+    project(&model, &dir, &modules);
+    let ported = run(&dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    for call in ["CancelOrder", "Post"] {
+        let called = |l: &str| l.starts_with("C ") && l.split(' ').nth(2) == Some(call);
+        assert!(ran.lines().any(called), "no generated case runs {call}");
+    }
+}
+
 #[test]
 fn the_model_port_of_additions_and_nullable_inputs_passes_its_traces() {
     let Some(modules) = fast_check() else {

@@ -501,6 +501,8 @@ pub struct FnDecl {
     /// condition that reads it, or after the last.
     pub dates: Vec<DateLocal>,
     pub outputs: Vec<RowOut>,
+    /// What it does to every matching row of a list (`updates(..).each(..)`).
+    pub each: Option<EachDecl>,
     /// The event types the use case raises.
     pub raises: Vec<RaisedEvent>,
     /// For a use case an event triggers: the event it runs on.
@@ -519,6 +521,63 @@ pub struct FnDecl {
     pub marks_in: Vec<MarkIn>,
     /// The run marks the step leaves on its rows for the next step.
     pub marks_out: Vec<MarkOut>,
+}
+
+/// What a function does to every row of a list that matches. The rows are [`FnDecl::elems`], and
+/// a store holds each as its flat row, which the function returns where it changes one.
+#[derive(Clone, Debug)]
+pub struct EachDecl {
+    pub rows: ChangedRows,
+    /// Whether the row `rows.elem` is one the call changes.
+    pub matches: Expr,
+    /// What the matching rows come to, for a row of the function's own.
+    pub totals: Vec<EachTotal>,
+    /// The rows of other lists that the matching rows name and add to.
+    pub named: Vec<NamedRows>,
+}
+
+impl EachDecl {
+    /// Every list whose rows it changes.
+    pub fn lists(&self) -> impl Iterator<Item = &ChangedRows> {
+        std::iter::once(&self.rows).chain(self.named.iter().map(|n| &n.rows))
+    }
+
+    /// Every condition it asks of a row that the matching ones add to.
+    pub fn conditions(&self) -> impl Iterator<Item = &CondGuard> {
+        self.named.iter().flat_map(|n| &n.conditions)
+    }
+}
+
+/// The rows of a list that a function changes.
+#[derive(Clone, Debug)]
+pub struct ChangedRows {
+    /// The result's field, snake_case: the input's name.
+    pub field: String,
+    pub input: usize,
+    /// The row of an [`Expr`] that stands for one of them.
+    pub elem: usize,
+    /// The columns it changes. The others stay as they are.
+    pub writes: Vec<(Field, Assigned)>,
+}
+
+/// The sum of a number of each matching row: an [`Amount::Local`]. It ends at the largest number,
+/// or the least, where the sum goes past it, so the test of the column refuses it.
+#[derive(Clone, Debug)]
+pub struct EachTotal {
+    /// snake_case.
+    pub name: String,
+    pub amount: Field,
+}
+
+/// The rows that matching rows name by a key, each changed by what those that name it come to.
+#[derive(Clone, Debug)]
+pub struct NamedRows {
+    pub rows: ChangedRows,
+    /// Whether the matching row names the row `rows.elem`.
+    pub key: Expr,
+    pub totals: Vec<EachTotal>,
+    /// What the use case asks of each of them.
+    pub conditions: Vec<CondGuard>,
 }
 
 /// Whether more than one column of the rows `f` returns takes the amount in local `name`, so that
@@ -589,6 +648,18 @@ impl FnDecl {
                 self.needs(j, needed);
             }
         }
+    }
+
+    /// Every condition it checks, those of the rows of a list among them.
+    pub fn all_conditions(&self) -> impl Iterator<Item = &CondGuard> {
+        (self.conditions.iter()).chain(self.each.iter().flat_map(EachDecl::conditions))
+    }
+
+    pub(in crate::codegen) fn all_conditions_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut CondGuard> {
+        let named = self.each.iter_mut().flat_map(|e| &mut e.named);
+        (self.conditions.iter_mut()).chain(named.flat_map(|n| &mut n.conditions))
     }
 
     /// The conditions that read its value input `i`, or a number or a date it calculates from it.
@@ -2188,7 +2259,7 @@ impl DomainModel {
     /// The ceilings the functions' conditions read, each once, in order.
     pub fn ceilings(&self) -> Vec<Ceiling> {
         let mut out: Vec<Ceiling> = (self.fns.iter())
-            .flat_map(|f| &f.conditions)
+            .flat_map(FnDecl::all_conditions)
             .filter_map(|c| c.expr.ceiling().cloned())
             .collect();
         out.sort();
@@ -2203,7 +2274,7 @@ impl DomainModel {
         past: impl Fn((i64, i64)) -> bool,
     ) -> Vec<String> {
         (self.fns.iter())
-            .flat_map(|f| &f.conditions)
+            .flat_map(FnDecl::all_conditions)
             .flat_map(|c| c.expr.column_limits())
             .filter(|column| matches!(column.limit, Limit::Range(_)))
             .filter(|column| past(column.limit.ints()))

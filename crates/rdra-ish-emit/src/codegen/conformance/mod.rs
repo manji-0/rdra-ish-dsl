@@ -653,6 +653,13 @@ fn moves_key<'d>(
         return None;
     }
     domain.fns.iter().find_map(|f| {
+        let in_list = (f.each.iter().flat_map(|e| e.lists()))
+            .filter(|list| f.row(list.elem).entity == entity)
+            .flat_map(|list| &list.writes)
+            .find(|(t, _)| key.parts.iter().any(|p| p.wire == t.wire));
+        if let Some((part, _)) = in_list {
+            return Some((f.usecase.as_str(), part.wire.as_str()));
+        }
         f.outputs.iter().find_map(|o| {
             let OutKind::Row { fields, .. } = &o.kind else {
                 return None;
@@ -835,7 +842,9 @@ pub struct Guarded {
 /// itself. With one row its parent is always the row itself, so a service that writes a row's
 /// own id as its parent would pass. Two rows also of an entity a call creates several rows of
 /// (`creates(..).many()`), and of its other parents, which the rows may
-/// have to differ on.
+/// have to differ on. And two rows of an entity a call changes every matching row of
+/// (`updates(..).each(..)`) and of its parents: a service that changes the first row alone, or
+/// those of another parent too, passes with one.
 pub fn trace_bounds(model: &SemanticModel, checked: &Bounds) -> Bounds {
     let mut bounds = checked.clone();
     let mut two = |id: &str| {
@@ -846,6 +855,10 @@ pub fn trace_bounds(model: &SemanticModel, checked: &Bounds) -> Bounds {
     for (_, fk) in model.foreign_keys() {
         if fk.parent == fk.child {
             two(&model.entities[fk.child].id);
+        }
+        if model.each_updates.iter().any(|(_, c, _)| *c == fk.child) {
+            two(&model.entities[fk.child].id);
+            two(&model.entities[fk.parent].id);
         }
         for (from, _) in model.many_creates.iter().filter(|(_, c)| *c == fk.child) {
             // The parent the call creates may stay one row: it has the rows of the one call.
@@ -1029,7 +1042,7 @@ impl Writer<'_, '_> {
             let f = fns.find(|f| f.name == *name);
             let action = &self.cx.ts.actions()[act.index()];
             self.cx
-                .advance(f.expect("the function spelled"), action, params);
+                .advance(f.expect("the function spelled"), action, params, pre);
         }
         if let Some((call, _)) = spelled {
             let id = self.id(post);
@@ -2590,6 +2603,17 @@ impl<'a> Cx<'a> {
         if raised.is_empty() && lowered.is_empty() {
             return false;
         }
+        // A sum over the matching rows, which no guard of the model states.
+        let of_lists = (self.domain.fns.iter())
+            .filter(|f| f.each.is_some() && f.action == action.name)
+            .flat_map(|f| self.rows(f, action, params, state).summed(f));
+        for (key, n) in of_lists {
+            if (n < 0 && lowered.contains(&key))
+                || (self.unexplored(&key, n) && raised.contains(&key))
+            {
+                return true;
+            }
+        }
         (action.guards.iter())
             .filter(|g| {
                 matches!(
@@ -3364,7 +3388,8 @@ impl<'a> Cx<'a> {
         let elems = f.elems.iter().map(|x| x.entity.clone()).collect();
         let mut rows = Rows::new(self.ts, self.model, state, bound.collect(), elems)
             .calculating(&f.locals)
-            .dating(&f.dates);
+            .dating(&f.dates)
+            .changing(&f.each);
         for (i, input) in f.inputs.iter().enumerate() {
             if let Some(r) = input.seen {
                 rows.see(r, i, self.version(f, r, action, params));
@@ -3417,13 +3442,36 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Keeps the version each row holds after `f` ran at `params`.
-    fn advance(&self, f: &FnDecl, action: &rdra_ish_core::lifecycle::Action, params: &[u8]) {
-        for o in &f.outputs {
-            let OutKind::Row { fields, .. } = &o.kind else {
-                continue;
-            };
-            let e = action.params[o.param].entity;
+    /// Keeps the version each row holds after `f` ran at `params` in `pre`.
+    fn advance(
+        &self,
+        f: &FnDecl,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        pre: &StateSlice,
+    ) {
+        let own = f.outputs.iter().filter_map(|o| match &o.kind {
+            OutKind::Row { fields, .. } => Some((
+                action.params[o.param].entity,
+                usize::from(params[o.param]),
+                fields,
+            )),
+            OutKind::Deleted { .. } => None,
+        });
+        let rows = self.rows(f, action, params, pre);
+        let of_lists = f
+            .each
+            .iter()
+            .flat_map(|each| each.lists())
+            .flat_map(|list| {
+                let entity = &f.row(list.elem).entity;
+                let e = self
+                    .entity(entity)
+                    .expect("the system has the rows of a list");
+                let slots = rows.changed(list).unwrap_or_default().into_iter();
+                slots.map(move |slot| (e, slot, &list.writes))
+            });
+        for (e, slot, fields) in own.chain(of_lists) {
             let Some(version) = self.version_column(&self.ts.entity(e).id) else {
                 continue;
             };
@@ -3431,9 +3479,7 @@ impl<'a> Cx<'a> {
                 continue;
             };
             let mut versions = locked(&self.versions);
-            let held = versions
-                .entry((e, usize::from(params[o.param])))
-                .or_insert(1);
+            let held = versions.entry((e, slot)).or_insert(1);
             match assigned {
                 super::ir::Assigned::Lit {
                     lit: Lit::Int(n), ..
@@ -3581,12 +3627,7 @@ impl<'a> Cx<'a> {
                 if !self.links_hold(f, action, params, state) || !rows.checks_pass(f) {
                     Some(("InvalidArgument", Vec::new()))
                 } else if !rows.allows(f) {
-                    let failed = f
-                        .conditions
-                        .iter()
-                        .filter(|c| rows.eval(&c.expr) == Some(false))
-                        .map(|c| c.id.clone())
-                        .collect();
+                    let failed = rows.failed(f).into_iter().map(|c| c.id.clone()).collect();
                     Some(("Rejected", failed))
                 } else {
                     None

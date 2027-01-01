@@ -1,0 +1,77 @@
+// Calls that change every matching row (`updates(..).each(..)`): the held lines of an order that is
+// cancelled, and the open entries of a batch that is posted. Posting adds the entries' amounts to the
+// batch and to the account each names, sets a time and moves a version on. The key of `Batch` is no
+// value a lookup can be kept by; that of `Order` is.
+entity Order "O" {
+  id: Int @pk
+  status: Enum(draft, open, cancelled, closed) @default(draft)
+}
+entity OrderLine "L" {
+  id: Int @pk
+  hold: Enum(held, released, shipped) @default(held)
+  note: String @null
+}
+entity Batch "B" {
+  id: String(36) @pk @generated(uuid) @format(uuid)
+  status: Enum(draft, posted) @default(draft)
+  total: Int @default(0)
+}
+entity Account "A" {
+  id: Int @pk
+  balance: Int @default(0)
+}
+entity Entry "E" {
+  id: Int @pk
+  amount: Int @range(1..3)
+  state: Enum(open, done, skipped) @default(open)
+  done_at: DateTime @null
+  rev: Int @version
+}
+relate(OrderLine, Order, N:1)
+relate(Entry, Batch, N:1)
+relate(Entry, Account, N:1)
+usecase StartOrder "Start an order"
+usecase AddLine "Add a line"
+usecase PlaceOrder "Place"
+usecase ShipLine "Ship a line"
+usecase CancelOrder "Cancel an order"
+usecase CloseOrder "Close an order"
+usecase OpenAccount "Open an account"
+usecase StartBatch "Start a batch"
+usecase AddEntry "Add an entry"
+usecase SkipEntry "Skip an entry"
+usecase Post "Post the batch"
+creates(StartOrder, Order)
+creates(AddLine, OrderLine)
+transitions(PlaceOrder, Order.status, draft -> open)
+transitions(ShipLine, OrderLine.hold, held -> shipped)
+transitions(CancelOrder, Order.status, open -> cancelled)
+transitions(CancelOrder, OrderLine.hold, held -> released)
+updates(CancelOrder, OrderLine).each(Order)
+transitions(CloseOrder, Order.status, open -> closed)
+creates(OpenAccount, Account)
+creates(StartBatch, Batch)
+creates(AddEntry, Entry)
+chooses(AddEntry, Entry.amount)
+transitions(SkipEntry, Entry.state, open -> skipped)
+transitions(Post, Batch.status, draft -> posted)
+transitions(Post, Entry.state, open -> done)
+updates(Post, Entry).each(Batch)
+updates(Post, Account)
+sets(Post, Batch.total == Batch.total + Entry.amount)
+sets(Post, Account.balance == Account.balance + Entry.amount)
+sets(Post, Entry.done_at == now)
+condition OfDraft "the order is a draft"
+holds(OfDraft, Order.status == draft)
+applies_to(OfDraft, AddLine)
+condition NoShipped "no shipped line"
+holds(NoShipped, Order).none(OrderLine.hold == shipped)
+applies_to(NoShipped, CancelOrder)
+condition DraftBatch "the batch is a draft"
+holds(DraftBatch, Batch.status == draft)
+applies_to(DraftBatch, AddEntry)
+condition NoThree "no entry of three"
+holds(NoThree, Entry.amount != 3)
+applies_to(NoThree, Post)
+forbidden(OrderLine, Order, OrderLine.hold == held, Order.status == cancelled).along(OrderLine, Order)
+forbidden(Entry, Batch, Entry.state == open, Batch.status == posted).along(Entry, Batch)

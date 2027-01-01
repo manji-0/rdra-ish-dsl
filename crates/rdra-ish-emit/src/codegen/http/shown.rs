@@ -146,7 +146,7 @@ impl<'m, 'd> Shown<'m, 'd> {
         for (a, b) in &self.alike_further {
             pair(gaps, Gap::SwappedFurther, &name(*a), &name(*b));
         }
-        let refuses = |f: &&FnDecl| f.rows.len() > 1 || !f.conditions.is_empty();
+        let refuses = |f: &&FnDecl| f.rows.len() > 1 || f.all_conditions().next().is_some();
         if !self.refused_further && self.machine.fns(lines.step).iter().any(refuses) {
             gaps.add(Gap::NoneRefused, api);
         }

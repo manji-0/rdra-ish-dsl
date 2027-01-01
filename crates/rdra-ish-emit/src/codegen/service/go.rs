@@ -282,8 +282,9 @@ impl Cx<'_> {
         for f in &e.finders {
             out.push(Member::new(
                 &format!(
-                    "returns every row whose {} is the value. Hold them until the transaction ends.{}{}",
+                    "returns every row whose {} is the value. Hold them until the transaction ends.{}{}{}",
                     f.wire,
+                    e.changed_doc(f),
                     super::joins_doc(e.guarded.contains(&f.wire)),
                     e.left_out_doc(f).replace('`', "")
                 ),
@@ -777,7 +778,7 @@ impl Cx<'_> {
     ) -> (String, String, String) {
         let commit = writes::name(self.domain, "CommitWrites");
         let fail = failure(a);
-        if a.more.is_empty() {
+        if !a.batched() {
             return (
                 String::new(),
                 values.to_string(),
@@ -867,6 +868,9 @@ impl Cx<'_> {
         added.push_str(&format!(
             "\t\treturn out, {fail}({batch}.flush(ctx, {usecase}))\n"
         ));
+        if a.more.is_empty() {
+            return (keep, values.to_string(), added);
+        }
         let numbered = self.numbered_ahead(a, &lists, &batch, &store_failed);
         if !numbered.is_empty() {
             set = format!(
@@ -1085,6 +1089,7 @@ impl Cx<'_> {
                 };
                 let mut lines: Vec<String> = Vec::new();
                 let mut depth = 1;
+                let ordered = a.in_order(l, source);
                 // Of a list with more than one row, by all of its values at once.
                 let looked_up = (e.lookups.iter())
                     .any(|f| matches!(source, Source::Column { column, .. } if *column == f.wire))
@@ -1105,16 +1110,33 @@ impl Cx<'_> {
                         depth += 1;
                         String::new()
                     }
+                    From::List(from) if ordered => {
+                        let given = format!("from.{}", value.pascal);
+                        let ids = free(&format!("ids{}", i + 1), taken);
+                        let add = match value.nullable {
+                            true => format!("\t\tif {given} != nil {{\n\t\t\t{ids} = append({ids}, *{given})\n\t\t}}"),
+                            false => format!("\t\t{ids} = append({ids}, {given})"),
+                        };
+                        lines.push(format!(
+                            "\t// In the order of their ids, so that two calls do not wait for each other.\n\tvar {ids} []{}\n\tfor _, from := range {} {{\n{add}\n\t}}\n\tslices.Sort({ids})",
+                            field_type(&value.ty),
+                            list(*from)
+                        ));
+                        ids
+                    }
                     From::List(from) => {
                         lines.push(format!("\tfor _, from := range {} {{", list(*from)));
                         depth += 1;
                         "from".to_string()
                     }
                 };
-                let mut value_at = format!("{place}.{}", value.pascal);
+                let mut value_at = match ordered {
+                    true => place,
+                    false => format!("{place}.{}", value.pascal),
+                };
                 if looked_up {
                     // The block of the values is open.
-                } else if value.nullable {
+                } else if value.nullable && !ordered {
                     lines.push(format!("{}if {value_at} != nil {{", "\t".repeat(depth)));
                     value_at = format!("*{value_at}");
                     depth += 1;
@@ -1130,9 +1152,13 @@ impl Cx<'_> {
                         batch::several(&format!("{finder}Many"), e)
                     ),
                     Some(finder) => format!("{store}.{finder}(ctx, {value_at})"),
+                    None if ordered => format!(
+                        "{}(ctx, {store}, slices.Compact({value_at}))",
+                        batch::several("LoadMany", e)
+                    ),
                     None => load_call(e, &store, &value_at, a.writes(&self.service, e)),
                 };
-                let by_key = matches!(source, Source::Key { .. });
+                let by_key = matches!(source, Source::Key { .. }) && !ordered;
                 if holds[i] && by_key {
                     lines.push(hold_call(e, &store, &value_at, store_failed, &tab));
                 }

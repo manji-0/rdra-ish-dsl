@@ -182,8 +182,9 @@ pub(super) fn store_members(e: &EntityStore<'_>) -> Vec<Member> {
     for f in &e.finders {
         out.push(Member::new(
             &format!(
-                "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}",
+                "Every row whose `{}` is the value. Hold them until the transaction ends.{}{}{}",
                 f.wire,
+                e.changed_doc(f),
                 super::joins_doc(e.guarded.contains(&f.wire)),
                 e.left_out_doc(f)
             ),
@@ -572,7 +573,7 @@ fn print_action(
         .collect();
     let (keep, asked, added) = more_rows(domain, service, a, [&context, &values_ty, refusal]);
     // The rows of a call that adds several are stored at its end.
-    let [over, last] = match a.more.is_empty() {
+    let [over, last] = match !a.batched() {
         true => ["stores", "written"],
         false => ["batch.stores", "flushed"],
     };
@@ -630,7 +631,7 @@ fn more_rows(
     a: &ActionPlan<'_>,
     [context, values_ty, refusal]: [&str; 3],
 ) -> (String, String, String) {
-    if a.more.is_empty() {
+    if !a.batched() {
         return Default::default();
     }
     let mut keep = String::from("    const batch = $batched(stores);\n");
@@ -705,6 +706,9 @@ fn more_rows(
         "    const flushed = await batch.flush({});\n",
         string_literal(&a.method.usecase)
     ));
+    if a.more.is_empty() {
+        return (keep, String::new(), added);
+    }
     let asked = format!(
         ", async (context: {context}): Promise<Result<{values_ty}, {refusal} | StoreFailed>> => {{\n      const given = await values(context, batch.stores);\n      if (!given.ok) {{\n        return given;\n      }}\n{set}{}      return given;\n    }}",
         batch::ahead(service, a)
@@ -943,9 +947,11 @@ fn print_lists(
                 matches!(source, Source::Column { column, .. } if *column == f.wire)
                     && a.several(from)
             });
+            let ordered = a.in_order(l, source);
             let (place, mut indent) = match from {
                 From::Row(r) => (row_at(*r), "  ".to_string()),
                 From::List(_) if looked_up.is_some() => (String::new(), "  ".to_string()),
+                From::List(_) if ordered => (String::new(), "  ".to_string()),
                 From::List(i) => {
                     let of = held(&local(&a.lists[*i].name));
                     b.push_str(&format!("  for (const $from{n} of {of}) {{\n"));
@@ -954,27 +960,34 @@ fn print_lists(
             };
             let value_at = format!("{place}.{}", property(&value.wire));
             let closing = indent.clone();
-            if value.nullable && looked_up.is_none() {
+            if value.nullable && looked_up.is_none() && !ordered {
                 b.push_str(&format!("{indent}if ({value_at} !== null) {{\n"));
             } else {
                 b.push_str(&format!("{indent}{{\n"));
             }
             indent.push_str("  ");
+            let values = |i: usize| {
+                let of = held(&local(&a.lists[i].name));
+                let given = format!("from.{}", property(&value.wire));
+                if value.nullable {
+                    format!("{of}.flatMap((from) => ({given} === null ? [] : [{given}]))")
+                } else {
+                    format!("{of}.map((from) => {given})")
+                }
+            };
             let call = match (call, looked_up, from) {
-                (_, Some(f), From::List(i)) => {
-                    let of = held(&local(&a.lists[*i].name));
-                    let given = format!("from.{}", property(&value.wire));
-                    let values = if value.nullable {
-                        format!("{of}.flatMap((from) => ({given} === null ? [] : [{given}]))")
-                    } else {
-                        format!("{of}.map((from) => {given})")
-                    };
-                    batch::looked_up(f, &at, &values)
+                (_, Some(f), From::List(i)) => batch::looked_up(f, &at, &values(*i)),
+                (None, _, From::List(i)) if ordered => {
+                    b.push_str(&format!(
+                        "{indent}// In the order of their ids, so that two calls do not wait for each other.\n{indent}const ids = [...new Set({})].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));\n",
+                        values(*i)
+                    ));
+                    format!("$loaded(ids, (id) => {at}.load(id), (ids) => {at}.loadMany?.(ids))")
                 }
                 (Some(finder), ..) => format!("{at}.{finder}({value_at})"),
                 (None, ..) => load_call(&at, &value_at, a.writes(service, entity)),
             };
-            let by_key = matches!(source, Source::Key { .. });
+            let by_key = matches!(source, Source::Key { .. }) && !ordered;
             if holds[n] && by_key {
                 b.push_str(&hold_call(&at, &value_at, usecase, &indent));
             }
@@ -996,7 +1009,7 @@ fn print_lists(
                 ));
             }
             b.push_str(&format!("{closing}}}\n"));
-            if matches!(from, From::List(_)) && looked_up.is_none() {
+            if matches!(from, From::List(_)) && looked_up.is_none() && !ordered {
                 b.push_str("  }\n");
             }
         }

@@ -12,8 +12,8 @@ use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
 use crate::codegen::ir::{
-    Addend, Amount, ArgCheck, CmpOp, DateLine, DateLocal, Expr, FieldType, FnDecl, Local, Operand,
-    Scalar, TimeOperand,
+    Addend, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, CondGuard, DateLine, DateLocal,
+    EachDecl, Expr, Field, FieldType, FnDecl, Local, Operand, OutKind, Scalar, TimeOperand,
 };
 
 /// The var of `entity.column` in `ts`.
@@ -66,6 +66,8 @@ pub struct Rows<'a> {
     /// The numbers the function calculates.
     locals: Vec<Local>,
     dates: Vec<DateLocal>,
+    /// What the function does to every matching row of a list.
+    each: Option<EachDecl>,
     /// The version of each row whose version the caller gives, which the state may not hold.
     versions: BTreeMap<usize, i64>,
 }
@@ -98,6 +100,7 @@ impl<'a> Rows<'a> {
             inputs: BTreeMap::new(),
             locals: Vec::new(),
             dates: Vec::new(),
+            each: None,
             versions: BTreeMap::new(),
         }
     }
@@ -118,6 +121,124 @@ impl<'a> Rows<'a> {
     pub fn dating(mut self, dates: &[DateLocal]) -> Self {
         self.dates = dates.to_vec();
         self
+    }
+
+    /// Has them read what the matching rows of a list come to.
+    pub fn changing(mut self, each: &Option<EachDecl>) -> Self {
+        self.each.clone_from(each);
+        self
+    }
+
+    /// The slots of the present rows that `body` holds for, as the row `elem`; `None` where the
+    /// state does not tell.
+    fn slots(&self, elem: usize, body: &Expr) -> Option<Vec<usize>> {
+        let k = elem - self.rows.len();
+        let e = (self.ts.entity_ids()).find(|e| self.ts.entity(*e).id == self.elems[k])?;
+        let present = (0..self.ts.slots(e)).filter(|s| self.state.is_present(self.ts, e, *s));
+        let held = self.over(elem, body)?;
+        Some(
+            (present.zip(held))
+                .filter(|(_, v)| *v)
+                .map(|(s, _)| s)
+                .collect(),
+        )
+    }
+
+    /// The slots of the rows of `list` that the function changes.
+    pub fn changed(&self, list: &ChangedRows) -> Option<Vec<usize>> {
+        let each = self.each.as_ref()?;
+        let named = each.named.iter().find(|n| n.rows.elem == list.elem);
+        match named {
+            None => self.slots(each.rows.elem, &each.matches),
+            Some(n) => self.slots(n.rows.elem, &self.named(each, &n.key)),
+        }
+    }
+
+    /// That some matching row names the row `key` reads.
+    fn named(&self, each: &EachDecl, key: &Expr) -> Expr {
+        Expr::Exists {
+            input: each.rows.input,
+            elem: each.rows.elem,
+            body: Box::new(Expr::And(vec![each.matches.clone(), key.clone()])),
+        }
+    }
+
+    /// The sum `name` of a number of each matching row, or of those that name the row at hand.
+    fn total(&self, name: &str) -> Option<i64> {
+        let each = self.each.as_ref()?;
+        let (total, body) = match each.totals.iter().find(|t| t.name == name) {
+            Some(t) => (t, each.matches.clone()),
+            None => each.named.iter().find_map(|n| {
+                let t = n.totals.iter().find(|t| t.name == name)?;
+                Some((t, Expr::And(vec![each.matches.clone(), n.key.clone()])))
+            })?,
+        };
+        let k = each.rows.elem - self.rows.len();
+        let mut sum = 0_i64;
+        for slot in self.slots(each.rows.elem, &body)? {
+            self.env.borrow_mut()[k] = slot;
+            sum = sum.saturating_add(self.held(each.rows.elem, &total.amount.wire)??);
+        }
+        Some(sum)
+    }
+
+    /// The number each sum over the matching rows leaves a column at, with the column as
+    /// `Entity.column`; none where the state does not tell.
+    pub fn summed(&self, f: &FnDecl) -> Vec<(String, i64)> {
+        let Some(each) = &self.each else {
+            return Vec::new();
+        };
+        let sums = |entity: &str, fields: &[(Field, Assigned)]| -> Vec<(String, i64)> {
+            (fields.iter())
+                .filter_map(|(target, assigned)| {
+                    let Assigned::SumOf {
+                        base,
+                        amount,
+                        minus,
+                    } = assigned
+                    else {
+                        return None;
+                    };
+                    let op = if *minus { ArithOp::Sub } else { ArithOp::Add };
+                    let (left, right) = (self.side(base)?, self.side(amount)?);
+                    Some((
+                        format!("{entity}.{}", target.wire),
+                        calculate(op, left, right),
+                    ))
+                })
+                .collect()
+        };
+        let mut found = Vec::new();
+        for o in &f.outputs {
+            if let OutKind::Row { fields, .. } = &o.kind {
+                let row = f.rows.iter().find(|r| r.param == Some(o.param));
+                found.extend(row.iter().flat_map(|r| sums(&r.entity, fields)));
+            }
+        }
+        for n in &each.named {
+            for slot in self.changed(&n.rows).unwrap_or_default() {
+                self.env.borrow_mut()[n.rows.elem - self.rows.len()] = slot;
+                found.extend(sums(&f.row(n.rows.elem).entity, &n.rows.writes));
+            }
+        }
+        found
+    }
+
+    /// The conditions of `f` that do not hold on these rows.
+    pub fn failed<'f>(&self, f: &'f FnDecl) -> Vec<&'f CondGuard> {
+        let own = (f.conditions.iter()).filter(|c| self.eval(&c.expr) == Some(false));
+        let of_named = f.each.iter().flat_map(|each| {
+            each.named.iter().flat_map(move |n| {
+                let named = self.named(each, &n.key);
+                n.conditions.iter().filter(move |c| {
+                    // Some row that a matching one names fails it.
+                    let fails = Expr::And(vec![named.clone(), c.expr.fails()]);
+                    self.over(n.rows.elem, &fails)
+                        .is_some_and(|rows| rows.contains(&true))
+                })
+            })
+        });
+        own.chain(of_named).collect()
     }
 
     /// The line of `d` that gives the date, and the mark of the clock it moves: `None` in it for
@@ -422,7 +543,9 @@ impl<'a> Rows<'a> {
             let (line, mark) = self.date(d)?;
             return Some(mark.map(|n| n + line.marks));
         }
-        let l = self.locals.iter().find(|l| l.name == name)?;
+        let Some(l) = self.locals.iter().find(|l| l.name == name) else {
+            return self.total(name).map(Some);
+        };
         let (left, right) = (self.number(&l.left)?, self.number(&l.right)?);
         Some(left.zip(right).map(|(a, b)| calculate(l.op, a, b)))
     }
@@ -492,10 +615,7 @@ impl<'a> Rows<'a> {
 
     /// Whether `f` runs on these rows: no condition is false and every check passes.
     pub fn allows(&self, f: &FnDecl) -> bool {
-        f.conditions
-            .iter()
-            .all(|c| self.eval(&c.expr) != Some(false))
-            && self.checks_pass(f)
+        self.failed(f).is_empty() && self.checks_pass(f)
     }
 }
 

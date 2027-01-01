@@ -336,9 +336,11 @@ fn function(f: &FnDecl) -> Value {
         "marks": f.marks_in.iter().map(|m| json!({ "name": m.name, "type": m.ty })).collect::<Vec<_>>(),
         "event": f.event_in.as_ref().map(|e| json!({ "name": e.name, "type": e.ty, "event": e.event })),
         "inputs": f.inputs.iter().map(input).collect::<Vec<_>>(),
-        "conditions": f.conditions.iter().map(|c| json!({ "id": c.id, "site": c.site })).collect::<Vec<_>>(),
+        "conditions": f.all_conditions().map(|c| json!({ "id": c.id, "site": c.site })).collect::<Vec<_>>(),
         "result": f.result,
-        "writes": f.outputs.iter().map(|o| o.name.clone()).collect::<Vec<_>>(),
+        "writes": f.outputs.iter().map(|o| o.name.clone())
+            .chain(f.each.iter().flat_map(|e| e.lists()).map(|l| l.field.clone()))
+            .collect::<Vec<_>>(),
         "raises": f.raises.iter().map(|r| r.ty.clone()).collect::<Vec<_>>(),
     })
 }

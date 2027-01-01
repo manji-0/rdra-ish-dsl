@@ -12,7 +12,7 @@ use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
     Action, ActionOrigin, At, CmpOp, Each, EachSet, EachSum, EachTo, Effect, EntId, Guard,
-    GuardWhy, ModelRef, Param, ParamRole, Pred, Rhs, Site, SumRow, Term, VarId,
+    GuardWhy, ModelRef, Param, ParamRole, Pred, Rhs, Site, SumRow, Term, Value, VarId,
 };
 use crate::model::{EntityKey, NodeRef, RelKind, UseCaseKey};
 
@@ -152,6 +152,8 @@ impl Builder<'_> {
         let (mut guards, mut matches) = (Vec::new(), Vec::new());
         let mut sums: Vec<(u8, EachSum)> = Vec::new();
         let mut asked: Vec<(&Guard, Option<NamedRow>, Pred)> = Vec::new();
+        // The one value that the step leaves in a column of each child, such as that a time is there.
+        let mut left: Vec<(VarId, Value)> = Vec::new();
         for g in &one.guards {
             let rows = named_params(&g.pred);
             let of_child = rows.iter().any(|&q| !matches!(role(q), Role::Call(_)));
@@ -184,6 +186,8 @@ impl Builder<'_> {
                 return Err(format!(
                     "a transition of the {child_id} rows has `.when(...)`; write its condition with `applies_to`, which each row that matches must meet"
                 ));
+            } else if let Some(one) = left_in(g, c) {
+                left.push(one);
             } else if g.reads_successor() {
                 return Err(format!(
                     "the call gives each {child_id} a value of its own, or limits what a row that each names gets"
@@ -228,7 +232,7 @@ impl Builder<'_> {
         }
         let (mut effects, mut sets) = (Vec::new(), Vec::new());
         for eff in &one.effects {
-            match self.each_effect(eff, c, role, &sums, child_id)? {
+            match self.each_effect(eff, c, role, &sums, &left, child_id)? {
                 Moved::Call(eff) => effects.push(eff),
                 Moved::Child(set) => sets.push(set),
                 Moved::Summed => {}
@@ -308,8 +312,16 @@ impl Builder<'_> {
         c: u8,
         role: impl Fn(u8) -> Role,
         sums: &[(u8, EachSum)],
+        left: &[(VarId, Value)],
         child_id: &str,
     ) -> Result<Moved, String> {
+        let one_value = |var: VarId| {
+            let mut of = left
+                .iter()
+                .filter(|(v, _)| *v == var)
+                .map(|(_, value)| *value);
+            of.next().filter(|first| of.all(|value| value == *first))
+        };
         let call = |q: u8| match role(q) {
             Role::Call(to) => Some(to),
             _ => None,
@@ -357,6 +369,20 @@ impl Builder<'_> {
                     site,
                 })
             }
+            Effect::Choose {
+                var, param, values, ..
+            } if *param == c && one_value(*var).is_some() => {
+                let value = one_value(*var).expect("the guard of this arm");
+                let Some(Some(site)) = (values.iter().find(|v| v.value == value)).map(|v| &v.site)
+                else {
+                    return refused();
+                };
+                Moved::Child(EachSet {
+                    var: *var,
+                    to: EachTo::Lit(value),
+                    site: site.clone(),
+                })
+            }
             // The sum gives the value.
             Effect::Choose { var, param, .. }
                 if sums.iter().any(|(t, s)| (t, s.var) == (param, *var)) =>
@@ -402,6 +428,21 @@ enum Moved {
     Call(Effect),
     Child(EachSet),
     Summed,
+}
+
+/// The value that `g` says the step leaves in a column of the row `c`.
+fn left_in(g: &Guard, c: u8) -> Option<(VarId, Value)> {
+    match &g.pred {
+        Pred::Cmp(
+            Term::Slot {
+                var,
+                at: At::Next(p),
+            },
+            CmpOp::Eq,
+            Term::Lit(value),
+        ) if *p == c => Some((*var, *value)),
+        _ => None,
+    }
 }
 
 fn slot(var: VarId, at: At) -> Term {
