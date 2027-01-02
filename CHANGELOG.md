@@ -25,8 +25,9 @@
 
 - **A rule can add up and count rows.** `required(Order, total == sum(OrderLine.amount))` holds a stored total to its
   lines, and `required(Course, count(Enrolment, status == active) <= capacity)` compares a count with a column.
-  `holds` takes them too, so `PostEntry` can ask that the debits equal the credits. `check`, `verify` and TLC decide them;
-  the proof for any number of rows and `codegen` do not read them yet
+  `holds` takes them too, so `PostEntry` can ask that the debits equal the credits. `check`, `verify` and TLC decide them,
+  and `verify` proves one for any number of rows where each call changes the total by the rows it writes.
+  `codegen` does not read them yet
   ([Totals](docs/language-reference.md#totals-sum-and-count)).
 
 ### Fixed

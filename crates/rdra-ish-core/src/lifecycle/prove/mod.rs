@@ -553,6 +553,8 @@ const PLANTS: &[&str] = &[
     "prove_havoc",
     "prove_each_rows",
     "prove_each_sum",
+    "prove_sum_twice",
+    "prove_sum_far",
 ];
 
 /// The checks of a proof's own output, on every proof that proves a rule or keeps a lemma

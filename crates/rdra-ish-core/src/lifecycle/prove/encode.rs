@@ -17,6 +17,7 @@
 //! range, is then a model of the encoding, so a property proved here holds at every bound.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
@@ -27,6 +28,7 @@ use crate::lifecycle::TransitionSystem;
 
 #[cfg(not(kani))]
 mod compare_tv;
+mod totals;
 #[cfg(not(kani))]
 pub(super) use compare_tv::{compare_faults, Encoded};
 #[cfg(not(kani))]
@@ -96,6 +98,8 @@ pub(super) struct Enc<'a> {
     pub ts: &'a TransitionSystem,
     /// The part of the system it declares, starts and steps; `None` for all of it.
     part: Option<&'a Nodes>,
+    /// `totals::addends`, once something asks.
+    addends: OnceLock<Vec<totals::Addend>>,
 }
 
 /// The entities of a part of the system (`super::parts`), with `None` for the clock.
@@ -173,15 +177,36 @@ pub(super) fn bound(b: usize, e: EntId) -> Expr {
 
 impl<'a> Enc<'a> {
     pub(super) fn of(ts: &'a TransitionSystem) -> Enc<'a> {
-        Enc { ts, part: None }
+        Enc {
+            ts,
+            part: None,
+            addends: OnceLock::new(),
+        }
     }
 
     /// The encoding of one part: `declarations`, `initial` and `step` speak of its entities
     /// and their vars alone. A formula or an action that reads another part's names what the
     /// part never declares, which z3 answers with an error, not a verdict.
     pub(super) fn within(ts: &'a TransitionSystem, part: &'a Nodes) -> Enc<'a> {
-        let part = Some(part);
-        Enc { ts, part }
+        Enc {
+            part: Some(part),
+            ..Enc::of(ts)
+        }
+    }
+
+    /// The encoding with no total: a rule on one is `Unsupported`, and a guard on one is left
+    /// out of its step and named in `StepTerms::loose`. For the refined model, whose functions
+    /// are read as those of another system.
+    #[cfg(not(kani))]
+    pub(super) fn without_totals(ts: &'a TransitionSystem) -> Enc<'a> {
+        Enc {
+            addends: OnceLock::from(Vec::new()),
+            ..Enc::of(ts)
+        }
+    }
+
+    fn addends(&self) -> &[totals::Addend] {
+        self.addends.get_or_init(|| totals::addends(self.ts))
     }
 
     /// The entities it declares.
@@ -321,6 +346,7 @@ impl<'a> Enc<'a> {
             let absent = eq(self.exists(e, Frame::Pre, &nil(e)), Expr::int(0));
             out.push(Command::Assert(absent));
         }
+        out.extend(self.sum_declarations());
         out
     }
 
@@ -664,6 +690,7 @@ impl<'a> Enc<'a> {
                 cur(&next, v),
             ));
         }
+        cmds.extend(self.sum_step(action));
 
         let scope = Scope {
             frame: Frame::Pre,
@@ -892,11 +919,7 @@ impl<'a> Enc<'a> {
                     _ => smt::exists(vec![b], and(vec![present, body])),
                 }
             }
-            Pred::Total(_) => {
-                return Err(Unsupported(
-                    "a sum or a count compared with a column".to_string(),
-                ))
-            }
+            Pred::Total(total) => self.total(total, scope)?,
             Pred::Count {
                 entity,
                 body,

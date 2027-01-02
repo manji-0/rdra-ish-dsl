@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 140 cases with 375 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 142 cases with 379 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -223,7 +223,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `classes_fair_edit` | Value classes under weak fairness: a step within one class is a step in the cone and a stutter in the cut one |  | `OpenEnds` cex |
 | `classes_guarded_choice` | Value classes on a column with a guarded choice, whose dropped value is the only one admitted | `--max-states 2 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `classes_reduced_cone` | Value classes on a cone the reduction folds, rewritten and reduced again under the caps of a run that stops once every check fails | `--instances Gate=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |
-| `classes_total_reads_values` | Value classes on a column a total adds up, which a literal atom alone would lump | `--max-states 3 --instance-count 1` | `Quantifier_Seat_0` nd, TLC cex, z3 out of scope |
+| `classes_total_reads_values` | Value classes on a column a total adds up, which a literal atom alone would lump | `--max-states 3 --instance-count 1` | `Quantifier_Seat_0` nd, TLC cex, z3 unproved |
 | `classes_two_columns_differ` | Value classes on a column a rule compares with another column | `--max-states 10 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `cone_always_frees_slots` | `always` on a cone that frees slots |  | `NeverD` ok |
 | `cone_always_long_way_round` | An `always` whose first counterexample on its cone is not one of the whole model, which breaks it by a longer way |  | `NeverD` cex |
@@ -246,7 +246,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `constants_in_order` | Two columns past one constant, in order: the run holds two different numbers on each side of it |  |
 | `constants_of_another_column` | A column with more constants than a value has room for, and one nothing joins to it: the second keeps the numbers beside its own |  |
 | `constants_past_the_range` | A rule, a guard and a `@default` past the range: the column holds each constant and the numbers beside it, and a copied column the constants of its source |  | `Forbidden_Order_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Order_1`, `Forbidden_Order_2`, `Forbidden_Order_3` cex, z3 refuted, BFS cex/cex/cex |
-| `constants_total_limit` | A total passes a number past the Int range only where a column it adds up does | `--instance-count 1` | `Quantifier_Order_0` cex, z3 refuted; `Quantifier_Order_1` ok, z3 out of scope |
+| `constants_total_limit` | A total passes a number past the Int range only where a column it adds up does | `--instance-count 1` | `Quantifier_Order_0` cex, z3 refuted; `Quantifier_Order_1` ok, z3 unproved |
 | `constants_worked_out` | A sum of two written numbers and a count to a constant: the run holds what the steps make of the numbers written |  |
 | `fair_counted_exposes_lost_run` | The latch hides a missing raise that counting exposes |  | `OrderComplete`, `Deadlock_Order_delivered_partial`, `Witness_Order_delivered_complete` cex; `ParcelComplete` ok; `EventOverflow_Order_EvDispatched_Deliver` ok, z3 proved, BFS ok/ok/ok |
 | `fair_creating_use_case` | A fair use case that creates (a `New` parameter) and runs out of slots |  | `PendingPays` cex; `BillPays` ok |
@@ -312,8 +312,8 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |
 | `safety_stable_frees_slots` | `stable` and `unchanged` on a cone that frees slots |  | `StaysBeforeD`, `CKept` ok |
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
-| `safety_total_of_children` | A total is added up over the rows one key links, each once, and a deleted row takes its amount with it |  | `Quantifier_Order_0` ok, z3 out of scope, BFS ok/ok/ok; `Quantifier_Order_1`, `Quantifier_Order_2` cex, z3 refuted |
-| `safety_total_two_sides` | Two totals over rows of one entity are taken from each other, in a condition before the step and in a rule |  | `Quantifier_Entry_0` ok, z3 out of scope, BFS ok/ok/ok; `Quantifier_Entry_1` cex, z3 refuted |
+| `safety_total_of_children` | A total is added up over the rows one key links, each once, and a deleted row takes its amount with it |  | `Quantifier_Order_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Order_1`, `Quantifier_Order_2` cex, z3 refuted |
+| `safety_total_two_sides` | Two totals over rows of one entity are taken from each other, in a condition before the step and in a rule |  | `Quantifier_Entry_0` ok, z3 proved, BFS ok/ok/ok; `Quantifier_Entry_1` cex, z3 refuted |
 | `safety_unique_filtered` | A `unique(...).where(...)` holds among the rows its condition holds for: a guarded state, a nullable Enum on either side of the filter, a number, a `@soft_delete` marker |  | `Unique_Badge_color_where_worn_grade`, `Unique_Badge_color_where_grade`, `Unique_Locker_side_where_fee` cex, z3 refuted; `Unique_Badge_color_where_grade_2`, `Unique_Lease_person_id_where_status` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_live_rows` | A `@unique` set beside a `@soft_delete` column holds among live rows; a variation column only the set names |  | `Unique_Desk_slot`, `Unique_Label_kind` cex, z3 refuted; `Unique_Seat_floor_id_slot` ok, z3 proved, BFS ok/ok/ok |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
@@ -350,6 +350,8 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `z3_needs_run_mark` | A true rule whose proof needs a lemma that reads a run mark and relates rows no key links, which no mined lemma states; `z3_lemma_run_mark` adds it as a `.lemma()` |  | `MultiForbidden_Light_0` ok, z3 unproved, BFS ok/ok/ok; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_now_past_the_top` | The `now` rule of `z3_int_and_now_boundary` with one more value of range | `--int-range-max 6` | `Forbidden_Coupon_0` cex, z3 refuted, BFS cex/cex/cex |
 | `z3_offset_at_the_top` | A step that adds to a column (`sets(UC, E.col == E.col + k)`) runs only while the sum stays in the range; z3 reads `n + k` with no top, so a rule only the top keeps is unproved, and one the floor of `- 1` keeps is proved |  | `Forbidden_Counter_0`, `Forbidden_Counter_1`, `Forbidden_Counter_3` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Counter_2`, `Forbidden_Counter_5` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Counter_4` ok, z3 proved, BFS ok/ok/ok |
+| `z3_total_kept_in_a_column` | A limit on a number of rows is inductive only beside the rule that a column counts them |  | `Quantifier_Course_0`, `Quantifier_Course_1` ok, z3 proved, BFS ok/ok/ok |
+| `z3_total_over_every_line` | A call of `.each()` changes a total by all its rows at once, and the proof leaves the total after it open |  | `Quantifier_Order_0` ok, z3 unproved, BFS ok/ok/ok; `Quantifier_Order_1` ok, z3 proved, BFS ok/ok/ok |
 | `z3_two_ok_three_fails` | An invariant true at 2 instances and false at 3 |  | `Forbidden_Order_0` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Order_status_c`, `Witness_Order_status_d` cex |
 
 The state-cap trap has no file of its own: it is rule 7, which the capped-graph test checks on

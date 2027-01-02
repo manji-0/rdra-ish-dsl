@@ -2884,9 +2884,16 @@ row the rule is about, a whole number, or a second total over rows of the same e
   `==` there is no such warning.
 - **Names.** Neither word is reserved: a column may be named `count`.
 
-`check`, `verify` and TLC decide a rule on a total at their counts of rows. The proof for any number of rows
-does not read one yet: a rule with a total is `out of scope` there. A condition with a total guards
-nothing in the proof, so a rule that needs it stays `unproved`. `codegen` has no code for such a condition yet, and
+`check`, `verify` and TLC decide a rule on a total at their counts of rows, and `verify` proves one for any number of
+rows where it can. The proof follows how each call changes the total by the rows it writes, so these two forms are proved:
+
+- a column that keeps the total, with each use case that adds, changes or removes a row writing the column too. A limit on
+  the rows themselves, such as `count(Enrolment, status == active) <= capacity`, is then proved beside
+  `seats == count(Enrolment, status == active)` and a condition `seats < capacity`;
+- a limit that a condition on the same total keeps.
+
+A call on [every matching row](#every-matching-row-in-one-call-each) changes a total by rows the proof does not add up,
+so a limit on that total may stay `unproved`. `codegen` has no code for a condition with a total yet, and
 says so at the use case.
 
 | Diagnostic | When |

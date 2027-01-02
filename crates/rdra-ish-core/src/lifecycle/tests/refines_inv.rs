@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::lifecycle::planted::dropping;
-use crate::lifecycle::prove::{ProveOptions, Refinement, Z3};
+use crate::lifecycle::prove::{Obligation, ProveOptions, Refinement, Z3};
 use crate::lifecycle::refines::{LocalKind, Pair};
 
 fn z3() -> Option<PathBuf> {
@@ -80,6 +80,27 @@ fn the_invariant_establishes_the_refinement_or_names_what_fails() {
         assert_eq!(r.inductive(), inductive, "{name}");
         assert!(r.faults.is_empty(), "{name}: {:?}", r.faults);
     }
+}
+
+/// A total in the refined model puts out of scope the use case whose condition reads it, and no
+/// other.
+#[test]
+fn a_total_of_the_refined_model_leaves_out_the_use_case_it_guards_alone() {
+    let Some(z3) = z3() else { return };
+    let p = pair("inv_total");
+    let r = prove(&z3, &p);
+    assert!(r.faults.is_empty(), "{:?}", r.faults);
+    let left_out: Vec<&str> = (p.low.actions().iter().zip(&r.actions))
+        .filter(|(_, o)| matches!(o, Obligation::OutOfScope(_)))
+        .map(|(a, _)| a.name.as_str())
+        .collect();
+    assert_eq!(left_out, ["RecvConfirmOk"], "{:?}", r.actions);
+    assert!(
+        (r.actions.iter()).all(|o| !matches!(o, Obligation::Fails(_) | Obligation::Unknown)),
+        "{:?}",
+        r.actions
+    );
+    assert!(r.actions.iter().any(|o| matches!(o, Obligation::Holds)));
 }
 
 /// A fault planted in the lifting of the refined model's step, its guards dropped, makes z3

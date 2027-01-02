@@ -100,6 +100,15 @@ impl Expr {
         Expr::new(sort, Node::App(head, args))
     }
 
+    /// The name of a symbol.
+    #[cfg(not(kani))]
+    pub(super) fn name(&self) -> &str {
+        match &*self.node {
+            Node::App(head, args) if args.is_empty() => head.as_ref(),
+            _ => panic!("{self} is no symbol"),
+        }
+    }
+
     fn is_sym(&self) -> bool {
         matches!(&*self.node, Node::App(_, args) if args.is_empty())
     }

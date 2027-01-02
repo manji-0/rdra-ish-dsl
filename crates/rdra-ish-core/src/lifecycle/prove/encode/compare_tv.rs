@@ -180,8 +180,13 @@ fn collect(
             collect(ts, body, params, bound, out);
             bound.pop();
         }
-        // The encoding has no total (`Enc::pred`), so it compares nothing in one.
-        Pred::Total(_) => {}
+        // A total is compared as a number, whatever it adds up; its conditions are read of a row.
+        Pred::Total(total) => {
+            push(&Term::Int(0), total.op, &total.than, bound);
+            bound.push(total.entity);
+            (total.addends.iter()).for_each(|a| collect(ts, &a.of, params, bound, out));
+            bound.pop();
+        }
     }
 }
 

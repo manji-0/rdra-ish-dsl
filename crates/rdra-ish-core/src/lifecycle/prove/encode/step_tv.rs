@@ -44,14 +44,16 @@
 //! from a state where K holds, every native successor satisfies K. It is not a proof of
 //! inductiveness, which quantifies over states no run reaches.
 
+use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 use super::compare_tv::ground;
+use super::totals::{addends, Addend};
 use super::{Enc, Formula, Frame, Unsupported};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::prove::smt::eval::{eval_in, mentions, Structure, Val, NIL};
-use crate::lifecycle::prove::smt::{Command, Expr};
+use crate::lifecycle::prove::smt::{Command, Expr, Fun, Sort};
 use crate::lifecycle::types::{Birth, Domain, EntId, Start, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
@@ -132,6 +134,8 @@ pub(super) struct Prepared {
     /// The successor functions: a row var's body over `x`, or `now`'s (`None`). A function
     /// whose body is the var's own pre-state function (`(v<i> x)`, or `now`) is not here.
     defs: Vec<(Option<VarId>, Expr)>,
+    /// The successors of the totals' addends (`totals.rs`), each a function of its rows.
+    sums: Vec<(Fun, Vec<Expr>, Expr)>,
     /// The state bytes of the vars whose successor function is their pre-state function, as
     /// ranges: that function gives `t`'s value on every row exactly when `s` and `t` agree
     /// there (on `nil` both give the base value).
@@ -316,8 +320,16 @@ fn prepare(
     let mut asserts = Vec::new();
     let mut defs = Vec::new();
     let mut same: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut sums = Vec::new();
     for c in commands {
         match c {
+            Command::DefineFun(f, rows, body)
+                if f.name
+                    .strip_suffix("_n")
+                    .is_some_and(|f| numbered(f, "t").is_some()) =>
+            {
+                sums.push((f, rows, body));
+            }
             Command::Assert(p) => asserts.push(p),
             Command::DefineFun(f, _, body) => {
                 let var = f
@@ -359,6 +371,7 @@ fn prepare(
         own,
         asserts,
         defs,
+        sums,
         same,
     }
 }
@@ -398,6 +411,7 @@ pub(super) fn check_move(
         t: Some(t),
         params,
         fresh: Vec::with_capacity(step.fresh.len()),
+        addends: OnceCell::new(),
     };
     // Each fresh constant starts at the value the successor holds in its cell.
     for &(var, p) in &step.fresh {
@@ -467,6 +481,31 @@ pub(super) fn check_move(
             }
         }
     }
+    for (f, rows, body) in &step.sums {
+        let sizes: Vec<usize> = (f.args.iter())
+            .map(|sort| match sort {
+                Sort::Ent(e) => twin.slots(*e),
+                _ => unreachable!("a total is about rows"),
+            })
+            .collect();
+        for mut n in 0..sizes.iter().product::<usize>() {
+            let mut args = Vec::with_capacity(sizes.len());
+            for size in &sizes {
+                args.push(Val::Row((n % size) as i64));
+                n /= size;
+            }
+            let mut env: Vec<(&str, Val)> = (rows.iter().map(Expr::name))
+                .zip(args.iter().copied())
+                .collect();
+            let (got, want) = (eval_in(body, &at, &mut env)?, at.apply(&f.name, &args));
+            if Some(got) != want {
+                return Err(format!(
+                    "{} at {args:?} is {got:?}, the native sum is {want:?}",
+                    f.name
+                ));
+            }
+        }
+    }
     match failing(&step.asserts, &at) {
         None => Ok(()),
         Some(f) => Err(f),
@@ -492,6 +531,8 @@ pub(in crate::lifecycle::prove) struct Model<'a> {
     t: Option<&'a StateSlice>,
     params: &'a [u8],
     fresh: Vec<Val>,
+    /// `totals::addends` of `twin`, once a term reads one.
+    addends: OnceCell<Vec<Addend>>,
 }
 
 impl<'a> Model<'a> {
@@ -505,6 +546,7 @@ impl<'a> Model<'a> {
             t: None,
             params: &[],
             fresh: Vec::new(),
+            addends: OnceCell::new(),
         }
     }
 
@@ -522,6 +564,7 @@ impl<'a> Model<'a> {
             t: Some(t),
             params,
             fresh: Vec::new(),
+            addends: OnceCell::new(),
         }
     }
 
@@ -573,6 +616,22 @@ impl Structure for Model<'_> {
     }
 
     fn apply(&self, name: &str, args: &[Val]) -> Option<Val> {
+        // A total's addend: what the explorer adds up. Nothing speaks of one about `nil`.
+        let (pre, state) = match name.strip_suffix("_n") {
+            Some(pre) => (pre, self.t),
+            None => (name, Some(self.s)),
+        };
+        if let Some(k) = numbered(pre, "t") {
+            let rows = (args.iter())
+                .map(|v| match v {
+                    Val::Row(r) => u8::try_from(*r).ok(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<u8>>>()?;
+            let addends = self.addends.get_or_init(|| addends(self.twin));
+            let sum = addends.get(k)?.sum(self.twin, state?, rows);
+            return Some(Val::Int(sum));
+        }
         let [Val::Row(row)] = args else { return None };
         // What a row gains from every matching one (`Enc::each`): what the successor holds.
         if let Some(var) = numbered(name, "g") {

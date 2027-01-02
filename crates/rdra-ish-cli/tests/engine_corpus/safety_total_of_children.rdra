@@ -1,5 +1,5 @@
 // trap: a total is added up over the rows one key links, each once, and a row taken away takes its amount with it.
-// expect Quantifier_Order_0: native=ok tlc=ok z3=out_of_scope bfs=ok,ok,ok
+// expect Quantifier_Order_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Quantifier_Order_1: native=counterexample tlc=counterexample z3=refuted
 // expect Quantifier_Order_2: native=counterexample tlc=counterexample z3=refuted
 entity Order "Order" { id: Int @pk  total: Int @default(0) @range(0..3) }

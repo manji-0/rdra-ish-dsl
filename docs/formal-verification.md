@@ -612,8 +612,9 @@ creation may take any absent row, and numbers have no top. A guard or write the 
 state is widened the same way and printed as a `note:`. A rule the encoding cannot state is
 `out of scope`. A count is stated exactly when it needs at most 8 witness rows:
 `.at_least(k, ..)` up to `k = 8`, and `.at_most(k, ..)`, `.exactly(k, ..)` and `MaxCard_*` up to
-`k = 7`, since they also state that `k + 1` rows do not exist. A larger count is `out of scope`,
-and so is a rule on a [total](./language-reference.md#totals-sum-and-count).
+`k = 7`, since they also state that `k + 1` rows do not exist. A larger count is `out of scope`.
+A [total](./language-reference.md#totals-sum-and-count) has no such limit: the proof follows how each step changes it
+([Totals](./theory/z3.md#totals)).
 
 Most true rules are not inductive alone, so the prover adds candidate **lemmas** and keeps a
 set of rules and lemmas that is inductive together (the Houdini algorithm): it drops each

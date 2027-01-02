@@ -277,6 +277,33 @@ impl TransitionSystem {
         )
     }
 
+    /// What the present slots of `entity` that `of` holds for add up to, with the slot as the binder
+    /// after `bound`: one addend of a total, for the proof's checks.
+    pub(crate) fn added(
+        &self,
+        entity: EntId,
+        of: &Pred,
+        amount: Option<&Term>,
+        state: &StateSlice,
+        bound: Vec<u8>,
+    ) -> i64 {
+        let mut env = Env::new(&[]);
+        env.bound = bound;
+        (0..self.slots(entity))
+            .filter(|slot| self.present_on(entity, state, *slot))
+            .map(|slot| {
+                env.bound.push(id8(slot));
+                let worth = match (self.eval(of, state, &mut env), amount) {
+                    (false, _) => 0,
+                    (true, None) => 1,
+                    (true, Some(t)) => (self.operand(t, state, &env).number()).expect("a number"),
+                };
+                env.bound.pop();
+                worth
+            })
+            .sum()
+    }
+
     fn quantify<S: Cells + ?Sized>(
         &self,
         entity: EntId,

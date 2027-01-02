@@ -1,5 +1,5 @@
 // trap: two totals over rows of one entity are taken from each other, in a condition before the step and in a rule.
-// expect Quantifier_Entry_0: native=ok tlc=ok z3=out_of_scope bfs=ok,ok,ok
+// expect Quantifier_Entry_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
 // expect Quantifier_Entry_1: native=counterexample tlc=counterexample z3=refuted
 variation Side "side" { debit "d"  credit "c" }
 entity Entry "Entry" { id: Int @pk  status: Enum(draft, posted) @default(draft) @end(draft) }

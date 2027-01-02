@@ -1,0 +1,21 @@
+// trap: a call on every matching row changes a total by all of them at once. The proof leaves the total after it
+// open, so a limit it cannot break stays unproved; that no line is left to add up is proved.
+// expect Quantifier_Order_0: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Quantifier_Order_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Order "O" { id: Int @pk  status: Enum(open, cancelled) @default(open) }
+entity Line "L" { id: Int @pk  amount: Int @range(1..2)  held: Enum(yes, no) @default(yes) }
+relate(Line, Order, N:1)
+usecase Start "s"
+usecase Add "a"
+usecase Cancel "c"
+creates(Start, Order)
+creates(Add, Line)
+chooses(Add, Line.amount)
+condition Fits "fits"
+holds(Fits, Order.status == open, sum(Line.amount, Line.held == yes) <= 1)
+applies_to(Fits, Add)
+transitions(Cancel, Order.status, open -> cancelled)
+updates(Cancel, Line).each(Order)
+transitions(Cancel, Line.held, yes -> no)
+required(Order, sum(Line.amount, held == yes) <= 3)
+invariant(Order).when(status == cancelled).then(sum(Line.amount, held == yes) <= 0)

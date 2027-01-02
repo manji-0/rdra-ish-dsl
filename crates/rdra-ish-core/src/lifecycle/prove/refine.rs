@@ -219,7 +219,7 @@ fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
     let low = Enc::of(l);
     let la = &l.actions()[a.index()];
     let hb = &h.actions()[b.index()];
-    let terms = Enc::of(h).step_terms(hb);
+    let terms = Enc::without_totals(h).step_terms(hb);
     // Per param of `b`: the params of `a` of the entity it maps from.
     let cands: Vec<Vec<usize>> = (hb.params.iter())
         .map(|p| {
@@ -345,7 +345,7 @@ fn image_kept(spec: &Spec) -> Expr {
 
 /// `H`'s initial-state facts, lifted.
 fn initial_high(spec: &Spec) -> Result<Expr, Unsupported> {
-    let terms = Enc::of(spec.high).initial_terms()?;
+    let terms = Enc::without_totals(spec.high).initial_terms()?;
     let parts: Vec<Expr> = (terms.iter())
         .filter_map(|c| match c {
             Command::Assert(e) => Some(lift(spec, e, &[], &[])),

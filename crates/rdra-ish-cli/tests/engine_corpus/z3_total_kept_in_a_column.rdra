@@ -1,0 +1,23 @@
+// trap: a limit on a number of rows is inductive only beside the rule that a column counts them, and a step
+// that takes a row out of the count changes both by one.
+// expect Quantifier_Course_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Quantifier_Course_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Course "c" { id: Int @pk  seats: Int @default(0)  cap: Int @range(0..3) }
+entity Enrol "e" { id: Int @pk  status: Enum(active, gone) @default(active) }
+relate(Enrol, Course, N:1)
+usecase Open "open"
+usecase Join "join"
+usecase Leave "leave"
+creates(Open, Course)
+chooses(Open, Course.cap)
+creates(Join, Enrol)
+updates(Join, Course)
+sets(Join, Course.seats == Course.seats + 1)
+transitions(Leave, Enrol.status, active -> gone)
+updates(Leave, Course)
+sets(Leave, Course.seats == Course.seats - 1)
+condition Room "room"
+holds(Room, Course.seats < Course.cap)
+applies_to(Room, Join)
+required(Course, seats == count(Enrol, status == active))
+required(Course, count(Enrol, status == active) <= cap)
