@@ -837,9 +837,16 @@ type Place<'a> = Option<(&'a str, usize)>;
 /// column expressions, and of their chain calls. A comparison that is itself an argument of a
 /// predicate comes with its place.
 fn each_comparison(items: &[Item], visit: &mut dyn FnMut(&Comparison, Place)) {
+    /// `cmp`, then the conditions of each `sum` and `count` in it, which are no arguments.
+    fn compared(cmp: &Comparison, place: Place, visit: &mut dyn FnMut(&Comparison, Place)) {
+        visit(cmp, place);
+        for call in tallies(cmp) {
+            call.conditions.iter().for_each(|c| visit(c, None));
+        }
+    }
     fn expr(e: &Expr, visit: &mut dyn FnMut(&Comparison, Place)) {
         match e {
-            Expr::Cmp(cmp) => visit(cmp, None),
+            Expr::Cmp(cmp) => compared(cmp, None, visit),
             Expr::Not(inner) => expr(inner, visit),
             Expr::And(a, b) | Expr::Or(a, b) => {
                 expr(a, visit);
@@ -853,7 +860,9 @@ fn each_comparison(items: &[Item], visit: &mut dyn FnMut(&Comparison, Place)) {
             Item::Predicate(call) => {
                 for (i, arg) in call.args.iter().enumerate() {
                     match arg {
-                        PredicateArg::Expr(Expr::Cmp(cmp)) => visit(cmp, Some((&call.name, i))),
+                        PredicateArg::Expr(Expr::Cmp(cmp)) => {
+                            compared(cmp, Some((&call.name, i)), visit)
+                        }
                         PredicateArg::Expr(e) => expr(e, visit),
                         _ => {}
                     }
@@ -881,6 +890,47 @@ fn each_comparison(items: &[Item], visit: &mut dyn FnMut(&Comparison, Place)) {
             Item::Module(..) | Item::Import(_) => {}
         }
     }
+}
+
+/// The `sum(..)` and `count(..)` a comparison has for operands.
+fn tallies(cmp: &Comparison) -> impl Iterator<Item = &TallyCall> {
+    [&cmp.lhs, &cmp.rhs].into_iter().filter_map(|o| match o {
+        Operand::Tally(call) => Some(&**call),
+        _ => None,
+    })
+}
+
+/// The span of each `sum(..)` and `count(..)` outside the three places that read one: an
+/// argument of `required`, one of `holds`, and the `.then(..)` of an `invariant`.
+fn misplaced_tallies(items: &[Item]) -> Vec<Span> {
+    let read: Vec<Span> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Predicate(call) => Some(call),
+            _ => None,
+        })
+        .flat_map(|call| {
+            let own = matches!(call.name.as_str(), "required" | "holds")
+                .then_some(call.args.as_slice())
+                .unwrap_or_default();
+            let then = (call.chain.iter())
+                .filter(|cc| call.name == "invariant" && cc.name == "then")
+                .flat_map(|cc| &cc.args);
+            own.iter().chain(then)
+        })
+        .filter_map(|arg| match arg {
+            PredicateArg::Expr(Expr::Cmp(cmp)) => Some(cmp),
+            _ => None,
+        })
+        .flat_map(tallies)
+        .map(|call| call.span.clone())
+        .collect();
+    let mut out = Vec::new();
+    each_comparison(items, &mut |cmp, _| {
+        out.extend(tallies(cmp).map(|call| call.span.clone()));
+    });
+    out.retain(|span| !read.contains(span));
+    out
 }
 
 /// The span of each `in ()` / `not in ()`, which names no value.
@@ -960,6 +1010,50 @@ fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = SyntaxError> + C
 /// 比較式: `operand cmp_op operand`（例: `stock < selling`, `expired_at < now`）, or
 /// `operand in (v, ...)` / `operand not in (v, ...)`.
 fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
+    compares(tally().or(operand())).map(Expr::Cmp)
+}
+
+/// `sum(Entity.column, comparison, ..)` or `count(Entity, comparison, ..)`. Neither word is a
+/// keyword: the `(` after it tells it from a column or an entity named so.
+fn tally() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
+    let word = |w: &'static str| select! { Token::Ident(s) if s == w => () };
+    let conditions = || {
+        just(Token::Comma)
+            .ignore_then(compares(operand()))
+            .repeated()
+            .then_ignore(just(Token::Comma).or_not())
+            .then_ignore(just(Token::RParen))
+    };
+    let entity = ident().map_with_span(|name, span| QRef {
+        kind_qualifier: None,
+        parts: vec![name],
+        span,
+    });
+    let sum = word("sum")
+        .ignore_then(just(Token::LParen))
+        .ignore_then(entity.clone())
+        .then(just(Token::Dot).ignore_then(column_name()).map(Some))
+        .then(conditions());
+    let count = word("count")
+        .ignore_then(just(Token::LParen))
+        .ignore_then(entity)
+        .map(|entity| (entity, None))
+        .then(conditions());
+    sum.or(count)
+        .map_with_span(|((entity, column), conditions), span| {
+            Operand::Tally(Box::new(TallyCall {
+                entity,
+                column,
+                conditions,
+                span,
+            }))
+        })
+}
+
+/// A comparison of two of `side`.
+fn compares(
+    side: impl Parser<Token, Operand, Error = SyntaxError> + Clone,
+) -> impl Parser<Token, Comparison, Error = SyntaxError> + Clone {
     let offset_op = select! {
         Token::Plus => ArithOp::Add,
         Token::Minus => ArithOp::Sub,
@@ -967,18 +1061,15 @@ fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
     let offset = offset_op
         .then(int_lit().or(duration()).or(qualified_column()))
         .map_with_span(|(op, amount), span| Box::new(Offset { op, amount, span }));
-    let compared = cmp_op().then(operand()).then(offset.or_not());
+    let compared = cmp_op().then(side.clone()).then(offset.or_not());
     let listed = membership().map(|pair| (pair, None));
-    operand()
-        .then(compared.or(listed))
-        .map_with_span(|(lhs, ((op, rhs), offset)), span| {
-            Expr::Cmp(Comparison {
-                lhs,
-                op,
-                rhs,
-                offset,
-                span,
-            })
+    side.then(compared.or(listed))
+        .map_with_span(|(lhs, ((op, rhs), offset)), span| Comparison {
+            lhs,
+            op,
+            rhs,
+            offset,
+            span,
         })
 }
 
@@ -1562,6 +1653,13 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
         errors.push(Simple::custom(
             span,
             "`given(E.col)` is only read in a comparison of `holds(Cond, ...)`, the condition of a use case that takes the value; a rule reads the column itself",
+        ));
+    }
+
+    for span in misplaced_tallies(&items) {
+        errors.push(Simple::custom(
+            span,
+            "`sum(..)` and `count(..)` are read only in a comparison of `required(..)`, of `holds(..)`, and of the `.then(..)` of an `invariant(..)`",
         ));
     }
 

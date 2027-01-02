@@ -94,6 +94,14 @@ fn pred(p: &Pred) -> Json {
         } => {
             json!({ "count": { "ent": entity.index(), "body": pred(body), "op": op(*o), "n": n } })
         }
+        // No Lean check reads one (`syntax_dump.rs` leaves the system out); it is here for the
+        // tests that compare two dumps.
+        Pred::Total(t) => {
+            let addends: Vec<Json> = (t.addends.iter())
+                .map(|a| json!([pred(&a.of), a.amount.as_ref().map(term), a.minus]))
+                .collect();
+            json!({ "tally": { "ent": t.entity.index(), "of": addends, "op": op(t.op), "than": term(&t.than) } })
+        }
     }
 }
 

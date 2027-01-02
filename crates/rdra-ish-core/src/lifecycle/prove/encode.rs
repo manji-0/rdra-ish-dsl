@@ -892,6 +892,11 @@ impl<'a> Enc<'a> {
                     _ => smt::exists(vec![b], and(vec![present, body])),
                 }
             }
+            Pred::Total(_) => {
+                return Err(Unsupported(
+                    "a sum or a count compared with a column".to_string(),
+                ))
+            }
             Pred::Count {
                 entity,
                 body,

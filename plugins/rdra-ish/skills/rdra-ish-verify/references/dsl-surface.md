@@ -168,6 +168,9 @@ invariant(Cert).when(status == revoked).none(Assign.status == active)
 - `.at_most(n, ..)`, `.at_least(n, ..)`, and `.exactly(n, ..)` count the same rows.
   `at_most(n)` fails only with `n + 1` rows; below that it is `Vacuous_*`, whose warning
   names the `--instances Entity=k` to run.
+- `required(Order, total == sum(Line.amount))` and `required(Course, taken == count(Enrolment, ..))`
+  compare a total of the same rows with a column. They are also `Quantifier_*`; the proof
+  calls them `out of scope`, so their `ok` holds at the rows `verify` ran.
 - `check` sees one row of each entity. Use `verify` when the rule is about several related
   rows (`samples/quantifier_none.rdra`).
 

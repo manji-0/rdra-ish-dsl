@@ -1019,6 +1019,13 @@ impl Pred {
             | Pred::Forall { body, .. }
             | Pred::Exists { body, .. }
             | Pred::Count { body, .. } => body.each_term(f),
+            Pred::Total(total) => {
+                for a in &total.addends {
+                    a.of.each_term(f);
+                    a.amount.iter().for_each(|t| t.each_leaf(f));
+                }
+                total.than.each_leaf(f);
+            }
             Pred::And(parts) | Pred::Or(parts) => parts.iter().for_each(|p| p.each_term(f)),
         }
     }
@@ -1034,6 +1041,7 @@ impl Pred {
                 | Pred::Forall { body, .. }
                 | Pred::Exists { body, .. }
                 | Pred::Count { body, .. } => stack.push(body),
+                Pred::Total(total) => stack.extend(total.addends.iter().rev().map(|a| &a.of)),
                 Pred::And(parts) | Pred::Or(parts) => stack.extend(parts.iter().rev()),
             }
             Some(pred)
@@ -1054,7 +1062,11 @@ impl Pred {
                 Pred::In(a, vs) => (Some(a), None, vs),
                 _ => (None, None, &[]),
             };
-            first.into_iter().chain(second).chain(rest)
+            let total = match pred {
+                Pred::Total(total) => Some(total.numbers()),
+                _ => None,
+            };
+            (first.into_iter().chain(second).chain(rest)).chain(total.into_iter().flatten())
         })
     }
 
@@ -1070,6 +1082,10 @@ impl Pred {
             | Pred::Forall { body, .. }
             | Pred::Exists { body, .. }
             | Pred::Count { body, .. } => body.reads_next(),
+            Pred::Total(total) => {
+                total.numbers().any(Term::reads_next)
+                    || total.addends.iter().any(|a| a.of.reads_next())
+            }
             Pred::And(parts) | Pred::Or(parts) => parts.iter().any(Pred::reads_next),
         }
     }
@@ -1584,6 +1600,58 @@ pub enum Pred {
         op: CmpOp,
         n: u8,
     },
+    /// Numbers added up over the present slots of one entity, compared with a number.
+    Total(Box<Total>),
+}
+
+/// `sum(Line.amount, Line.side == debit) - sum(Line.amount, Line.side == credit) op than`: what
+/// each addend adds up over the present slots of `entity`. Its value is the true one, past the
+/// Int range and below 0 too. Nothing in it is null: the build takes numbers alone.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Total {
+    pub entity: EntId,
+    pub addends: Vec<Addend>,
+    pub op: CmpOp,
+    /// Read under the binders around the total, not under its own.
+    pub than: Term,
+}
+
+/// The slots `of` holds for, each worth `amount`. Both see the slot as the next `Bound`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Addend {
+    pub of: Pred,
+    /// `None` counts the slots: each is worth 1.
+    pub amount: Option<Term>,
+    /// Taken from the total, not added to it.
+    pub minus: bool,
+}
+
+impl Total {
+    /// The terms it adds up and the one it compares them with.
+    pub fn numbers(&self) -> impl Iterator<Item = &Term> {
+        (self.addends.iter().filter_map(|a| a.amount.as_ref())).chain([&self.than])
+    }
+
+    /// The total over `entity` with each predicate and each term made anew.
+    pub fn map(
+        &self,
+        entity: EntId,
+        mut pred: impl FnMut(&Pred) -> Pred,
+        mut term: impl FnMut(&Term) -> Term,
+    ) -> Pred {
+        Pred::Total(Box::new(Total {
+            entity,
+            addends: (self.addends.iter())
+                .map(|a| Addend {
+                    of: pred(&a.of),
+                    amount: a.amount.as_ref().map(&mut term),
+                    minus: a.minus,
+                })
+                .collect(),
+            op: self.op,
+            than: term(&self.than),
+        }))
+    }
 }
 
 /// What some reachable state must show for a rule's holding to say anything: present rows

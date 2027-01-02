@@ -7,7 +7,7 @@ use crate::location::LocatedSpan;
 use crate::model::{
     values_display, CmpRhs, ComparisonProp, CrossConstraintScope, CrossEntityCondition,
     EffectValue, EntityCondition, EntityKey, NodeRef, PeerCmp, PeerColumn, QuantifierKind, RelKind,
-    SemanticModel,
+    RelatedQuantifier, SemanticModel, TallyCmp, TallyRows, TallyThan,
 };
 use rdra_ish_syntax::ast::Kind;
 
@@ -203,18 +203,31 @@ pub fn business_rules(model: &SemanticModel) -> Vec<BusinessRule> {
     }
     for c in &model.quantifier_constraints {
         let q = &c.quantifier;
-        let method = match q.kind {
-            QuantifierKind::Count { n, .. } => format!("{} {n}", q.kind.method()),
-            kind => kind.method().to_string(),
+        let when = all_of(&cross_parts(model, &c.guards));
+        let mut text = match &q.kind {
+            QuantifierKind::Tally(tally) => {
+                let show =
+                    |c: &CrossEntityCondition| cross_parts(model, std::slice::from_ref(c)).join("");
+                let total = tally_display(model, q, tally, show);
+                match c.guards.is_empty() {
+                    true => total,
+                    false => format!("when {when} then {total}"),
+                }
+            }
+            kind => {
+                let method = format!(
+                    "{} {}",
+                    kind.method(),
+                    kind.count_arg().trim_end_matches(", ")
+                );
+                let id = &model.entities[q.related].id;
+                let mut text = format!("when {when} then {} {id}", method.trim_end());
+                if !q.conditions.is_empty() {
+                    text.push_str(&format!("({})", all_of(&cross_parts(model, &q.conditions))));
+                }
+                text
+            }
         };
-        let mut text = format!(
-            "when {} then {method} {}",
-            all_of(&cross_parts(model, &c.guards)),
-            model.entities[q.related].id,
-        );
-        if !q.conditions.is_empty() {
-            text.push_str(&format!("({})", all_of(&cross_parts(model, &q.conditions))));
-        }
         text.push_str(&by_display(&q.by));
         text.push_str(&along_display(model, &c.along));
         let entities = entity_ids(model, &[c.anchor, q.related]);
@@ -264,4 +277,29 @@ pub fn business_rules(model: &SemanticModel) -> Vec<BusinessRule> {
         None => (1, 0, 0),
     });
     rules
+}
+
+/// `sum(Line.amount, Line.side == debit) == Entry.total`, each condition shown by `show`.
+pub(crate) fn tally_display(
+    model: &SemanticModel,
+    q: &RelatedQuantifier,
+    tally: &TallyCmp,
+    show: impl Fn(&CrossEntityCondition) -> String,
+) -> String {
+    let rows = |rows: &TallyRows| {
+        let id = &model.entities[q.related].id;
+        let first = match &rows.column {
+            Some(column) => format!("{id}.{column}"),
+            None => id.clone(),
+        };
+        let conditions = q.conditions[rows.conditions.clone()].iter().map(&show);
+        let args: Vec<String> = std::iter::once(first).chain(conditions).collect();
+        format!("{}({})", rows.word(), args.join(", "))
+    };
+    let than = match &tally.than {
+        TallyThan::Rows(other) => rows(other),
+        TallyThan::Column(column) => column.display(model),
+        TallyThan::Int(n) => n.to_string(),
+    };
+    format!("{} {} {than}", rows(&tally.rows), tally.op.as_str())
 }

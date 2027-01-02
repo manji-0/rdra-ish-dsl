@@ -1,0 +1,23 @@
+// trap: two totals over rows of one entity are taken from each other, in a condition before the step and in a rule.
+// expect Quantifier_Entry_0: native=ok tlc=ok z3=out_of_scope bfs=ok,ok,ok
+// expect Quantifier_Entry_1: native=counterexample tlc=counterexample z3=refuted
+variation Side "side" { debit "d"  credit "c" }
+entity Entry "Entry" { id: Int @pk  status: Enum(draft, posted) @default(draft) @end(draft) }
+entity Line "Line" { id: Int @pk  side: Side  amount: Int @range(1..2) }
+relate(Line, Entry, N:1)
+usecase Write "write"
+usecase AddLine "add"
+usecase Post "post"
+creates(Write, Entry)
+creates(AddLine, Line)
+chooses(AddLine, Line.side)
+chooses(AddLine, Line.amount)
+condition Draft "still a draft"
+holds(Draft, Entry.status == draft)
+applies_to(Draft, AddLine)
+condition Balanced "debits equal credits"
+holds(Balanced, sum(Line.amount, Line.side == debit) == sum(Line.amount, Line.side == credit))
+applies_to(Balanced, Post)
+transitions(Post, Entry.status, draft -> posted)
+invariant(Entry).when(status == posted).then(sum(Line.amount, side == debit) == sum(Line.amount, side == credit))
+invariant(Entry).when(status == posted).then(sum(Line.amount, side == debit) <= 1)

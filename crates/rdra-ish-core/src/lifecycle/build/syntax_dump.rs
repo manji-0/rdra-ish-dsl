@@ -187,6 +187,11 @@ impl Dump<'_> {
                 let parts = ps.iter().map(|q| self.pred(q, params, ctx)).collect();
                 nest("or", json!(["ff"]), parts)
             }
+            Pred::Total(_) => {
+                self.outside
+                    .push("a sum or a count compared with a column".to_string());
+                json!(["tt"])
+            }
             Pred::Forall { entity, body }
             | Pred::Exists { entity, body }
             | Pred::Count { entity, body, .. } => {

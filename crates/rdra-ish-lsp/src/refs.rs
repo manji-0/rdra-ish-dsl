@@ -290,14 +290,27 @@ fn collect_arg_references<'a>(arg: &'a PredicateArg, refs: &mut Typed<'a>) {
     }
 }
 
+fn collect_operand_references<'a>(operand: &'a Operand, refs: &mut Typed<'a>) {
+    match operand {
+        Operand::QualifiedColumn(col) | Operand::Given(col) => {
+            refs.push((&col.entity, Some(ENTITY)));
+        }
+        Operand::Tally(call) => {
+            refs.push((&call.entity, Some(ENTITY)));
+            for operand in call.conditions.iter().flat_map(|c| [&c.lhs, &c.rhs]) {
+                collect_operand_references(operand, refs);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn collect_expr_references<'a>(expr: &'a Expr, refs: &mut Typed<'a>) {
     match expr {
         Expr::Cmp(cmp) => {
             let amount = cmp.offset.as_ref().map(|o| &o.amount);
             for operand in [&cmp.lhs, &cmp.rhs].into_iter().chain(amount) {
-                if let Operand::QualifiedColumn(col) | Operand::Given(col) = operand {
-                    refs.push((&col.entity, Some(ENTITY)));
-                }
+                collect_operand_references(operand, refs);
             }
         }
         Expr::Mark(mark) => {

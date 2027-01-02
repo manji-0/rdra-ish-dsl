@@ -336,6 +336,7 @@ fn record_drives_effect(
                 Operand::Now => "now".into(),
                 Operand::QualifiedColumn(q) | Operand::Given(q) => q.column.clone(),
                 Operand::Values(vs) => format!("({})", vs.join(", ")),
+                Operand::Tally(call) => call.word().to_string(),
                 Operand::Duration(_) => {
                     unreachable!("a duration is an amount, not a right operand")
                 }

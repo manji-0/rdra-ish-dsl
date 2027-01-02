@@ -59,6 +59,12 @@ pub(in crate::lifecycle) fn holds_formula(
         }
     }
     for q in &body.quantifiers {
+        if let crate::model::QuantifierKind::Tally(tally) = &q.kind {
+            let show = |c: &CrossEntityCondition| cross_display(model, std::slice::from_ref(c));
+            let total = crate::rules::tally_display(model, q, tally, show);
+            formula.push_str(&format!(", {total}"));
+            continue;
+        }
         let predicates = if q.conditions.is_empty() {
             model.entities[q.related].id.clone()
         } else {

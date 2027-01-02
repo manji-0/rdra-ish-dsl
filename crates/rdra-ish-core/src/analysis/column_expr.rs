@@ -400,7 +400,8 @@ fn resolve_derived(
                 | Operand::Given(_)
                 | Operand::Now
                 | Operand::Values(_)
-                | Operand::Duration(_) => None,
+                | Operand::Duration(_)
+                | Operand::Tally(_) => None,
             };
             let (lhs, rhs) = (operand(&arith.lhs), operand(&arith.rhs));
             Some(DerivedExpr::Arith(ArithExpr {

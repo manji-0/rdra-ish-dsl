@@ -108,6 +108,14 @@ impl TransitionSystem {
                 Pred::Forall { body, .. }
                 | Pred::Exists { body, .. }
                 | Pred::Count { body, .. } => pairs(body, f),
+                Pred::Total(total) => {
+                    total.addends.iter().for_each(|a| pairs(&a.of, f));
+                    for amount in total.addends.iter().filter_map(|a| a.amount.as_ref()) {
+                        for a in amount.leaves() {
+                            total.than.leaves().for_each(|b| f(a, b, true));
+                        }
+                    }
+                }
                 Pred::True | Pred::False => {}
             }
         }
@@ -530,6 +538,8 @@ impl TransitionSystem {
             Pred::Count { body, .. } => {
                 (self.apart(body, true)).or_else(|| self.apart(body, false))
             }
+            Pred::Total(total) => (total.addends.iter())
+                .find_map(|a| (self.apart(&a.of, true)).or_else(|| self.apart(&a.of, false))),
             Pred::Cmp(a, CmpOp::Eq, b) if want => self.worked(a, b).or_else(|| self.worked(b, a)),
             Pred::Cmp(a, CmpOp::Ne, b) if !want => self.worked(a, b).or_else(|| self.worked(b, a)),
             Pred::In(t, values) if want => values.iter().find_map(|v| self.worked(t, v)),

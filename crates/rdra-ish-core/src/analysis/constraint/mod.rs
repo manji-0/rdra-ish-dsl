@@ -6,6 +6,7 @@ mod entity_scope;
 mod guards;
 mod quantifier;
 mod rules;
+mod tally;
 mod temporal;
 
 use crate::analysis_diag::*;
@@ -32,6 +33,7 @@ pub(crate) use self::quantifier::{check_quantifier_rules, resolve_related_quanti
 pub(crate) use self::rules::{
     global_arguments, global_chain, process_forbidden, process_invariant,
 };
+pub(crate) use self::tally::{check_tallies, resolve_tally, split_tallies, tally_comparison};
 pub(crate) use self::temporal::process_after_predicate;
 
 /// `Lit(s)` または kind修飾なし1セグメントの `Ref` から文字列を取り出す。

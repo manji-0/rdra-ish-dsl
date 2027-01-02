@@ -1609,7 +1609,7 @@ random-graph test below, which also holds every worklist partition it builds to 
   a bit of its own; groups of folds sharing a bit and node folds are argued in the parts it does
   not model. So A8 holds with folds, under its hypotheses, flat and nested as there. A count that reads `T` is never
   node-folded (counting-rules.md): `reduce/fold.rs::as_node` makes a node only of an existential (or an
-  And/Or of them), and `strip_links` returns `None` on a `Pred::Count` in its body.
+  And/Or of them), and `strip_links` returns `None` on a `Pred::Count` or a `Pred::Total` in its body.
 - **A12** (counters on `T`): `split_at` seeds `T_v` with every counter, and `monotone_vars` marks
   counters cyclic, so no counter is an input. P-full by reading. R: `split_faults` reports a counted mark in `S` or among the
   inputs, or written outside `T_a` (`Clause::Counter`, A3). U:
@@ -2109,7 +2109,8 @@ marker or a number (no key, existence variable or clock; `classes.rs::Transition
 with no `.when`, a literal `Assign`, or a delete's reset to base, (R) every
 read of it, in each guard, rule body and premise, and `after` post, is a literal atom on one
 slot (`c = lit`, `c != lit`, `c in (lits)`, and the order of a number against a literal) or a *copy*, and no property, `can_reach` goal or other read of
-a step reads it, and (S) no final step of a use case with an `after` assertion writes it.
+a step reads it (a total is no literal atom: it tells every value of a column it adds up or is compared
+with), and (S) no final step of a use case with an `after` assertion writes it.
 A copy is a guard `c' = d` of `GuardWhy::Copy` on a slot of `c` that the step gives any value, where `c` can hold
 each value of `d`, and no other copy of the step writes that slot or the one of `d` it reads
 (`classes.rs::TransitionSystem::pin`). The columns that copies join are one group, and a group with a

@@ -1575,6 +1575,66 @@ fn a_given_outside_a_holds_comparison_is_an_error() {
 }
 
 #[test]
+fn a_total_stands_on_either_side_and_sum_and_count_stay_names() {
+    let src =
+        "required(O, total == sum(L.amount, L.side == a, kept in (x, y)), count(L) <= seats)\n\
+               holds(C, sum(L.a) == count(L, n > 1))\n";
+    let (ast, errors) = parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let total = |o: &Operand| match o {
+        Operand::Tally(t) => Some((t.column.clone(), t.conditions.len())),
+        _ => None,
+    };
+    let sides: Vec<_> = (ast.items.iter())
+        .filter_map(|item| match item {
+            Item::Predicate(call) => Some(&call.args),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|arg| match arg {
+            PredicateArg::Expr(Expr::Cmp(c)) => Some((total(&c.lhs), total(&c.rhs))),
+            _ => None,
+        })
+        .collect();
+    let column = |s: &str| Some(s.to_string());
+    assert_eq!(
+        sides,
+        [
+            (None, Some((column("amount"), 2))),
+            (Some((None, 0)), None),
+            (Some((column("a"), 0)), Some((None, 1)))
+        ]
+    );
+    assert_eq!(crate::format::format_source(src).unwrap(), src);
+    for (src, lhs) in [
+        ("forbidden(E, sum > 3)", "sum"),
+        ("forbidden(E, count in (1, 2))", "count"),
+    ] {
+        assert_eq!(first_cmp(src).lhs, Operand::Column(lhs.into()));
+    }
+}
+
+#[test]
+fn a_total_outside_the_places_that_read_one_is_an_error() {
+    for src in [
+        "forbidden(E, sum(L.n) > 1)",
+        "sets(U, E.n == sum(L.n))",
+        "holds(C, E.n == 1).has(F.n == count(L))",
+        "invariant(E).when(count(L) == 1).then(x == y)",
+        "property P always(not sum(L.n) == 1)",
+        "property P eventually(E.n == 2).global(E.n == count(L))",
+        "entity E \"E\" { id: Int @pk  n: Int @check(n == count(L)) }",
+    ] {
+        let (_, errors) = parse(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(
+            format!("{:?}", errors[0]).contains("are read only in a comparison of `required"),
+            "{src}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn set_membership_reads_in_logical_expressions() {
     let ast = parse_ok("property P always(not E.status in (a) or E.status not in (b, c))");
     let Some(Item::Property(prop)) = ast.items.first() else {

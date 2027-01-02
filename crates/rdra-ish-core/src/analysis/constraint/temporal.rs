@@ -74,7 +74,8 @@ pub(super) fn temporal_equals_from_comparison(
         Operand::QualifiedColumn(_)
         | Operand::Given(_)
         | Operand::Values(_)
-        | Operand::Duration(_) => return Ok(None),
+        | Operand::Duration(_)
+        | Operand::Tally(_) => return Ok(None),
     };
     match parse_effect_value(&model.variations, &model_col, &value_lit) {
         Ok(value) => Ok(Some(CrossEntityCondition::Equals { column, value })),

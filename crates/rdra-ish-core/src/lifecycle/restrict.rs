@@ -376,6 +376,13 @@ pub(crate) fn renumber_pred(pred: &mut Pred, at: &impl Fn(&mut u8)) {
         Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
             renumber_pred(body, at)
         }
+        Pred::Total(total) => {
+            for a in &mut total.addends {
+                renumber_pred(&mut a.of, at);
+                a.amount.iter_mut().for_each(|t| term(t, at));
+            }
+            term(&mut total.than, at);
+        }
     }
 }
 
@@ -491,6 +498,7 @@ impl Remap {
                 op: *op,
                 n: *n,
             },
+            Pred::Total(t) => t.map(self.e(t.entity), |p| self.pred(p), |t| self.term(t)),
         }
     }
 

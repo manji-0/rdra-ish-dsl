@@ -153,6 +153,7 @@ impl Rename<'_> {
                 op: *op,
                 n: *n,
             },
+            Pred::Total(t) => t.map(self.ent(t.entity), |p| self.pred(p), |t| self.term(t)),
         }
     }
 

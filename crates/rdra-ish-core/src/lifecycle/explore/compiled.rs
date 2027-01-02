@@ -39,7 +39,7 @@ pub(crate) struct Compiled(Body);
 
 enum Body {
     Node(Node),
-    /// Too deep (`BOUND`): the rule's binders, and the predicate for `eval`.
+    /// Too deep (`BOUND`), or with a total in it: the rule's binders, and the predicate for `eval`.
     Tree(Box<[EntId]>, Pred),
 }
 
@@ -361,7 +361,8 @@ struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
-    /// `pred`, negated when `holds` is false, under `depth` binders; `None` past `BOUND`.
+    /// `pred`, negated when `holds` is false, under `depth` binders; `None` past `BOUND`,
+    /// and for a total.
     fn node(&self, pred: &Pred, holds: bool, depth: usize) -> Option<Node> {
         let join = |all: bool, parts: &[Pred]| {
             let parts: Option<Vec<Node>> =
@@ -396,6 +397,8 @@ impl<'a> Compiler<'a> {
                 let body = self.node(body, true, self.binder(depth)?)?;
                 Node::rows(self.ts, *entity, depth, Over::Count(op, *n), body)
             }
+            // `eval` adds up.
+            Pred::Total(_) => return None,
             Pred::Cmp(lhs, op, rhs) => self.atom(lhs, *op, rhs, holds),
             Pred::In(lhs, values) => {
                 let parts = values.iter().map(|v| self.atom(lhs, CmpOp::Eq, v, holds));

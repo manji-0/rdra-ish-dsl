@@ -407,6 +407,8 @@ pub(crate) fn resolve_comparison(
         }
         Operand::Values(_) => unreachable!("a set is resolved above"),
         Operand::Duration(_) => unreachable!("a length of time is an amount alone"),
+        // The parser reports it here.
+        Operand::Tally(_) => return None,
     };
 
     Some(ComparisonProp {

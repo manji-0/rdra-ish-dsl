@@ -2,7 +2,9 @@
 //! numeric when either side is Int-typed, `null` equal only to `null` and never ordered, and
 //! an owner compared with a bound entity's slot.
 
-use rdra_ish_core::lifecycle::{ArithOp, At, CmpOp, Domain, Pred, Sum, Term, TransitionSystem};
+use rdra_ish_core::lifecycle::{
+    ArithOp, At, CmpOp, Domain, Pred, Sum, Term, Total, TransitionSystem,
+};
 
 use super::{render_value, TlaNames, NULL_INT};
 
@@ -66,6 +68,7 @@ impl Ctx<'_> {
                 op,
                 n,
             } => self.count(*entity, body, *op, *n),
+            Pred::Total(total) => self.total(total),
         }
     }
 
@@ -83,15 +86,38 @@ impl Ctx<'_> {
         self.depth -= 1;
         let ids = self.names.ids(e);
         let present = self.present(e, &b);
-        let sym = match op {
-            CmpOp::Eq => "=",
-            CmpOp::Ne => "#",
-            CmpOp::Lt => "<",
-            CmpOp::Le => "<=",
-            CmpOp::Gt => ">",
-            CmpOp::Ge => ">=",
-        };
+        let sym = symbol(op);
         format!("Cardinality({{{b} \\in {ids} : ({present}) /\\ ({inner})}}) {sym} {n}")
+    }
+
+    /// `LET worth(b) == IF present /\ of THEN amount ELSE 0 IN worth(1) + worth(2) <= than`: every
+    /// slot written out, since TLA+ has no sum of its own.
+    fn total(&mut self, t: &Total) -> String {
+        let than = self.number(&t.than);
+        let b = format!("b{}", self.depth);
+        self.depth += 1;
+        let present = self.present(t.entity, &b);
+        let worth: Vec<String> = (t.addends.iter())
+            .map(|a| {
+                let amount = a
+                    .amount
+                    .as_ref()
+                    .map_or("1".to_string(), |n| self.number(n));
+                let minus = if a.minus { "-" } else { "" };
+                let of = self.pred(&a.of);
+                format!("(IF ({present}) /\\ ({of}) THEN {minus}({amount}) ELSE 0)")
+            })
+            .collect();
+        self.depth -= 1;
+        let rows: Vec<String> = (1..=self.ts.slots(t.entity))
+            .map(|i| format!("worth({i})"))
+            .collect();
+        format!(
+            "LET worth({b}) == {} IN {} {} {than}",
+            worth.join(" + "),
+            rows.join(" + "),
+            symbol(t.op)
+        )
     }
 
     fn join(&mut self, xs: &[Pred], op: &str, empty: &str) -> String {
@@ -299,5 +325,16 @@ impl Ctx<'_> {
         }
         parts.push(format!("{l} {sym} {r}"));
         parts.join(" /\\ ")
+    }
+}
+
+fn symbol(op: CmpOp) -> &'static str {
+    match op {
+        CmpOp::Eq => "=",
+        CmpOp::Ne => "#",
+        CmpOp::Lt => "<",
+        CmpOp::Le => "<=",
+        CmpOp::Gt => ">",
+        CmpOp::Ge => ">=",
     }
 }

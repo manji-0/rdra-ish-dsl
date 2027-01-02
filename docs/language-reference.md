@@ -283,7 +283,8 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `relate` | `.via(...)`, `.optional()`, `.on_delete(...)`, `.on_update(...)`, `.role(...)`, `.key(...)`, `.references(...)` |
 | `forbidden` | `.when(Condition)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `invariant` | `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
-| `required`, `exclusive` | `.label("...")` |
+| `required` | `.label("...")`; `.along(...)`, `.role(...)` with [a total](#totals-sum-and-count) |
+| `exclusive` | `.label("...")` |
 | `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.below(col)`, `.above(col)`, `.along(...)`, `.role(...)` |
 | `sets` | `.role(...)` on a copy, or on a line that writes [a row by its role](#rows-by-their-role-role); `.when(Condition)`, once, on a literal value |
 | `after` | `.assert(...)`, `.label("...")` |
@@ -2843,7 +2844,58 @@ has one spelling:
   proves. See
   [design/counting-rules.md](./design/counting-rules.md).
 
-**Along a path.** `.along(Anchor, .., Related)` after the quantifier counts the related rows,
+#### Totals: `sum` and `count`
+
+```rdra
+// An order holds the total of its lines.
+required(Order, total == sum(OrderLine.amount))
+// The seats taken are the active enrolments, and no course has more than its seats.
+required(Course, seats_taken == count(Enrolment, status == active))
+required(Course, count(Enrolment, status == active) <= capacity)
+// Only an entry whose debits equal its credits is posted.
+holds(Balanced, sum(Line.amount, Line.side == debit) == sum(Line.amount, Line.side == credit))
+applies_to(Balanced, PostEntry)
+```
+
+`sum(Entity.column, conditions...)` adds up a number column of the related rows that match, and
+`count(Entity, conditions...)` counts them. Each stands on a side of a comparison with a number column of the
+row the rule is about, a whole number, or a second total over rows of the same entity.
+
+- **Where.** In `required(E, ..)`, in `holds(C, ..)`, and in the `.then(..)` of an `invariant`. Anywhere else
+  it is a syntax error.
+- **Which rows.** The present rows a `relate` links to the row, as for `.has`. `.role(..)` names one of two
+  keys, and `.along(..)` reaches rows further away ([Along a path](#along-a-path)).
+  The conditions compare what those of `.has` do ([Rows a quantifier rule reads](#rows-a-quantifier-rule-reads));
+  a bare column is one of the rows that are added up.
+- **No rows.** Both are 0.
+- **In a `holds` body** the total is that before the use case: a row the call creates is not in it. To limit
+  what the call leaves, state the rule with `required` and leave room for the new row in the condition, or
+  keep the total in a column, which the condition reads and the rule holds to the rows.
+- **A path in a `holds` body.** As for `.has`, an entity between that the use case writes or reads is that one row.
+  `holds(Empty, sum(Line.amount) == 0).along(Shop, Order, Line)` on a use case that adds a line to an order reads the
+  lines of this order, not of every order of the shop. For a limit over the whole shop, keep the total in a
+  column of the shop. In a rule the path reaches the lines of every order.
+- **Which row a `holds` body is about.** The row its other conditions read. With a total alone, it is the one parent of the
+  rows added up; where they have several, name it: `holds(Balanced, Entry, sum(..) == sum(..))`.
+- **Numbers.** A total is the true one: `verify` takes it past the top of the `Int` range. A `@null` column is
+  an error, since SQL's `SUM` leaves such a row out and returns null for no row.
+- **A limit no run comes to.** `count(Enrolment) <= capacity` with a capacity of 30 cannot fail at two rows. Where no
+  reachable state has the total at its limit, the rule is `Vacuous_<rule>`, which names `--instances` for more rows. With
+  `==` there is no such warning.
+- **Names.** Neither word is reserved: a column may be named `count`.
+
+`check`, `verify` and TLC decide a rule on a total at their counts of rows. The proof for any number of rows
+does not read one yet: a rule with a total is `out of scope` there. A condition with a total guards
+nothing in the proof, so a rule that needs it stays `unproved`. `codegen` has no code for such a condition yet, and
+says so at the use case.
+
+| Diagnostic | When |
+|---|---|
+| `TallyMisfit` | A column that is `@null` or no number, a total compared with another row's column, two totals over two entities, no key between the rows or several without a `.role(..)`, or a count beside a fixed number (write `.at_most(n, ..)`). |
+
+#### Along a path
+
+`.along(Anchor, .., Related)` after the quantifier counts the related rows,
 and every entity between, that the hops' keys chain to the anchor's row. `.none` holds when no
 chain reaches a match (no chain passes); `.has` when one does. The path runs from the anchor to
 the counted entity, each once (else `QuantifierAlongShape`, which writes the shortest path); a

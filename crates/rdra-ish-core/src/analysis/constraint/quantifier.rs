@@ -101,13 +101,17 @@ fn quantifier_scope_misfit(
     let (anchor, q) = (c.anchor, &c.quantifier);
     let id = |ek: EntityKey| model.entities[ek].id.as_str();
     let ids = |path: &[EntityKey]| path.iter().map(|e| id(*e)).collect::<Vec<_>>().join(", ");
-    let method = q.kind.method();
+    // A total is an argument of the `.then(..)`, not a call of the chain.
+    let (method, call) = match q.kind {
+        QuantifierKind::Tally(_) => ("then", format!("{}(..)", q.kind.method())),
+        _ => (q.kind.method(), format!(".{}(...)", q.kind.method())),
+    };
     let mut guarded = Vec::new();
     add_condition_entities_to_scope(&mut guarded, &c.guards);
     if let Some(&other) = guarded.iter().find(|ek| **ek != anchor) {
         let fix = if other == q.related {
             format!(
-                "to limit the {} rows the rule counts, write the comparison in `.{method}(...)`",
+                "to limit the {} rows the rule counts, write the comparison in `{call}`",
                 id(other)
             )
         } else if let Some(path) = restated_path(model, c, &guarded, other) {
@@ -120,7 +124,7 @@ fn quantifier_scope_misfit(
             format!("compare columns of {} only", id(anchor))
         };
         return Some(RdraError::QuantifierConditionScope {
-            call: "when".to_string(),
+            call: ".when(...)".to_string(),
             other: id(other).to_string(),
             reads: format!("the {} row", id(anchor)),
             fix,
@@ -155,7 +159,7 @@ fn quantifier_scope_misfit(
         None => format!("compare columns of {} only", id(q.related)),
     };
     Some(RdraError::QuantifierConditionScope {
-        call: method.to_string(),
+        call,
         other: id(other).to_string(),
         reads: format!("the rows of {}", ids(&bound)),
         fix,

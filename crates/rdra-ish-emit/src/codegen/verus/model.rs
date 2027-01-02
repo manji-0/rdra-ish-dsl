@@ -127,6 +127,7 @@ impl Ctx<'_> {
             Pred::Not(inner) => format!("!{}", self.pred(inner, env, atoms)?),
             Pred::And(parts) => join(self, parts, " && ", "true", env, atoms)?,
             Pred::Or(parts) => join(self, parts, " || ", "false", env, atoms)?,
+            Pred::Total(_) => return Err("a sum of rows is not covered".to_string()),
             Pred::Forall { entity, body } => self.quant(Q::Forall, *entity, body, env, atoms)?,
             Pred::Exists { entity, body } => self.quant(Q::Exists, *entity, body, env, atoms)?,
             Pred::Count {

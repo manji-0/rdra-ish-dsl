@@ -10,6 +10,7 @@ classes_entity_cone
 classes_fair_edit
 classes_guarded_choice
 classes_reduced_cone
+classes_total_reads_values
 classes_two_columns_differ
 cone_always_frees_slots
 cone_always_long_way_round
@@ -32,6 +33,7 @@ cone_triggered_param_on_a_stub
 constants_in_order
 constants_of_another_column
 constants_past_the_range
+constants_total_limit
 constants_worked_out
 fair_counted_exposes_lost_run
 fair_creating_use_case
@@ -97,6 +99,8 @@ safety_split_same_row
 safety_stable_across_delete
 safety_stable_frees_slots
 safety_state_model_no_deadlock_check
+safety_total_of_children
+safety_total_two_sides
 safety_two_column_sums
 safety_unique_filtered
 safety_unique_live_rows

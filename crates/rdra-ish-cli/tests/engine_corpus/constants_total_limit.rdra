@@ -1,0 +1,14 @@
+// trap: a total passes 500 only where an amount goes past 5, and the 500 is beside the total, not the amount.
+// flags: --instance-count 1
+// expect Quantifier_Order_0: native=counterexample tlc=counterexample z3=refuted
+// expect Quantifier_Order_1: native=ok tlc=ok z3=out_of_scope
+entity Order "Order" { id: Int @pk }
+entity Line "Line" { id: Int @pk  amount: Int @range(0..501) }
+relate(Line, Order, N:1)
+usecase Start "start"
+usecase Add "add"
+creates(Start, Order)
+creates(Add, Line)
+chooses(Add, Line.amount)
+required(Order, sum(Line.amount) <= 500)
+required(Order, sum(Line.amount) <= 501)

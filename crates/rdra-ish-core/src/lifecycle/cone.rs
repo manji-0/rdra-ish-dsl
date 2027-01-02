@@ -108,6 +108,14 @@ impl TransitionSystem {
                 out.extend([self.entity(*entity).exists]);
                 self.pred_reads(body, out);
             }
+            Pred::Total(total) => {
+                out.extend([self.entity(total.entity).exists]);
+                total
+                    .addends
+                    .iter()
+                    .for_each(|a| self.pred_reads(&a.of, out));
+                (total.numbers()).for_each(|t| t.each_leaf(&mut |t| self.term_reads(t, out)));
+            }
             Pred::Not(body) => self.pred_reads(body, out),
             Pred::And(parts) | Pred::Or(parts) => {
                 parts.iter().for_each(|p| self.pred_reads(p, out));
@@ -185,6 +193,14 @@ impl TransitionSystem {
                 let at = self.offset(self.entity(*entity).exists);
                 out.extend(at..at + self.slots(*entity));
                 self.pred_cells_bound(body, binding, bound, out);
+            }
+            Pred::Total(total) => {
+                let at = self.offset(self.entity(total.entity).exists);
+                out.extend(at..at + self.slots(total.entity));
+                (total.addends.iter())
+                    .for_each(|a| self.pred_cells_bound(&a.of, binding, bound, out));
+                (total.numbers())
+                    .for_each(|t| t.each_leaf(&mut |t| self.term_cells_at(t, binding, bound, out)));
             }
             Pred::Not(body) => self.pred_cells_bound(body, binding, bound, out),
             Pred::And(parts) | Pred::Or(parts) => {

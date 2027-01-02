@@ -220,6 +220,17 @@ impl TransitionSystem {
                 .find_map(|t| self.term_wf(params, ctx, t)),
             Pred::Not(p) => self.pred_wf(params, ctx, p),
             Pred::And(ps) | Pred::Or(ps) => ps.iter().find_map(|p| self.pred_wf(params, ctx, p)),
+            Pred::Total(total) => {
+                let than = self.term_wf(params, ctx, &total.than);
+                ctx.push(total.entity);
+                let out = total.addends.iter().find_map(|a| {
+                    let amount = a.amount.as_ref();
+                    (self.pred_wf(params, ctx, &a.of))
+                        .or_else(|| amount.and_then(|t| self.term_wf(params, ctx, t)))
+                });
+                ctx.pop();
+                than.or(out)
+            }
             Pred::Forall { entity, body }
             | Pred::Exists { entity, body }
             | Pred::Count { entity, body, .. } => {

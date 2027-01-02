@@ -478,6 +478,8 @@ const IDENTS: &[&str] = &[
     "priority",
     "required",
     "criteria",
+    "sum",
+    "count",
 ];
 
 struct Generator<'g> {
@@ -526,7 +528,13 @@ impl Generator<'_> {
             }
             Expr::Seq(items) => items.iter().for_each(|x| self.emit(x, depth)),
             Expr::Choice(alts) => {
-                let x = if deep { &alts[0] } else { self.rng.pick(alts) };
+                // Most places take no total, so an even draw would leave few inputs to accept.
+                let total = |x: &Expr| matches!(x, Expr::Rule(r) if r == "tally");
+                let rest = match alts.iter().any(total) && self.rng.below(8) != 0 {
+                    true => alts.iter().filter(|x| !total(x)).collect(),
+                    false => alts.iter().collect::<Vec<_>>(),
+                };
+                let x = if deep { rest[0] } else { *self.rng.pick(&rest) };
                 self.emit(x, depth)
             }
             Expr::Opt(x) => {
@@ -797,14 +805,16 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         // A brace is an argument only of a chain call named `along`, which no generated name
         // is, and a generated membership seldom parses: one written input per shard has both.
         // An offset parses only as the second argument of `sets`, which no generated predicate
-        // name is, and `given(..)` only in `holds`. A keyword is a name only in calls no generated name is. A mark needs its two
+        // name is, and `given(..)` only in `holds`, a total in three places. A keyword is a name only in calls no generated name is. A mark needs its two
         // words in order, and `@derived` its arithmetic, which one shard's cases can miss.
         if case < 3 {
             inputs.push("holds(C, A.x in (1, 2)).along(S, G, {A, B}).role(r)".to_string());
             inputs.push("sets(U, A.x == A.x - 1)".to_string());
             inputs.push("sets(U, A.x == now + days(2))".to_string());
             inputs.push("holds(C, given(A.x) > A.x, A.y <= given(A.x))".to_string());
+            inputs.push("required(A, x == sum(B.y, B.z == q), count(B,) < 3)".to_string());
             inputs.push("holds(C, A.in_run(U, 1))".to_string());
+            inputs.push("relate(A, B, 1..*:N)".to_string());
             inputs.push("reads(U, A).by(goal).order(step.desc)".to_string());
             inputs.push("entity E \"e\" { a: Int @derived(b + 1) }".to_string());
             inputs.push("entity E \"e\" { a: Date @derived(b + days(1)) }".to_string());

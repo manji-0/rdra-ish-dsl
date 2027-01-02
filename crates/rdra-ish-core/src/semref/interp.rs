@@ -2380,6 +2380,7 @@ impl Reader<'_> {
         };
         let n = usize::from;
         let count = match q.kind {
+            QuantifierKind::Tally(_) => return out("a sum, or a count beside a column"),
             QuantifierKind::Has => Count::Has,
             QuantifierKind::None => Count::None,
             QuantifierKind::Count { bound, n: k } => match bound {

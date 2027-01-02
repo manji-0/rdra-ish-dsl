@@ -50,6 +50,11 @@ then comparisons and cross-entity rules (7C).
    Its `.when` compares `E` only. For "an order with an active discount has one line at
    most", start at the other child:
    `invariant(Discount).when(status == on).at_most(1, Line).along(Discount, Order, Line)`.
+   A total, or a count beside a column, is a comparison:
+   `required(Order, total == sum(Line.amount))`,
+   `required(Course, count(Enrolment, status == active) <= capacity)`. Write one for every
+   column that keeps a total or a number of rows; without it nothing checks that the column
+   follows them.
 6. Write `after(UseCase).assert(...)` for a postcondition (read after the use case's last
    step) and `property` for a temporal rule (only `verify` checks it).
 7. End every rule with `.label("...")`: the rule as the business says it. `list --kind rule`

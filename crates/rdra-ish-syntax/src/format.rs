@@ -807,6 +807,16 @@ fn format_operand(operand: &Operand) -> String {
         Operand::Now => "now".to_string(),
         Operand::Values(values) => format!("({})", values.join(", ")),
         Operand::Duration(DurationLit { count, name }) => format!("{name}({count})"),
+        Operand::Tally(call) => {
+            let of = format_qref(&call.entity);
+            let first = match &call.column {
+                Some(column) => format!("{of}.{column}"),
+                None => of,
+            };
+            let conditions = (call.conditions.iter()).map(|c| format_expr(&Expr::Cmp(c.clone())));
+            let args: Vec<String> = std::iter::once(first).chain(conditions).collect();
+            format!("{}({})", call.word(), args.join(", "))
+        }
     }
 }
 

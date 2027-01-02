@@ -74,6 +74,9 @@ pub(in crate::codegen) fn expr(
             Expr::Or(out)
         }
         Pred::Cmp(a, op, b) => atom(ts, a, *op, b, rows, bind, quant)?,
+        Pred::Total(_) => {
+            return Err("a `sum(..)`, or a `count(..)` beside a column, has no code yet".into())
+        }
         Pred::Forall { entity, body }
         | Pred::Exists { entity, body }
         | Pred::Count { entity, body, .. } => {

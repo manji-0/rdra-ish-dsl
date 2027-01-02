@@ -343,6 +343,14 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "relate(A, Tgt, N:1).optional()\nusecase U \"u\"\nunlinks(U, A, Tgt).role(Tgt)",
             ),
+            ("required", "along") => (
+                ENTITY_TGT,
+                "entity L \"l\" {\n  id: Int @pk\n}\nrelate(Tgt, A, N:1)\nrelate(L, Tgt, N:1)\nrequired(A, id <= count(L)).along(A, Tgt, L)",
+            ),
+            ("required", "role") => (
+                ENTITY_TGT,
+                "entity L \"l\" {\n  id: Int @pk\n}\nrelate(L, Tgt, N:1)\nrequired(Tgt, id <= count(L)).role(Tgt)",
+            ),
             ("invariant", "when") => (
                 ENTITY_TGT,
                 "invariant(A).when(Tgt.status == x).then(A.status == y)",

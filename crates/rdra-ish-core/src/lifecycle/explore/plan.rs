@@ -477,7 +477,7 @@ pub(super) fn one_row(pred: &Pred) -> Option<(u8, VarId)> {
     let quantifier = |p: &Pred| {
         matches!(
             p,
-            Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. }
+            Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } | Pred::Total(_)
         )
     };
     let mut read = None;

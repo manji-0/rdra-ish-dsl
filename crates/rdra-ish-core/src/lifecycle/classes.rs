@@ -128,6 +128,15 @@ impl Reads {
             | Pred::Forall { body, .. }
             | Pred::Exists { body, .. }
             | Pred::Count { body, .. } => self.walk(ts, body),
+            // Every number of a column that is added up, or compared with a total, tells.
+            Pred::Total(total) => {
+                total.addends.iter().for_each(|a| self.walk(ts, &a.of));
+                for t in total.numbers().flat_map(Term::leaves) {
+                    if let Term::Slot { var, .. } = t {
+                        self.opaque.insert(*var);
+                    }
+                }
+            }
             Pred::And(parts) | Pred::Or(parts) => parts.iter().for_each(|p| self.walk(ts, p)),
         }
     }

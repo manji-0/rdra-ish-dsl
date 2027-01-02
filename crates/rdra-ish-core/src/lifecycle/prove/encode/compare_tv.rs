@@ -180,6 +180,8 @@ fn collect(
             collect(ts, body, params, bound, out);
             bound.pop();
         }
+        // The encoding has no total (`Enc::pred`), so it compares nothing in one.
+        Pred::Total(_) => {}
     }
 }
 

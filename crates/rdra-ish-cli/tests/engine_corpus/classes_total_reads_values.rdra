@@ -1,0 +1,12 @@
+// trap: a rule on literals alone tells a column's values 1 and 2 apart from 0 only, and a total tells every one.
+// flags: --max-states 3 --instance-count 1
+// expect Quantifier_Seat_0: native=not_decided tlc=counterexample z3=out_of_scope
+entity Seat "Seat" { id: Int @pk  free: Int @default(1) }
+entity Hold "Hold" { id: Int @pk  size: Int @range(0..3) }
+relate(Hold, Seat, N:1)
+usecase Open "open"
+usecase Take "take"
+creates(Open, Seat)
+creates(Take, Hold)
+chooses(Take, Hold.size)
+required(Seat, free >= sum(Hold.size, size != 0))

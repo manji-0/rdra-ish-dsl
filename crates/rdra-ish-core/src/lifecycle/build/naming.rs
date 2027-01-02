@@ -8,8 +8,8 @@ use crate::analysis::applied_bodies;
 use crate::model::{
     CheckExpr, ClockMarks, CmpRhs, ColumnEffect, ColumnType, ComparisonProp, ConditionKey,
     CrossCmpRhs, CrossEntityCondition, DeclaredIndex, DerivedExpr, Duration, EffectValue,
-    EntityCondition, EntityKey, EntityRule, PeerColumn, SemanticModel, SetValue, TemporalExpr,
-    TemporalRhs, TimeBase,
+    EntityCondition, EntityKey, EntityRule, PeerColumn, QuantifierKind, SemanticModel, SetValue,
+    TallyThan, TemporalExpr, TemporalRhs, TimeBase,
 };
 
 /// The conditions of every `.when(Cond)` guard, on a `transitions` arm, a `chooses` value or a
@@ -163,6 +163,34 @@ impl Named {
             );
         for cond in cross {
             n.cross(model, cond);
+        }
+        // A total adds up every number of a column and compares it with another.
+        let of_rules = model.quantifier_constraints.iter().map(|c| &c.quantifier);
+        let of_bodies = (applied_bodies(model).into_iter().map(|b| b.body))
+            .chain(when_guards(model).filter_map(|ck| model.conditions[ck].body.as_ref()))
+            .flat_map(|body| &body.quantifiers);
+        for q in of_rules.chain(of_bodies) {
+            let QuantifierKind::Tally(tally) = &q.kind else {
+                continue;
+            };
+            let added = tally.sides().filter_map(|rows| rows.column.as_deref());
+            let than = match &tally.than {
+                TallyThan::Column(c) => Some((c.entity, c.column.as_str())),
+                TallyThan::Rows(_) | TallyThan::Int(_) => None,
+            };
+            let all: Vec<_> = added.map(|c| (q.related, c)).chain(than).collect();
+            for &(ek, column) in &all {
+                n.number(ek, column);
+            }
+            // `sum(Line.amount) <= 500` can fail only where an amount goes past 5.
+            if let TallyThan::Int(than) = &tally.than {
+                let of = |&(ek, column): &(EntityKey, &str)| ((ek, column.to_string()), *than);
+                n.literals.extend(all.iter().map(of));
+            }
+            // Two counts compare no column.
+            for pair in all.windows(2) {
+                n.join(pair[0], pair[1]);
+            }
         }
         // `.same(col, ..)`, `.below(col)` and `.above(col)` compare a column of two rows; a key column is read off its owner.
         let bodies = (applied_bodies(model).into_iter().map(|b| b.body))

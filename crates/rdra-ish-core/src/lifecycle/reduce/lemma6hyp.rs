@@ -146,6 +146,10 @@ pub(super) fn pred_params(pred: &Pred, out: &mut Vec<u8>) {
         Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
             pred_params(body, out)
         }
+        Pred::Total(total) => {
+            total.addends.iter().for_each(|a| pred_params(&a.of, out));
+            total.numbers().for_each(|t| term_params(t, out));
+        }
     }
 }
 
@@ -184,6 +188,9 @@ fn pred_next(pred: &Pred) -> bool {
         Pred::And(ps) | Pred::Or(ps) => ps.iter().any(pred_next),
         Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
             pred_next(body)
+        }
+        Pred::Total(total) => {
+            total.addends.iter().any(|a| pred_next(&a.of)) || total.numbers().any(term)
         }
     }
 }

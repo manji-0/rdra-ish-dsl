@@ -206,6 +206,7 @@ impl TransitionSystem {
                 let count = self.count(*entity, body, state, env);
                 ordered(count.cmp(&usize::from(*n)), *op)
             }
+            Pred::Total(total) => self.total(total, state, env),
         }
     }
 
@@ -236,6 +237,44 @@ impl TransitionSystem {
             }
             count
         })
+    }
+
+    /// Whether the total of `sum` compares as it says. Each slot gets every addend that
+    /// holds of it.
+    fn total<S: Cells + ?Sized>(
+        &self,
+        sum: &super::types::Total,
+        state: &S,
+        env: &mut EnvOn<S>,
+    ) -> bool {
+        let total = with_binders(env, |env| {
+            let mut total = 0i64;
+            for slot in 0..self.slots(sum.entity) {
+                if !self.present_on(sum.entity, state, slot) {
+                    continue;
+                }
+                env.bound.push(id8(slot));
+                for a in &sum.addends {
+                    if self.eval_on(&a.of, state, env) {
+                        let worth = match &a.amount {
+                            None => 1,
+                            Some(t) => self
+                                .operand(t, state, env)
+                                .number()
+                                .expect("a total adds up numbers"),
+                        };
+                        total += if a.minus { -worth } else { worth };
+                    }
+                }
+                env.bound.pop();
+            }
+            total
+        });
+        let than = self.operand(&sum.than, state, env).number();
+        ordered(
+            total.cmp(&than.expect("a total is compared with a number")),
+            sum.op,
+        )
     }
 
     fn quantify<S: Cells + ?Sized>(
@@ -405,6 +444,17 @@ impl TransitionSystem {
                 &self.operand(&a.lhs, state, env),
                 &self.operand(&a.rhs, state, env),
             ),
+        }
+    }
+}
+
+impl Operand<'_> {
+    /// The number it holds; `None` for null and for what is no number.
+    fn number(&self) -> Option<i64> {
+        match self {
+            Operand::Number(n) => Some(*n),
+            Operand::Value(v, Some(d)) if d.is_numeric() => d.number(*v),
+            Operand::Value(..) | Operand::Slot(_) => None,
         }
     }
 }

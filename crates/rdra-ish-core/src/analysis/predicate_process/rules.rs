@@ -8,8 +8,9 @@ use rdra_ish_syntax::ast::*;
 
 use crate::analysis::comparison::resolve_comparison;
 use crate::analysis::constraint::{
-    arg_as_str, collect_entity_conditions, forbidden_when_conditions, mark_lemma, push_rule_guards,
-    resolve_entity_equals_from_comparison, rule_label, when_condition_ref,
+    along_scope, arg_as_str, collect_entity_conditions, forbidden_when_conditions, mark_lemma,
+    push_rule_guards, resolve_entity_equals_from_comparison, resolve_tally, rule_label, selectors,
+    split_tallies, when_condition_ref,
 };
 use crate::analysis::effect::parse_effect_value;
 
@@ -75,25 +76,54 @@ pub(super) fn process_required_predicate(
     let before = diags.len();
     let entity_id = model.entities[entity_key].id.clone();
     let entity_cols = model.entities[entity_key].columns.clone();
+    let (tallies, plain) = split_tallies(&pred.args[1..]);
     let Some(conditions) = collect_entity_conditions(
         &pred.name,
         &model.variations,
         &entity_cols,
         &entity_id,
-        &pred.args[1..],
+        &plain,
         ctx,
         diags,
     ) else {
         return;
     };
 
-    if conditions.is_empty() {
-        let err = RdraError::RuleWithoutCondition {
-            pred: pred.name.clone(),
+    for cc in pred.chain.iter().filter(|_| tallies.is_empty()) {
+        if matches!(cc.name.as_str(), "along" | "role") {
+            let err = RdraError::TallyMisfit {
+                call: pred.name.clone(),
+                reason: format!(
+                    "`.{}(..)` is read only where the rule has a `sum(..)` or a `count(..)`",
+                    cc.name
+                ),
+            };
+            push_error(ctx, diags, cc.span.clone(), err);
+        }
+    }
+    let label = rule_label(pred, ctx, diags);
+    let along = along_scope(model, &pred.name, &pred.chain, false, ctx, diags);
+    for cmp in &tallies {
+        let by = selectors(&pred.chain, None);
+        let Some(quantifier) = resolve_tally(model, Some(entity_key), cmp, by, ctx, diags) else {
+            continue;
         };
-        push_error_unless_reported(ctx, diags, before, pred.span.clone(), err);
+        model.quantifier_constraints.push(QuantifierConstraint {
+            label: label.clone(),
+            anchor: entity_key,
+            guards: Vec::new(),
+            quantifier,
+            along: along.clone(),
+        });
+    }
+    if conditions.is_empty() {
+        if tallies.is_empty() {
+            let err = RdraError::RuleWithoutCondition {
+                pred: pred.name.clone(),
+            };
+            push_error_unless_reported(ctx, diags, before, pred.span.clone(), err);
+        }
     } else {
-        let label = rule_label(pred, ctx, diags);
         model.required_constraints.push(EntityRule {
             label,
             site: Some(ctx.locate(pred.span.clone())),

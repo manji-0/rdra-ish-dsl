@@ -107,14 +107,8 @@ impl Builder<'_> {
                         | Effect::Choose { var, .. } => totals.contains(var),
                         _ => false,
                     });
-                let counts = (a.guards.iter().flat_map(|g| g.pred.nodes())).any(|p| {
-                    matches!(
-                        p,
-                        Pred::Forall { entity, .. }
-                        | Pred::Exists { entity, .. }
-                        | Pred::Count { entity, .. } if *entity == child
-                    )
-                });
+                let counts = (a.guards.iter().flat_map(|g| g.pred.nodes()))
+                    .any(|p| quantified(p) == Some(child));
                 if !counts && !of_total {
                     continue;
                 }
@@ -792,6 +786,7 @@ fn quantified(pred: &Pred) -> Option<EntId> {
         Pred::Forall { entity, .. } | Pred::Exists { entity, .. } | Pred::Count { entity, .. } => {
             Some(*entity)
         }
+        Pred::Total(total) => Some(total.entity),
         _ => None,
     }
 }
@@ -834,6 +829,7 @@ pub(in crate::lifecycle) fn rebind(pred: &Pred, at: &impl Fn(At) -> At) -> Pred 
             op: *op,
             n: *n,
         },
+        Pred::Total(t) => t.map(t.entity, |p| rebind(p, at), term),
         Pred::True | Pred::False => pred.clone(),
     }
 }

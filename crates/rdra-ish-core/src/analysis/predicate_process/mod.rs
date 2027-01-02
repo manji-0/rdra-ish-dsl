@@ -122,7 +122,7 @@ pub(crate) fn process_predicate(
     // Unified forbidden/invariant: detect cross-entity vs single-entity form.
     // Cross-entity: `.along(...)`, two or more leading entity refs
     // (e.g. `forbidden(Order, Payment, Order.status == x, ...)`), or an invariant whose
-    // `.has/.none(...)` ranges over related rows. Single-entity: `forbidden(Order, status == x)`.
+    // `.has/.none(...)`, `sum(..)` or `count(..)` ranges over related rows. Single-entity: `forbidden(Order, status == x)`.
     // A mark (`E.in_run(UC)`, `E.raised(Ev)`) is read only by a `.lemma()` rule, among a
     // `forbidden`'s conditions or in an `invariant`'s `.when(...)` and `.then(...)`, which
     // the cross-entity form reads.
@@ -144,7 +144,12 @@ pub(crate) fn process_predicate(
             .iter()
             .take_while(|a| matches!(a, PredicateArg::Ref(_)))
             .count();
+        let then = pred.chain.iter().filter(|cc| cc.name == "then");
+        let totals = then
+            .flat_map(|cc| &cc.args)
+            .any(|arg| crate::analysis::constraint::tally_comparison(arg).is_some());
         let is_cross = reads_marks
+            || totals
             || pred.chain.iter().any(|cc| cc.name == "along")
             || leading_entities >= 2
             || (p == Predicate::Invariant

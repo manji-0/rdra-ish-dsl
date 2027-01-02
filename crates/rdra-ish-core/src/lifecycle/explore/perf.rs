@@ -177,7 +177,7 @@ impl Kind {
         if (pred.nodes()).any(|p| {
             matches!(
                 p,
-                Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. }
+                Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } | Pred::Total(_)
             )
         }) {
             return Kind::Quantifier;

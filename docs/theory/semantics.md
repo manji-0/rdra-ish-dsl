@@ -150,8 +150,9 @@ in a refinement a column and the one the block maps it to are joined too ([refin
 column `c` of `G` read as a number, is `[m+1]` and the *constants* of `G`, which are past `m` and at most `2^31 - 1`:
 
 - the integers from `k - d` to `k + d` for each integer literal `k ≥ m` that a `sets` writes to a column of `G` or a predicate
-  compares one with. `d` is 1 and one more for each pair of columns of `G` that a comparison joins, a column whose
-  rows a quantifier compares (`.same`, `.above`, `.below`) being a pair of itself;
+  compares one, or a total that adds one up, with. `d` is 1 and one more for each pair of columns of `G` that a comparison joins, a column whose
+  rows a quantifier compares (`.same`, `.above`, `.below`) being a pair of itself, and the columns of one total
+  (the ones it adds up and the one it is compared with) being joined;
 - the integer `@default` of each column of `G`;
 - for a `@range` of a column of `G` with no integer in `[m+1]`, its two lowest integers and its highest;
 - the *worked* numbers of `G`: the numbers past `m` in the sets `W_c`, for the columns `c` of `G` that are read as numbers and not `@derived`, where
@@ -309,6 +310,10 @@ false in every state, and `not`, `and`, and `or` are Boolean.
   column would, and the step binds only present rows.
 - A quantifier over entity `E` ranges over the slots of `E` that are `present`. A count
   compares `|{i ∈ [n_E] : Exists(E)[i] = present ∧ φ(i)}|` with its bound.
+- **Totals.** `sum(E.c, φ)` is the integer `Σ c[i]` over `i ∈ [n_E]` with `Exists(E)[i] = present ∧ φ(i)`, and
+  `count(E, φ)` the size of that set. `φ` includes the link to the row the rule is about, as for a
+  quantifier. Both are 0 over no row and have no bound, whatever the Int range. No `c` holds `⊥`:
+  the analysis and the build refuse a nullable column. `a op b` over two totals is `a - b op 0`.
 - **Numbers and null.** When either side of a comparison is numeric (a column read as a
   number, an integer literal, or `now`), both sides are read as integers and `⊥` as "no
   number". `⊥` is `==` only to `⊥`, is `!=` to every number, and is never ordered. So when
@@ -580,7 +585,7 @@ with `p` for the row of `P` that `UC` creates. Both actions also choose the mark
 - for each unique set over `C` that holds `κ` and a column or key `UC` gives by choice, no present
   row agrees with `c` on the set (`GuardWhy::RowsDiffer`).
 
-An action other than these two with a guard that quantifies over `C` (`Forall`, `Exists`, `Count`)
+An action other than these two with a guard that quantifies over `C` (`Forall`, `Exists`, `Count`, `Total`)
 sets the mark of each row of `P` it binds to `none`: it reads which children the row has, so it
 runs after the call. So does an action that reads a total in a guard or writes one.
 

@@ -120,6 +120,7 @@ pub fn build_model_layered(
     effect::reject_sets_outside_range(&model, &mut diags);
     effect::reject_copies_outside_condition(&model, &mut diags);
     constraint::check_quantifier_rules(&mut model, &mut diags);
+    constraint::check_tallies(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);
     check_peer_columns(&model, &mut diags);

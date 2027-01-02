@@ -81,6 +81,7 @@ mod role_updates;
 mod select;
 mod set_guards;
 mod system;
+mod totals;
 mod trace;
 mod transition_audit;
 mod tx_groups;

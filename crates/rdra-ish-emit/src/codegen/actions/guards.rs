@@ -191,7 +191,7 @@ pub(super) fn reads_only_created(pred: &Pred, action: &Action) -> bool {
         Pred::Cmp(..) | Pred::In(..) => pred.terms().all(created),
         Pred::Not(p) => reads_only_created(p, action),
         Pred::And(ps) | Pred::Or(ps) => ps.iter().all(|p| reads_only_created(p, action)),
-        Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } => false,
+        Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } | Pred::Total(_) => false,
     }
 }
 
@@ -230,7 +230,11 @@ impl TagState<'_> {
             Pred::Not(p) => self.decides(p).map(|holds| !holds),
             Pred::And(ps) => join(ps, false),
             Pred::Or(ps) => join(ps, true),
-            Pred::Cmp(..) | Pred::Forall { .. } | Pred::Exists { .. } | Pred::Count { .. } => None,
+            Pred::Cmp(..)
+            | Pred::Forall { .. }
+            | Pred::Exists { .. }
+            | Pred::Count { .. }
+            | Pred::Total(_) => None,
         }
     }
 

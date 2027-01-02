@@ -977,7 +977,7 @@ fn a_quantifier_rule_that_compares_an_entity_it_does_not_read_is_an_error() {
             matches!(
                 errors.as_slice(),
                 [RdraError::QuantifierConditionScope { call, other, fix, .. }]
-                    if call == method && other == entity && fix.contains(hint)
+                    if *call == format!(".{method}(...)") && other == entity && fix.contains(hint)
             ),
             "{rule}: {errors:?}"
         );

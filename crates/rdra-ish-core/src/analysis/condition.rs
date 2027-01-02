@@ -13,7 +13,8 @@ use rdra_ish_syntax::ast::*;
 use super::arg_resolve::{resolve_arg, resolve_entity_name, resolve_namespaced_variation};
 use super::constraint::{
     add_condition_entities_to_scope, along_scope, peer_columns, report_leading_peers,
-    resolve_cross_condition, resolve_entity_qref, resolve_related_quantifier, selectors,
+    resolve_cross_condition, resolve_entity_qref, resolve_related_quantifier, resolve_tally,
+    selectors, tally_comparison,
 };
 use super::predicate_process::predicate_arg_display;
 use super::qref_util::qref_display;
@@ -175,6 +176,12 @@ pub fn condition_body_display(
     text.push_str(&crate::rules::by_display(&body.by));
     text.push_str(&crate::rules::along_display(model, &body.along));
     for q in &body.quantifiers {
+        if let QuantifierKind::Tally(tally) = &q.kind {
+            let total =
+                crate::rules::tally_display(model, q, tally, |c| body_condition_display(model, c));
+            text.push_str(&format!(", {total}"));
+            continue;
+        }
         let method = q.kind.method();
         let arg = if q.conditions.is_empty() {
             model.entities[q.related].id.clone()
@@ -456,11 +463,17 @@ pub(crate) fn process_holds_predicate(
     }
 
     let mut body = Vec::new();
+    let mut tallies = Vec::new();
     for (index, arg) in pred.args.iter().enumerate().skip(1) {
         if let PredicateArg::Ref(qref) = arg {
             if let Some(entity) = resolve_entity_qref(model, "holds", qref, ctx, diags) {
                 body.push(CrossEntityCondition::Row { entity });
             }
+            continue;
+        }
+        if let Some(cmp) = tally_comparison(arg) {
+            let by = selectors(&pred.chain, None);
+            tallies.extend(resolve_tally(model, None, cmp, by, ctx, diags));
             continue;
         }
         if !matches!(arg, PredicateArg::Expr(Expr::Cmp(_))) {
@@ -483,12 +496,27 @@ pub(crate) fn process_holds_predicate(
             body.push(parsed);
         }
     }
-    if body.is_empty() {
+    if body.is_empty() && tallies.is_empty() {
         return;
+    }
+    // The row of the column a total is compared with is one the body reads.
+    for q in &tallies {
+        if let QuantifierKind::Tally(TallyCmp {
+            than: TallyThan::Column(column),
+            ..
+        }) = &q.kind
+        {
+            let row = CrossEntityCondition::Row {
+                entity: column.entity,
+            };
+            if !body.contains(&row) {
+                body.push(row);
+            }
+        }
     }
     let mut anchors = Vec::new();
     add_condition_entities_to_scope(&mut anchors, &body);
-    let mut quantifiers = Vec::new();
+    let mut quantifiers = tallies;
     report_leading_peers(&pred.chain, ctx, diags);
     for (at, cc) in pred.chain.iter().enumerate() {
         if crate::model::QuantifierKind::METHODS.contains(&cc.name.as_str()) {

@@ -281,7 +281,8 @@ impl Predicate {
                 "when", "then", "has", "none", "at_most", "at_least", "exactly", "along", "role",
                 "label", "global", "lemma",
             ],
-            Required | Exclusive => &["label"],
+            Required => &["label", "along", "role"],
+            Exclusive => &["label"],
             Holds => &[
                 "has", "none", "at_most", "at_least", "exactly", "same", "below", "above", "along",
                 "role",

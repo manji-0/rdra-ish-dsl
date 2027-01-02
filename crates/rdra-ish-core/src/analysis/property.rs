@@ -439,6 +439,12 @@ fn lower_atom(model: &SemanticModel, cmp: &Comparison) -> Result<TemporalAtom, L
             ));
         }
         Operand::Duration(_) => unreachable!("a length of time is an amount alone"),
+        // The parser reports it here.
+        Operand::Tally(_) => {
+            return Err(LowerError::Message(
+                "a temporal property compares columns, not a `sum(..)` or a `count(..)`".into(),
+            ));
+        }
         Operand::Values(names) => TemporalRhs::Values(
             resolve_set_values(&model.variations, lhs, names).map_err(LowerError::Comparison)?,
         ),

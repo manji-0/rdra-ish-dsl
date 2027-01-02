@@ -23,6 +23,12 @@
   accounts' ids from it, and locks the accounts in the order of their ids
   ([A call on rows by their role](docs/codegen.md#a-call-on-rows-by-their-role)).
 
+- **A rule can add up and count rows.** `required(Order, total == sum(OrderLine.amount))` holds a stored total to its
+  lines, and `required(Course, count(Enrolment, status == active) <= capacity)` compares a count with a column.
+  `holds` takes them too, so `PostEntry` can ask that the debits equal the credits. `check`, `verify` and TLC decide them;
+  the proof for any number of rows and `codegen` do not read them yet
+  ([Totals](docs/language-reference.md#totals-sum-and-count)).
+
 ### Fixed
 
 - **The HTTP check no longer fails a correct service whose model writes `now`.** A request after a call that wrote a time

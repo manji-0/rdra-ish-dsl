@@ -376,7 +376,7 @@ pub struct TemporalAssertion {
 }
 
 /// to-many 関連先に対する量化制約。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuantifierKind {
     Has,
     None,
@@ -387,6 +387,52 @@ pub enum QuantifierKind {
         bound: CountBound,
         n: u8,
     },
+    /// `sum(..)` or `count(..)` in a comparison: a total over the linked rows, compared.
+    Tally(TallyCmp),
+}
+
+/// `rows op than`, with the tally on the left however it was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TallyCmp {
+    pub rows: TallyRows,
+    pub op: super::CmpOpModel,
+    pub than: TallyThan,
+}
+
+/// One `sum` or `count`. Its conditions are a run of the quantifier's `conditions`, so what
+/// reads every condition of a quantifier reads those of its tallies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TallyRows {
+    /// The column a `sum` adds up; `None` counts the rows.
+    pub column: Option<std::string::String>,
+    pub conditions: std::ops::Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TallyThan {
+    /// Another total over rows of the same entity.
+    Rows(TallyRows),
+    Column(QualifiedModelColumnRef),
+    Int(i64),
+}
+
+impl TallyCmp {
+    pub fn sides(&self) -> impl Iterator<Item = &TallyRows> {
+        let other = match &self.than {
+            TallyThan::Rows(rows) => Some(rows),
+            TallyThan::Column(_) | TallyThan::Int(_) => None,
+        };
+        std::iter::once(&self.rows).chain(other)
+    }
+}
+
+impl TallyRows {
+    pub fn word(&self) -> &'static str {
+        match self.column {
+            Some(_) => "sum",
+            None => "count",
+        }
+    }
 }
 
 /// How a counted quantifier compares its count with `n`.
@@ -399,20 +445,21 @@ pub enum CountBound {
 
 impl QuantifierKind {
     /// The chain method that writes it: `has`, `none`, `at_most`, `at_least`, `exactly`.
-    pub fn method(self) -> &'static str {
+    pub fn method(&self) -> &'static str {
         match self {
             QuantifierKind::Has => "has",
             QuantifierKind::None => "none",
             QuantifierKind::Count { bound, .. } => bound.method(),
+            QuantifierKind::Tally(tally) => tally.rows.word(),
         }
     }
 
     /// The count argument a call writes before the related entity: `3, ` of
     /// `.at_most(3, Loan)`, and nothing for `.has` and `.none`.
-    pub fn count_arg(self) -> String {
+    pub fn count_arg(&self) -> String {
         match self {
             QuantifierKind::Count { n, .. } => format!("{n}, "),
-            QuantifierKind::Has | QuantifierKind::None => String::new(),
+            QuantifierKind::Has | QuantifierKind::None | QuantifierKind::Tally(_) => String::new(),
         }
     }
 

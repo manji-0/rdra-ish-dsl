@@ -16,6 +16,7 @@ use super::guards::{
     forbidden_when_conditions, mark_lemma, push_rule_guards, rule_label, when_condition_ref,
 };
 use super::quantifier::resolve_related_quantifier;
+use super::tally::{resolve_tally, split_tallies};
 use super::{report_leading_by, selectors};
 
 pub(crate) fn process_forbidden(
@@ -82,6 +83,7 @@ pub(crate) fn process_invariant(
     let mut when: Vec<(ConditionKey, Span)> = Vec::new();
     let mut requireds = Vec::new();
     let mut quantified = false;
+    let mut totals = false;
     let label = rule_label(pred, ctx, diags);
     let along = along_scope(model, &pred.name, &pred.chain, false, ctx, diags);
     for (at, cc) in pred.chain.iter().enumerate() {
@@ -93,9 +95,35 @@ pub(crate) fn process_invariant(
                 )),
                 Err(()) => return,
             },
-            "then" => requireds.extend(collect_cross_chain_conditions(
-                model, &scope, &pred.name, &cc.args, ctx, diags,
-            )),
+            "then" => {
+                let (tallies, plain) = split_tallies(&cc.args);
+                requireds.extend(collect_cross_chain_conditions(
+                    model, &scope, &pred.name, &plain, ctx, diags,
+                ));
+                totals |= !tallies.is_empty();
+                let Some(&anchor) = scope.first() else {
+                    continue;
+                };
+                for cmp in tallies {
+                    let by = selectors(&pred.chain, None);
+                    let Some(quantifier) = resolve_tally(model, Some(anchor), cmp, by, ctx, diags)
+                    else {
+                        continue;
+                    };
+                    model
+                        .quantifier_constraints
+                        .push(crate::model::QuantifierConstraint {
+                            label: label.clone(),
+                            anchor,
+                            guards: guards.clone(),
+                            quantifier,
+                            along: along.clone(),
+                        });
+                    let rule = RuleRef::Quantifier(model.quantifier_constraints.len() - 1);
+                    push_rule_guards(model, rule, &when, ctx);
+                    mark_lemma(model, pred, rule);
+                }
+            }
             m if crate::model::QuantifierKind::METHODS.contains(&m) => {
                 quantified = true;
                 // The anchor is the first entity the scope names. An empty scope is a
@@ -126,9 +154,12 @@ pub(crate) fn process_invariant(
         }
     }
 
-    report_leading_by(&pred.chain, ctx, diags);
+    // A `.role(..)` that follows no call picks the key of the totals.
+    if !totals {
+        report_leading_by(&pred.chain, ctx, diags);
+    }
     if requireds.is_empty() {
-        if !quantified {
+        if !quantified && !totals {
             let err = RdraError::InvariantWithoutConsequence;
             push_error_unless_reported(ctx, diags, before, pred.span.clone(), err);
         }

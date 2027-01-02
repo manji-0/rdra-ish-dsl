@@ -121,7 +121,10 @@ logical      ← andexpr (("or" / "\/") andexpr)*                  logical_expr
 andexpr      ← notexpr (("and" / "/\") notexpr)*
 notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
-comparison   ← operand ( cmpop operand offset? / membership )    comparison
+comparison   ← cmpside ( cmpop cmpside offset? / membership )        comparison
+cmpside        ← tally / operand
+tally        ← ( 'sum' "(" IDENT "." PATHWORD / 'count' "(" IDENT ) ("," plaincmp)* ","? ")"   tally
+plaincmp     ← operand ( cmpop operand offset? / membership )    compares
 offset       ← ("+" / "-") ( duration / INT / IDENT "." PATHWORD )
 duration     ← IDENT "(" INT ")"                                   duration
 membership   ← "not"? 'in' "(" ((PATHWORD / INT) ("," (PATHWORD / INT))*)? ")"   membership
@@ -150,6 +153,8 @@ each is safe:
 - `operand`: `IDENT "." PATHWORD` before `PATHWORD`, so `Order.status` is one qualified column,
   not a column followed by a stray `.`. `'given' "("` comes before both: no operand is followed
   by `(`, so a column or an entity named `given` still reads as one.
+- `cmpside`: `tally` before `operand`, and `'sum'` and `'count'` need the `(` after them, so a column
+  named `count` still reads as one. The conditions in a tally are `plaincmp`, which has no tally.
 - `colexpr`: `arithop` before `logical`; an arithmetic expression has `+`, `-` or `*` after its
   first operand, which no comparison does.
 - `annotation`'s `@default`: `call` before `PATHWORD`, so `@default(uuid())` is a call; a call needs
@@ -197,11 +202,12 @@ it.
 | `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |
 | `duration` | a unit other than `days`, `hours` and `minutes` | `parser.rs::unknown_units` |
 | `operand` | a `given(...)` anywhere but in a comparison that is itself an argument of `holds(...)` | `parser.rs::misplaced_givens` |
+| `tally` | a `sum(...)` or a `count(...)` anywhere but in a comparison that is itself an argument of `required(...)`, of `holds(...)`, or of the `.then(...)` of an `invariant` | `parser.rs::misplaced_tallies` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |
 
-`empty_sets`, `misplaced_offsets` and `misplaced_givens` read every comparison
+`empty_sets`, `misplaced_offsets`, `misplaced_givens` and `misplaced_tallies` read every comparison
 (`parser.rs::each_comparison`), those of a property's formula and of the arguments of its chain
 calls included, so an empty `in ()`, an `offset` or a `given(...)` written there, as in
 `property P eventually(...).global(E.c == E.c + 1)`, is a parse error

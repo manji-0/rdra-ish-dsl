@@ -550,6 +550,8 @@ fn outer_bound_reads(p: &Pred, depth: u8) -> bool {
         Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
             outer_bound_reads(body, depth + 1)
         }
+        // `syntax_dump.rs` leaves a system with a total out.
+        Pred::Total(_) => false,
     }
 }
 

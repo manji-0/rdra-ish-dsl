@@ -167,6 +167,15 @@ fn visit_operand(source: &str, raw: &mut Vec<RawToken>, operand: &Operand) {
             0,
         );
     }
+    if let Operand::Tally(call) = operand {
+        let word = call.span.start..call.span.start + call.word().len();
+        push_token(source, raw, word, TOKEN_FUNCTION, 0);
+        tokenize_qref(source, raw, &call.entity);
+        for c in &call.conditions {
+            visit_operand(source, raw, &c.lhs);
+            visit_operand(source, raw, &c.rhs);
+        }
+    }
 }
 
 fn tokenize_qref(source: &str, raw: &mut Vec<RawToken>, qref: &QRef) {

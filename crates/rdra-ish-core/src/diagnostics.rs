@@ -149,6 +149,13 @@ pub enum RdraError {
     #[error(".{method}(...) names no condition on a related entity\n  hint: write `.{method}(Related.column == value)`")]
     QuantifierWithoutCondition { method: String },
 
+    #[error("`{call}(..)`: {reason}")]
+    TallyMisfit {
+        /// `sum` or `count`.
+        call: String,
+        reason: String,
+    },
+
     #[error(".{method}(...) needs a count first, a whole number from 1 to 255{}\n  hint: write `.{method}(3, Related.column == value)`", found.as_ref().map_or(String::new(), |f| format!(", not `{f}`")))]
     QuantifierCountInvalid {
         method: String,
@@ -178,9 +185,9 @@ pub enum RdraError {
 
     /// A `.has`, `.none` or counting `invariant` compares a column of an entity it binds no
     /// row of.
-    #[error("`.{call}(...)` compares {other}, and there it reads {reads} only\n  hint: {fix}")]
+    #[error("`{call}` compares {other}, and there it reads {reads} only\n  hint: {fix}")]
     QuantifierConditionScope {
-        /// `when`, or the quantifier's own method.
+        /// `.when(...)`, `.none(...)` or the like, or `sum(..)`.
         call: String,
         other: String,
         reads: String,

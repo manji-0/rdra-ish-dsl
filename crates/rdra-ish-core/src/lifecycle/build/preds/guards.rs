@@ -38,6 +38,7 @@ impl PathRole {
 /// The part of an `.along` path a `.has`/`.none` counts along ([`Builder::quantified_along`]):
 /// from its anchor to the counted entity, with the keys of its hops, and what an unbindable
 /// hop is reported on.
+#[derive(Clone, Copy)]
 pub(super) struct Chain<'a> {
     pub(super) segment: &'a [EntityKey],
     pub(super) keys: &'a [Option<FkId>],
@@ -47,6 +48,7 @@ pub(super) struct Chain<'a> {
 
 /// The statement an `.along` path belongs to, which a hop no key binds is reported on
 /// ([`Builder::path_links`]).
+#[derive(Clone, Copy)]
 pub(super) enum PathOwner<'a> {
     /// The `holds` body of `ck` applied to `uc`, comparing `read`: `UnbindableCondition`.
     Body {
@@ -532,6 +534,11 @@ impl<'m> Builder<'m> {
         chain: Chain<'_>,
         site: &Site,
     ) -> Pred {
+        if let QuantifierKind::Tally(tally) = &q.kind {
+            return self.tally(q, tally, binding, depth, site, |b, rows| {
+                b.quantified_along(rows, binding, depth, chain, site)
+            });
+        }
         let Chain {
             segment,
             keys,
@@ -541,7 +548,7 @@ impl<'m> Builder<'m> {
         let rows = &segment[1..];
         // The binder order: path order, or for a count the counted entity first.
         let order: Vec<EntityKey> = match q.kind {
-            QuantifierKind::Count { .. } => std::iter::once(q.related)
+            QuantifierKind::Count { .. } | QuantifierKind::Tally(_) => std::iter::once(q.related)
                 .chain(rows.iter().copied().filter(|ek| *ek != q.related))
                 .collect(),
             QuantifierKind::Has | QuantifierKind::None => rows.to_vec(),
@@ -558,7 +565,9 @@ impl<'m> Builder<'m> {
         let conds = self.cross_all(&q.conditions, &inner, site);
         let link = Pred::And(links);
         let body = match q.kind {
-            QuantifierKind::Has | QuantifierKind::Count { .. } => Pred::And(vec![link, conds]),
+            QuantifierKind::Has | QuantifierKind::Count { .. } | QuantifierKind::Tally(_) => {
+                Pred::And(vec![link, conds])
+            }
             QuantifierKind::None => implies(link, Pred::Not(Box::new(conds))),
         };
         let (outer, between) = order.split_first().expect("a path past its anchor");
@@ -566,12 +575,15 @@ impl<'m> Builder<'m> {
             let entity = self.ent_of[ek];
             let body = Box::new(body);
             match q.kind {
-                QuantifierKind::Has | QuantifierKind::Count { .. } => Pred::Exists { entity, body },
+                QuantifierKind::Has | QuantifierKind::Count { .. } | QuantifierKind::Tally(_) => {
+                    Pred::Exists { entity, body }
+                }
                 QuantifierKind::None => Pred::Forall { entity, body },
             }
         });
         let (entity, body) = (self.ent_of[outer], Box::new(body));
         match q.kind {
+            QuantifierKind::Tally(_) => unreachable!("a tally is built above"),
             QuantifierKind::Has => Pred::Exists { entity, body },
             QuantifierKind::None => Pred::Forall { entity, body },
             QuantifierKind::Count { bound, n } => Pred::Count {

@@ -2,15 +2,15 @@
 
 use super::display::{cross_display, cross_displays, entity_list, quantifier_display};
 use super::guards::{Chain, PathOwner};
-use super::{at_of, columns_cmp, forbidden_premises, implies, premise, Binding};
+use super::{at_of, cmp_op, columns_cmp, forbidden_premises, implies, premise, Binding};
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
+use crate::lifecycle::types::{arith, Addend, Arith, ArithOp, CmpOp, Premise, Total};
 use crate::lifecycle::types::{At, Domain, InvText, ModelRef, Pred, Site, Term, Value};
-use crate::lifecycle::types::{CmpOp, Premise};
 use crate::model::{
-    CountBound, CrossConstraintScope, EntityKey, FkId, PeerCmp, PeerColumn, QuantifierKind,
-    RelatedQuantifier,
+    CountBound, CrossConstraintScope, CrossEntityCondition, EntityKey, FkId, PeerCmp, PeerColumn,
+    QuantifierKind, RelatedQuantifier, TallyCmp, TallyThan,
 };
 
 impl Builder<'_> {
@@ -175,6 +175,11 @@ impl Builder<'_> {
         depth: u8,
         site: &Site,
     ) -> Pred {
+        if let QuantifierKind::Tally(tally) = &q.kind {
+            return self.tally(q, tally, binding, depth, site, |b, rows| {
+                b.quantified(rows, binding, depth, site)
+            });
+        }
         let mut inner: Binding = binding
             .iter()
             .filter(|(ek, _)| *ek != q.related)
@@ -204,6 +209,7 @@ impl Builder<'_> {
         };
         let entity = self.ent_of[&q.related];
         match q.kind {
+            QuantifierKind::Tally(_) => unreachable!("a tally is built above"),
             QuantifierKind::Has => Pred::Exists {
                 entity,
                 body: Box::new(Pred::And(vec![link, conds])),
@@ -219,6 +225,80 @@ impl Builder<'_> {
                 n,
             },
         }
+    }
+
+    /// The total of `q` compared as `tally` says. `rows` builds the count of the rows one side of
+    /// it reads, a `RelatedQuantifier` with that side's conditions alone, each row at
+    /// `At::Bound(depth)`: the rows a total reads are the ones a count would.
+    pub(super) fn tally(
+        &mut self,
+        q: &RelatedQuantifier,
+        tally: &TallyCmp,
+        binding: &Binding,
+        depth: u8,
+        site: &Site,
+        rows: impl Fn(&mut Self, &RelatedQuantifier) -> Pred,
+    ) -> Pred {
+        let mut addends = Vec::new();
+        for (i, side) in tally.sides().enumerate() {
+            let counted = RelatedQuantifier {
+                kind: QuantifierKind::Count {
+                    bound: CountBound::Exactly,
+                    n: 1,
+                },
+                conditions: q.conditions[side.conditions.clone()].to_vec(),
+                ..q.clone()
+            };
+            let Pred::Count { body, .. } = rows(self, &counted) else {
+                unreachable!("a count builds a count")
+            };
+            let amount = match &side.column {
+                None => None,
+                Some(column) => match self.added(q.related, column, At::Bound(depth), site) {
+                    Some(term) => Some(term),
+                    None => return Pred::True,
+                },
+            };
+            addends.push(Addend {
+                of: *body,
+                amount,
+                minus: i == 1,
+            });
+        }
+        let than = match &tally.than {
+            TallyThan::Rows(_) => Some(Term::Int(0)),
+            TallyThan::Int(n) => Some(Term::Int(*n)),
+            TallyThan::Column(c) => {
+                at_of(binding, c.entity).and_then(|at| self.added(c.entity, &c.column, at, site))
+            }
+        };
+        let Some(than) = than else {
+            return Pred::True;
+        };
+        Pred::Total(Box::new(Total {
+            entity: self.ent_of[&q.related],
+            addends,
+            op: cmp_op(tally.op),
+            than,
+        }))
+    }
+
+    /// A number column of a total. `None` with the reason reported: one without a var, or a
+    /// calculated one that reads a column with a null.
+    fn added(&mut self, ek: EntityKey, column: &str, at: At, site: &Site) -> Option<Term> {
+        let (term, domain) = self.read_slot(ek, column, at, site)?;
+        if domain.is_numeric() && !domain.has_null() {
+            return Some(term);
+        }
+        self.diag(
+            vec![ek],
+            StateDiag::UnsupportedComparison {
+                comparison: format!("a total of {}.{column}", self.model.entities[ek].id),
+                reason: "it can be null, and a total adds up numbers".to_string(),
+                site: site.clone(),
+            },
+        );
+        None
     }
 
     /// `.same(col, ..)`, `.below(col)` and `.above(col)` of `q`: the counted row at `other` is not
@@ -292,7 +372,7 @@ impl Builder<'_> {
                 cross_display(model, &c.guards),
             )];
             // `none` says something only of rows of the related entity; `has` asks for one.
-            if matches!(q.kind, QuantifierKind::None) {
+            if matches!(q.kind, QuantifierKind::None | QuantifierKind::Tally(_)) {
                 let related = Pred::Exists {
                     entity: self.ent_of[&q.related],
                     body: Box::new(Pred::True),
@@ -305,18 +385,28 @@ impl Builder<'_> {
                 let rule = format!("Quantifier_{}_{i}", model.entities[c.anchor].id);
                 self.count_above_bound((&rule, false), q.related, bound, n, &site);
             }
-            let kind = match q.kind {
-                QuantifierKind::Count { n, .. } => format!("{} {n}", q.kind.method()),
-                kind => kind.method().to_string(),
-            };
-            let mut constraint = format!(
-                "{} when ({}) {} {}",
+            let when = format!(
+                "{} when ({})",
                 model.entities[c.anchor].id,
-                cross_display(model, &c.guards),
-                kind,
-                model.entities[q.related].id,
+                cross_display(model, &c.guards)
             );
-            if !q.conditions.is_empty() {
+            let related = &model.entities[q.related].id;
+            let mut constraint = match &q.kind {
+                QuantifierKind::Tally(tally) => {
+                    let show =
+                        |c: &CrossEntityCondition| cross_display(model, std::slice::from_ref(c));
+                    let total = crate::rules::tally_display(model, q, tally, show);
+                    match c.guards.is_empty() {
+                        true => total,
+                        false => format!("{when} {total}"),
+                    }
+                }
+                QuantifierKind::Count { n, .. } => {
+                    format!("{when} {} {n} {related}", q.kind.method())
+                }
+                kind => format!("{when} {} {related}", kind.method()),
+            };
+            if !q.conditions.is_empty() && !matches!(q.kind, QuantifierKind::Tally(_)) {
                 constraint.push_str(&format!(" where ({})", cross_display(model, &q.conditions)));
             }
             let inner = match &c.along {
@@ -335,6 +425,9 @@ impl Builder<'_> {
                 }
                 CrossConstraintScope::GlobalProduct => self.quantified(q, &anchor, 1, &site),
             };
+            if let (QuantifierKind::Tally(tally), Pred::Total(total)) = (&q.kind, &inner) {
+                premises.extend(self.limit_premise(q, tally, total, &guards));
+            }
             let text = InvText::Quantifier {
                 anchor: model.entities[c.anchor].id.clone(),
                 related: model.entities[q.related].id.clone(),
@@ -397,6 +490,51 @@ impl Builder<'_> {
             },
             Err(_) => Pred::Not(Box::new(Pred::True)),
         };
+        Some(Premise { pred, text })
+    }
+
+    /// The premise of a limit on a total: some state the rule applies in has a total at the limit.
+    /// Where none has, the rows or the numbers of the run are too few to pass it. `None` for `==`
+    /// and `!=`, which are no limit.
+    fn limit_premise(
+        &self,
+        q: &RelatedQuantifier,
+        tally: &TallyCmp,
+        total: &Total,
+        guards: &Pred,
+    ) -> Option<Premise> {
+        let beside = |op| match &total.than {
+            Term::Int(n) => Term::Int(arith(op, *n, 1)),
+            than => Term::Arith(Box::new(Arith {
+                column: String::new(),
+                lhs: than.clone(),
+                op,
+                rhs: Term::Int(1),
+            })),
+        };
+        let (op, than) = match total.op {
+            CmpOp::Le => (CmpOp::Ge, total.than.clone()),
+            CmpOp::Lt => (CmpOp::Ge, beside(ArithOp::Sub)),
+            CmpOp::Ge => (CmpOp::Le, total.than.clone()),
+            CmpOp::Gt => (CmpOp::Le, beside(ArithOp::Add)),
+            CmpOp::Eq | CmpOp::Ne => return None,
+        };
+        let model = self.model;
+        let show = |c: &CrossEntityCondition| cross_display(model, std::slice::from_ref(c));
+        let id = &model.entities[q.related].id;
+        let slots = self.ts.slots(total.entity);
+        let text = format!(
+            "{} at its limit ({id} has {slots} slot{}; --instances {id}={} gives it more)",
+            crate::rules::tally_display(model, q, tally, show),
+            if slots == 1 { "" } else { "s" },
+            slots + 1
+        );
+        let at_limit = Pred::Total(Box::new(Total {
+            op,
+            than,
+            ..total.clone()
+        }));
+        let pred = Pred::And(vec![guards.clone(), at_limit]);
         Some(Premise { pred, text })
     }
 

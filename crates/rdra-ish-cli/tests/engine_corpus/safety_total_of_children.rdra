@@ -1,0 +1,23 @@
+// trap: a total is added up over the rows one key links, each once, and a row taken away takes its amount with it.
+// expect Quantifier_Order_0: native=ok tlc=ok z3=out_of_scope bfs=ok,ok,ok
+// expect Quantifier_Order_1: native=counterexample tlc=counterexample z3=refuted
+// expect Quantifier_Order_2: native=counterexample tlc=counterexample z3=refuted
+entity Order "Order" { id: Int @pk  total: Int @default(0) @range(0..3) }
+entity Line "Line" { id: Int @pk  amount: Int @range(0..2)  kept: Bool @default(false) }
+relate(Line, Order, N:1)
+usecase Start "start"
+usecase AddLine "add"
+usecase Keep "keep"
+usecase RemoveLine "remove"
+creates(Start, Order)
+creates(AddLine, Line)
+chooses(AddLine, Line.amount)
+updates(AddLine, Order)
+sets(AddLine, Order.total == Order.total + Line.amount)
+sets(Keep, Line.kept == true)
+deletes(RemoveLine, Line)
+updates(RemoveLine, Order)
+sets(RemoveLine, Order.total == Order.total - Line.amount)
+required(Order, total == sum(Line.amount))
+required(Order, total == sum(Line.amount, kept == true))
+required(Order, total <= count(Line))

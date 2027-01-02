@@ -909,6 +909,7 @@ fn exec_body(
                 format!("({} {op} {n})", quant())
             }
             Pred::Forall { .. } | Pred::Exists { .. } => quant(),
+            Pred::Total(_) => return Err("a sum of rows is not covered".to_string()),
         })
     }
     // One loop per quantifier, in the order the spec met them.

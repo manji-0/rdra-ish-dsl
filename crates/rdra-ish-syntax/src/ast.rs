@@ -419,6 +419,31 @@ pub enum Operand {
     Values(Vec<std::string::String>),
     /// `days(14)`: a length of time. The parser builds it only as the amount of an [`Offset`].
     Duration(DurationLit),
+    /// `sum(Line.amount, ..)` or `count(Line, ..)`. The parser reports it anywhere but in a
+    /// comparison of `required`, `holds`, or the `.then` of an `invariant`.
+    Tally(Box<TallyCall>),
+}
+
+/// `sum(Line.amount, Line.side == debit)`: a column of the linked rows that meet the conditions,
+/// added up. `count(Line, Line.side == debit)`: those rows, counted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TallyCall {
+    pub entity: QRef,
+    /// The column a `sum` adds up; `None` for a `count`.
+    pub column: Option<std::string::String>,
+    /// Comparisons with no tally in them.
+    pub conditions: Vec<Comparison>,
+    pub span: Span,
+}
+
+impl TallyCall {
+    /// The word it is written with.
+    pub fn word(&self) -> &'static str {
+        match self.column {
+            Some(_) => "sum",
+            None => "count",
+        }
+    }
 }
 
 /// `days(14)`, `hours(4)`, `minutes(10)`.
