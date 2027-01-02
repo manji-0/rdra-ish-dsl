@@ -826,7 +826,8 @@ jobs:
       - name: The adversarial corpus, each fast path held to its twin
         if: matrix.part == 'twins'
         run: PATH="$PWD/scripts/tlc-memo:$PATH" RDRA_TLC_MEMO="$RUNNER_TEMP/tlc-memo" RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus
-        timeout-minutes: 20
+        # The daily run asks TLC for every answer anew: 18 minutes before the `.each` cases.
+        timeout-minutes: 30
       - id: memo
         name: Drop the answers no run asked for
         if: matrix.part == 'twins' && github.event_name != 'pull_request'
