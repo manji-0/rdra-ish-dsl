@@ -665,8 +665,10 @@ fn sqlx_passes_as_written(dialect: &str) {
         for d in ["model", ".git", "src/svc", "src/bin", "tests"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
+        // Not `fs::copy`, which keeps the file's old time on macOS: cargo then takes a file that
+        // replaces a generated one for unchanged, and builds on the generated one.
         let copy = |from: PathBuf, to: &str| {
-            std::fs::copy(from, dir.join(to)).unwrap();
+            std::fs::write(dir.join(to), std::fs::read(from).unwrap()).unwrap();
         };
         copy(sqlx.join(dialect).join("Cargo.toml"), "Cargo.toml");
         copy(sqlx.join(dialect).join("Cargo.lock"), "Cargo.lock");
