@@ -50,11 +50,13 @@ fn each_line_writes_the_row_of_its_role() {
     let side = |is: &str, role: &str| {
         format!("forbidden(Transfer, Account, Transfer.status == posted, Account.side != {is}).along(Transfer, Account).role({role})\n")
     };
-    assert_eq!(with(&side("payer", "debit")), names(&[]));
-    assert_eq!(with(&side("payee", "credit")), names(&[]));
-    let swapped = names(&["MultiForbidden_Transfer_0"]);
-    assert_eq!(with(&side("payer", "credit")), swapped);
-    assert_eq!(with(&side("payee", "debit")), swapped);
+    let own = side("payer", "debit") + &side("payee", "credit");
+    assert_eq!(with(&own), names(&[]));
+    let swapped = side("payer", "credit") + &side("payee", "debit");
+    assert_eq!(
+        with(&swapped),
+        names(&["MultiForbidden_Transfer_0", "MultiForbidden_Transfer_1"])
+    );
 }
 
 #[test]
