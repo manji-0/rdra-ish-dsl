@@ -23,6 +23,9 @@
 //! - a comparison with arithmetic in it (`Term::Arith`) becomes `calc` of the slots, rows and
 //!   clock its two sides read: Lean takes its value to be some function of what they hold,
 //!   so the numbers and the operators, which no proof reads, are not in the certificate;
+//! - a total (`Pred::Total`) becomes `total` of its one or two addends' conditions (the second `ff` when
+//!   it has one), the slots its amounts read, and those of the term it is compared with. Lean takes
+//!   what a row is worth, and the comparison, to be some functions of these;
 //! - an optional owner holds `null` as value 0 and slot `k` as `k + 1` (`Domain::Instance`):
 //!   its base, a literal compared with it, a literal written to it and a value chosen for it
 //!   become `null` or `k`; any other literal and an `Int` stay as they are;
@@ -142,12 +145,16 @@ impl Dump<'_> {
 
     /// A comparison with arithmetic among `terms`, as the terms its value is a function of.
     fn calc(&mut self, terms: &[&Term], params: &[Param], ctx: &[EntId]) -> Json {
-        let read: Vec<Json> = (terms.iter())
+        json!(["calc", self.leaves(terms, params, ctx)])
+    }
+
+    /// The slots, rows and clock that `terms` read.
+    fn leaves(&mut self, terms: &[&Term], params: &[Param], ctx: &[EntId]) -> Vec<Json> {
+        (terms.iter())
             .flat_map(|t| t.leaves())
             .filter(|t| !matches!(t, Term::Int(_) | Term::Lit(_)))
             .map(|t| self.term(t, None, params, ctx))
-            .collect();
-        json!(["calc", read])
+            .collect()
     }
 
     /// A predicate under the quantifiers `ctx`, outermost first.
@@ -187,10 +194,23 @@ impl Dump<'_> {
                 let parts = ps.iter().map(|q| self.pred(q, params, ctx)).collect();
                 nest("or", json!(["ff"]), parts)
             }
-            Pred::Total(_) => {
-                self.outside
-                    .push("a sum or a count compared with a column".to_string());
-                json!(["tt"])
+            Pred::Total(total) => {
+                let than = self.leaves(&[&total.than], params, ctx);
+                ctx.push(total.entity);
+                let mut of: Vec<Json> = (total.addends.iter())
+                    .map(|a| self.pred(&a.of, params, ctx))
+                    .collect();
+                let amounts: Vec<&Term> = (total.addends.iter())
+                    .filter_map(|a| a.amount.as_ref())
+                    .collect();
+                let amounts = self.leaves(&amounts, params, ctx);
+                ctx.pop();
+                if of.len() > 2 {
+                    self.outside
+                        .push(format!("a total of {} addends", of.len()));
+                }
+                of.resize(2, json!(["ff"]));
+                json!(["total", total.entity.index(), of[0], of[1], amounts, than])
             }
             Pred::Forall { entity, body }
             | Pred::Exists { entity, body }

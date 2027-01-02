@@ -344,6 +344,22 @@ theorem eval_congr {s t s' t' : St E C O} (b : Nat → Nat) :
   | .count e p op m, env, hs, ht => by
     have hp := fun k => eval_congr b p (k :: env) hs.tail ht.tail
     simp only [eval, isPresent, hs.ex List.mem_cons_self, hp]
+  | .total e p q w xs f ys, env, hs, ht => by
+    have hp := fun k => eval_congr b p (k :: env) hs.tail.left ht.tail.left
+    have hq := fun k => eval_congr b q (k :: env) hs.tail.right.left ht.tail.right.left
+    have hxs := hs.tail.right.right.left
+    have hxt := ht.tail.right.right.left
+    have hys := hs.tail.right.right.right
+    have hyt := ht.tail.right.right.right
+    have hx : ∀ k, xs.map (tval s t b (k :: env)) = xs.map (tval s' t' b (k :: env)) :=
+      fun k => List.map_congr_left fun x hx =>
+      tval_congr b (k :: env) x (fun v hv => hxs v (List.mem_flatMap.2 ⟨x, hx, hv⟩))
+        (fun v hv => hxt v (List.mem_flatMap.2 ⟨x, hx, hv⟩))
+    have hy : ys.map (tval s t b env) = ys.map (tval s' t' b env) :=
+      List.map_congr_left fun y hy =>
+      tval_congr b env y (fun v hv => hys v (List.mem_flatMap.2 ⟨y, hy, hv⟩))
+        (fun v hv => hyt v (List.mem_flatMap.2 ⟨y, hy, hv⟩))
+    simp only [eval, isPresent, hs.ex List.mem_cons_self, hp, hq, hx, hy]
 
 /-- **A predicate that reads no successor does not depend on it.** -/
 theorem eval_succ {s t t' : St E C O} {b : Nat → Nat} :
@@ -380,6 +396,17 @@ theorem eval_succ {s t t' : St E C O} {b : Nat → Nat} :
   | .count e p op m, env, h => by
     have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h
     simp only [eval, hp]
+  | .total e p q w xs f ys, env, h => by
+    simp only [predNext, Bool.or_eq_false_iff, List.any_eq_false] at h
+    have hp := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) p (k :: env) h.1
+    have hq := fun k => eval_succ (s := s) (t := t) (t' := t') (b := b) q (k :: env) h.2.1
+    have hx : ∀ k, xs.map (tval s t b (k :: env)) = xs.map (tval s t' b (k :: env)) :=
+      fun k => List.map_congr_left fun x hx =>
+      tval_succ (s := s) (t := t) (t' := t') (b := b) (k :: env) x (by simpa using h.2.2.1 x hx)
+    have hy : ys.map (tval s t b env) = ys.map (tval s t' b env) :=
+      List.map_congr_left fun y hy =>
+      tval_succ (s := s) (t := t) (t' := t') (b := b) env y (by simpa using h.2.2.2 y hy)
+    simp only [eval, hp, hq, hx, hy]
 
 /-- The rows that add to a row depend only on their existence and what the match reads. -/
 theorem eachRows_congr {s s' : St E C O} (sl : Nat → Nat) {e : E} {m : Pred E C O}

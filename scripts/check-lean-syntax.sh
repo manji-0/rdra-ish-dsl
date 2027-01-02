@@ -77,6 +77,9 @@ def walk(p, ctx, comparison="cmp"):
         yield from walk(p[2], ctx, comparison)
     elif tag in ("all", "any", "count"):
         yield from walk(p[2], [p[1]] + ctx, comparison)
+    elif tag == "total":
+        yield from walk(p[2], [p[1]] + ctx, comparison)
+        yield from walk(p[3], [p[1]] + ctx, comparison)
 
 
 def plant_guard_wf(c):
@@ -113,6 +116,22 @@ def plant_calc_wf(c):
                 if t[0] == "col":
                     t[2] = ["p", len(c["params"][a])]
                     return "WF.guards"
+
+
+def plant_total_wf(c):
+    """WF.guards: the amount of a total read from a column of another entity than its rows."""
+    def totals(p):
+        if p[0] == "total":
+            yield p
+        for q in p[1:]:
+            if isinstance(q, list) and q and isinstance(q[0], str):
+                yield from totals(q)
+    for _, _, g in preds(c):
+        for p in totals(g):
+            other = next((x for x, e in enumerate(c["cent"]) if e != p[1]), None)
+            if p[4] and other is not None:
+                p[4][0][1] = other
+                return "WF.guards"
 
 
 def plant_effect_wf(c):
@@ -186,7 +205,7 @@ def plant_outside(c):
     return "syntax"
 
 
-plants = [plant_guard_wf, plant_bound_order, plant_calc_wf, plant_effect_wf,
+plants = [plant_guard_wf, plant_bound_order, plant_calc_wf, plant_total_wf, plant_effect_wf,
           plant_new_create, plant_earlier_mark, plant_each_wf, plant_each_next, plant_range,
           plant_outside]
 for n, plant in enumerate(plants):

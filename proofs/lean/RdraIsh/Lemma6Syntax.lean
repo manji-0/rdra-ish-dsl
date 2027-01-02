@@ -74,6 +74,7 @@ def predPs : Pred E C O → List Nat
   | .all _ p => predPs p
   | .any _ p => predPs p
   | .count _ p _ _ => predPs p
+  | .total _ p q _ xs _ ys => predPs p ++ (predPs q ++ (xs.flatMap termPs ++ ys.flatMap termPs))
   | .tt => []
   | .ff => []
 
@@ -142,6 +143,18 @@ theorem eval_bind {s t : St E C O} {b b' : Nat → Nat} :
   | .count e p op m, env, h => by
     have hp := fun k => eval_bind (s := s) (t := t) p (k :: env) h
     simp only [eval, hp]
+  | .total e p q w xs f ys, env, h => by
+    simp only [predPs, List.mem_append, List.mem_flatMap] at h
+    have hp := fun k => eval_bind (s := s) (t := t) p (k :: env) fun v hv => h v (.inl hv)
+    have hq := fun k => eval_bind (s := s) (t := t) q (k :: env) fun v hv => h v (.inr (.inl hv))
+    have hx : ∀ k, xs.map (tval s t b (k :: env)) = xs.map (tval s t b' (k :: env)) :=
+      fun k => List.map_congr_left fun x hx =>
+      tval_bind (s := s) (t := t) (k :: env) x
+        fun v hv => h v (.inr (.inr (.inl ⟨x, hx, hv⟩)))
+    have hy : ys.map (tval s t b env) = ys.map (tval s t b' env) :=
+      List.map_congr_left fun y hy =>
+      tval_bind (s := s) (t := t) env y fun v hv => h v (.inr (.inr (.inr ⟨y, hy, hv⟩)))
+    simp only [eval, hp, hq, hx, hy]
 
 /-- The rows that add to a row depend on the binding only at the parameters the match names. -/
 theorem eachRows_bind {s : St E C O} {sl sl' : Nat → Nat} {e : E} {m : Pred E C O} {k : Nat}

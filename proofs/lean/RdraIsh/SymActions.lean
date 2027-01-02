@@ -82,7 +82,11 @@ inductive Op where
 
 /-- A predicate (`Pred`), with binary `And` and `Or`. `calc f xs` is a comparison with
 arithmetic in it (`Term::Arith`): some function `f` of what the arithmetic's operands `xs`,
-and any other term compared, hold. No proof says which function. -/
+and any other term compared, hold. No proof says which function.
+
+`total e p q w xs f ys` is a total (`Pred::Total`): each present row of `e` is worth `w` of whether `p`
+and `q` hold of it and of what `xs` hold there, and `f` compares the sum with what `ys` hold. The
+one or two addends of the code are `p` and `q`. No proof says which functions `w` and `f` are. -/
 inductive Pred (E C O : Type) where
   | tt
   | ff
@@ -95,6 +99,8 @@ inductive Pred (E C O : Type) where
   | all (e : E) (p : Pred E C O)
   | any (e : E) (p : Pred E C O)
   | count (e : E) (p : Pred E C O) (op : Op) (m : Nat)
+  | total (e : E) (p q : Pred E C O) (w : Bool → Bool → List (Option Nat) → Int)
+      (xs : List (Term E C O)) (f : Int → List (Option Nat) → Bool) (ys : List (Term E C O))
 
 /-- An effect (`Effect`), on the row of parameter `p`. `copyCol c p q` writes a data column
 from the slot of `q` and `setOwnLit` an owner from a literal.
@@ -149,6 +155,8 @@ def predRd : Pred E C O → List (Var E C O)
   | .all e p => .ex e :: predRd p
   | .any e p => .ex e :: predRd p
   | .count e p _ _ => .ex e :: predRd p
+  | .total e p q _ xs _ ys =>
+    .ex e :: (predRd p ++ (predRd q ++ (xs.flatMap termRd ++ ys.flatMap termRd)))
   | .tt => []
   | .ff => []
 
@@ -175,6 +183,7 @@ def predNext : Pred E C O → Bool
   | .all _ p => predNext p
   | .any _ p => predNext p
   | .count _ p _ _ => predNext p
+  | .total _ p q _ xs _ ys => predNext p || (predNext q || (xs.any termNext || ys.any termNext))
   | .tt => false
   | .ff => false
 
@@ -304,6 +313,9 @@ def eval (s t : St E C O) (b : Nat → Nat) : List Nat → Pred E C O → Bool
       (fun k => isPresent s e k && eval s t b (k :: env) p)
   | env, .count e p op m => op.ev (some ((List.range (S.n (S.cls e))).countP
       (fun k => isPresent s e k && eval s t b (k :: env) p))) (some m)
+  | env, .total e p q w xs f ys => f ((List.range (S.n (S.cls e))).map fun k =>
+      bif isPresent s e k then w (eval s t b (k :: env) p) (eval s t b (k :: env) q)
+        (xs.map (tval s t b (k :: env))) else 0).sum (ys.map (tval s t b env))
 
 /-- The rows of `e` that add to the row `k` under the match `m`. -/
 def eachRows (s : St E C O) (sl : Nat → Nat) (e : E) (m : Pred E C O) (k : Nat) : List Nat :=
@@ -418,6 +430,8 @@ def pwf (ps : List (Param E)) : List E → Pred E C O → Prop
   | ctx, .all e p => pwf ps (e :: ctx) p
   | ctx, .any e p => pwf ps (e :: ctx) p
   | ctx, .count e p _ _ => pwf ps (e :: ctx) p
+  | ctx, .total e p q _ xs _ ys => pwf ps (e :: ctx) p ∧ pwf ps (e :: ctx) q ∧
+      (∀ x ∈ xs, S.twf ps (e :: ctx) x) ∧ ∀ y ∈ ys, S.twf ps ctx y
   | _, .tt => True
   | _, .ff => True
 

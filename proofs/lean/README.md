@@ -708,6 +708,9 @@ restricted as `restrict_to` restricts it:
    - a comparison with arithmetic in it (`Term::Arith`) becomes `calc` of the slots, rows and
      clock its sides read. Its value in `SymActions.lean` is some function of what they hold,
      which the certificate does not name and no proof reads;
+   - a total (`Pred::Total`) becomes `total` of the conditions of its one or two addends, the slots its
+     amounts read, and those of the term it is compared with. What a row is worth and the comparison are some
+     functions of these, which the certificate does not name;
    - an optional owner holds `null` as value 0 and slot `k` as `k + 1`: its base, a literal
      compared with it, a literal written to it and a value chosen for it become `null` or
      `k`;
@@ -723,17 +726,17 @@ restricted as `restrict_to` restricts it:
    (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`,
    a Boolean function over numbers (`RdraIsh/SyntaxCert.lean`), on each certificate. It fails
    unless it accepts all of them.
-3. Ten faults are planted in copies of the dump: a guard's column moved to another
+3. Eleven faults are planted in copies of the dump: a guard's column moved to another
    entity's, an outer quantifier's slot read at the innermost one (the reading of `At::Bound`
    in the wrong order), a column that arithmetic reads moved to a param the action does not
-   have, an effect's column moved to another entity's, a `New` param's create
+   have, the amount of a total read from another entity than its rows, an effect's column moved to another entity's, a `New` param's create
    dropped, a run mark compared with its base, an `each`'s amount read from another entity, a guard on the
    successor of a column an `each` writes, a param's entity out of range, and an
    `outside` entry. Each must be rejected, and the rejection must name its clause
    (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Built.each_next`, `well-formed`,
    `syntax`).
 
-The walk builds 3,348 systems and cones of 161 models: the samples, the domain samples, and the
+The walk builds 3,538 systems and cones of 169 models: the samples, the domain samples, and the
 engine corpus cases that build one, each at two bounds with its cones. Some guards read the
 slot of a quantifier other than the innermost, where the two counting orders differ, and the
 plant that flips one is rejected.

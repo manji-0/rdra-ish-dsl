@@ -98,6 +98,8 @@ def predCells (sl : Nat → Nat) : Pred E C O → Cell E C O → Prop
   | .all e p, c => (∃ k, c = .ex e k) ∨ predCells sl p c
   | .any e p, c => (∃ k, c = .ex e k) ∨ predCells sl p c
   | .count e p _ _, c => (∃ k, c = .ex e k) ∨ predCells sl p c
+  | .total e p q _ xs _ ys, c => (∃ k, c = .ex e k) ∨ predCells sl p c ∨ predCells sl q c ∨
+      (∃ x ∈ xs, termCells sl x c) ∨ ∃ y ∈ ys, termCells sl y c
   | .tt, _ => False
   | .ff, _ => False
 
@@ -190,6 +192,21 @@ theorem Pred.eval_agree (S : Sys K E C O A) (sl : Nat → Nat) :
       (hs.mono fun _ h => Or.inr h) (ht.mono fun _ h => Or.inr h)
     have he : ∀ k, s.ex e k = s'.ex e k := fun k => hs.ex (Or.inl ⟨k, rfl⟩)
     simp only [Sys.eval, isPresent, he, hp]
+  | .total e p q w xs f ys, env, hs, ht => by
+    have hp := fun k => Pred.eval_agree S sl p (k :: env)
+      (hs.mono fun _ h => .inr (.inl h)) (ht.mono fun _ h => .inr (.inl h))
+    have hq := fun k => Pred.eval_agree S sl q (k :: env)
+      (hs.mono fun _ h => .inr (.inr (.inl h))) (ht.mono fun _ h => .inr (.inr (.inl h)))
+    have hx : ∀ k, xs.map (tval s t sl (k :: env)) = xs.map (tval s' t' sl (k :: env)) :=
+      fun k => List.map_congr_left fun x hx => tval_agree sl (k :: env) x
+      (hs.mono fun _ h => .inr (.inr (.inr (.inl ⟨x, hx, h⟩))))
+      (ht.mono fun _ h => .inr (.inr (.inr (.inl ⟨x, hx, h⟩))))
+    have hy : ys.map (tval s t sl env) = ys.map (tval s' t' sl env) :=
+      List.map_congr_left fun y hy => tval_agree sl env y
+      (hs.mono fun _ h => .inr (.inr (.inr (.inr ⟨y, hy, h⟩))))
+      (ht.mono fun _ h => .inr (.inr (.inr (.inr ⟨y, hy, h⟩))))
+    have he : ∀ k, s.ex e k = s'.ex e k := fun k => hs.ex (Or.inl ⟨k, rfl⟩)
+    simp only [Sys.eval, isPresent, he, hp, hq, hx, hy]
 
 end Agree
 
@@ -214,6 +231,17 @@ theorem predCells_rd {sl : Nat → Nat} {c : C} {k : Nat} : ∀ φ : Pred E C O,
   | and p q ihp ihq | or p q ihp ihq => exact fun h => List.mem_append.2 (h.imp ihp ihq)
   | all e p ih | any e p ih | count e p op m ih =>
     exact fun h => List.mem_cons_of_mem _ (h.elim (fun ⟨_, h⟩ => nomatch h) ih)
+  | total e p q w xs f ys ihp ihq =>
+    intro h
+    refine List.mem_cons_of_mem _ ?_
+    rcases h with ⟨_, h⟩ | h | h | ⟨x, hx, h⟩ | ⟨y, hy, h⟩
+    · exact nomatch h
+    · exact List.mem_append_left _ (ihp h)
+    · exact List.mem_append_right _ (List.mem_append_left _ (ihq h))
+    · exact List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _
+        (List.mem_flatMap.2 ⟨x, hx, ht x h⟩)))
+    · exact List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _
+        (List.mem_flatMap.2 ⟨y, hy, ht y h⟩)))
 
 /-! ## One step at one binding -/
 

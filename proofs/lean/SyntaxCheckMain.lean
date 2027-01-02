@@ -11,7 +11,7 @@ The encoding: a reference is `["p", p]`, `["n", p]` or `["b", i]`; a term `["col
 `["own", o, ref]`, `["index", e, ref]`, `["lit", v]`, `["null"]` or `["now"]`; an operator
 `"eq"`, `"ne"`, `"lt"` or `"le"`; a predicate `["tt"]`, `["ff"]`, `["cmp", x, op, y]`,
 `["in", x, [y, …]]`, `["not", p]`, `["and", p, q]`, `["or", p, q]`, `["all", e, p]`,
-`["any", e, p]` or `["count", e, p, op, m]`; an effect `["create", p]`, `["delete", p]`,
+`["any", e, p]`, `["count", e, p, op, m]` or `["total", e, p, q, [x, …], [y, …]]`; an effect `["create", p]`, `["delete", p]`,
 `["setCol", c, p, v]`, `["copyCol", c, p, q]`, `["setOwn", o, p, q]`,
 `["setOwnLit", o, p, v or null]`, `["chooseCol", c, p, [v, …]]`,
 `["chooseOwn", o, p, [v or null, …]]`, `["trans", c, p, [[from, to], …]]`, `["each", c, e, p, amt]` or `["tick"]`; a
@@ -69,6 +69,9 @@ partial def parsePred (j : Json) : Except String RPred := do
   | "any", [e, p] => return .any (← e.getNat?) (← parsePred p)
   | "count", [e, p, op, m] =>
     return .count (← e.getNat?) (← parsePred p) (← parseOp op) (← m.getNat?)
+  | "total", [e, p, q, xs, ys] =>
+    return .total (← e.getNat?) (← parsePred p) (← parsePred q)
+      (← (← arr xs).mapM parseTerm) (← (← arr ys).mapM parseTerm)
   | _, _ => throw s!"a predicate {j}"
 
 def optNat (j : Json) : Except String (Option Nat) :=

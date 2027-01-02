@@ -51,8 +51,8 @@ inductive ROp where
   | le
   deriving DecidableEq
 
-/-- `Pred`, over numbers. `calc` names what the comparison reads and not its function: the
-check needs none of it. -/
+/-- `Pred`, over numbers. `calc` and `total` name what the comparison reads and not its functions: the
+check needs none of them. -/
 inductive RPred where
   | tt
   | ff
@@ -65,6 +65,7 @@ inductive RPred where
   | all (e : Nat) (p : RPred)
   | any (e : Nat) (p : RPred)
   | count (e : Nat) (p : RPred) (op : ROp) (m : Nat)
+  | total (e : Nat) (p q : RPred) (xs ys : List RTerm)
   deriving DecidableEq
 
 /-- `Eff`, over numbers. `each` leaves out how the new value follows from the old one and the
@@ -165,6 +166,8 @@ def pwf (ps : List (Nat × RRole)) : List Nat → RPred → Bool
   | ctx, .all e p => pwf ps (e :: ctx) p
   | ctx, .any e p => pwf ps (e :: ctx) p
   | ctx, .count e p _ _ => pwf ps (e :: ctx) p
+  | ctx, .total e p q xs ys => pwf ps (e :: ctx) p && (pwf ps (e :: ctx) q &&
+      (xs.all (d.twf ps (e :: ctx)) && ys.all (d.twf ps ctx)))
   | _, .tt => true
   | _, .ff => true
 
@@ -237,6 +240,7 @@ def predNext : RPred → Bool
   | .all _ p => predNext p
   | .any _ p => predNext p
   | .count _ p _ _ => predNext p
+  | .total _ p q xs ys => predNext p || (predNext q || (xs.any termNext || ys.any termNext))
   | .tt => false
   | .ff => false
 
@@ -256,6 +260,8 @@ def predCol (c : Nat) : RPred → Bool
   | .all _ p => predCol c p
   | .any _ p => predCol c p
   | .count _ p _ _ => predCol c p
+  | .total _ p q xs ys =>
+    predCol c p || (predCol c q || (xs.any (termCol c) || ys.any (termCol c)))
   | .tt => false
   | .ff => false
 

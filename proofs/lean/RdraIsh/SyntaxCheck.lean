@@ -59,6 +59,8 @@ def Pred.raw (fE : E → Nat) (fC : C → Nat) (fO : O → Nat) : Pred E C O →
   | .all e p => .all (fE e) (Pred.raw fE fC fO p)
   | .any e p => .any (fE e) (Pred.raw fE fC fO p)
   | .count e p op m => .count (fE e) (Pred.raw fE fC fO p) op.raw m
+  | .total e p q _ xs _ ys => .total (fE e) (Pred.raw fE fC fO p) (Pred.raw fE fC fO q)
+      (xs.map (Term.raw fE fC fO)) (ys.map (Term.raw fE fC fO))
 
 def Eff.raw (fE : E → Nat) (fC : C → Nat) (fO : O → Nat) : Eff E C O → REff
   | .create p => .create p
@@ -195,6 +197,13 @@ theorem pwf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) :
   | ctx, .count e p _ _, h => by
     simp only [Pred.raw, Data.pwf] at h
     exact F.pwf_of ps (e :: ctx) p h
+  | ctx, .total e p q _ xs _ ys, h => by
+    simp only [Pred.raw, Data.pwf, Bool.and_eq_true] at h
+    exact ⟨F.pwf_of ps (e :: ctx) p h.1, F.pwf_of ps (e :: ctx) q h.2.1,
+      fun x hx => F.twf_of ps (e :: ctx) x
+        (List.all_eq_true.1 h.2.2.1 _ (List.mem_map.2 ⟨x, hx, rfl⟩)),
+      fun y hy => F.twf_of ps ctx y
+        (List.all_eq_true.1 h.2.2.2 _ (List.mem_map.2 ⟨y, hy, rfl⟩))⟩
 
 theorem ewf_of (F : Fits d S fK fE fC fO fA) (ps : List (Param E)) (x : Eff E C O)
     (h : d.ewf (ps.map (paramRaw fE)) (x.raw fE fC fO) = true) : S.ewf ps x := by
@@ -272,6 +281,12 @@ theorem predNext_raw : ∀ φ : Pred E C O, Data.predNext (φ.raw fE fC fO) = pr
   | .all _ p => predNext_raw p
   | .any _ p => predNext_raw p
   | .count _ p _ _ => predNext_raw p
+  | .total _ p q _ xs _ ys => by
+    have hs : ∀ zs : List (Term E C O),
+        (zs.map (Term.raw fE fC fO)).any Data.termNext = zs.any termNext := fun zs => by
+      rw [List.any_map]
+      exact any_congr_mem fun z _ => termNext_raw z
+    simp only [Pred.raw, Data.predNext, predNext, predNext_raw p, predNext_raw q, hs]
 
 theorem termCol_raw {c : C} {x : Term E C O} (h : Var.col c ∈ termRd x) :
     Data.termCol (fC c) (x.raw fE fC fO) = true := by
@@ -305,6 +320,16 @@ theorem predCol_raw {c : C} : ∀ φ : Pred E C O, Var.col c ∈ predRd φ →
   | .all _ p, h => predCol_raw p (by simpa [predRd] using h)
   | .any _ p, h => predCol_raw p (by simpa [predRd] using h)
   | .count _ p _ _, h => predCol_raw p (by simpa [predRd] using h)
+  | .total _ p q _ xs _ ys, h => by
+    have hs : ∀ zs : List (Term E C O), Var.col c ∈ zs.flatMap termRd →
+        (zs.map (Term.raw fE fC fO)).any (Data.termCol (fC c)) = true := fun zs h => by
+      obtain ⟨z, hz, h⟩ := List.mem_flatMap.1 h
+      exact List.any_eq_true.2 ⟨_, List.mem_map.2 ⟨z, hz, rfl⟩, termCol_raw h⟩
+    have h : Var.col c ∈ predRd p ++ (predRd q ++ (xs.flatMap termRd ++ ys.flatMap termRd)) := by
+      simpa [predRd] using h
+    simp only [Pred.raw, Data.predCol, Bool.or_eq_true]
+    exact (List.mem_append.1 h).imp (predCol_raw p) fun h =>
+      (List.mem_append.1 h).imp (predCol_raw q) fun h => (List.mem_append.1 h).imp (hs xs) (hs ys)
 
 theorem built_of (F : Fits d S fK fE fC fO fA) (hn : d.checkNewCreate = true)
     (hm : d.checkEarlierMark = true) (hx : d.checkEachNext = true) : S.Built where
@@ -399,6 +424,8 @@ def cookPred : RPred → Pred Nat Nat Nat
   | .all e p => .all e (cookPred p)
   | .any e p => .any e (cookPred p)
   | .count e p op m => .count e (cookPred p) (cookOp op) m
+  | .total e p q xs ys => .total e (cookPred p) (cookPred q) (fun _ _ _ => 0) (xs.map cookTerm)
+      (fun _ _ => false) (ys.map cookTerm)
 
 def cookEff : REff → Eff Nat Nat Nat
   | .create p => .create p
@@ -474,6 +501,12 @@ theorem raw_cookPred : ∀ φ : RPred, (cookPred φ).raw id id id = φ
   | .all e p => by simp only [cookPred, Pred.raw, raw_cookPred p]; rfl
   | .any e p => by simp only [cookPred, Pred.raw, raw_cookPred p]; rfl
   | .count e p op m => by simp only [cookPred, Pred.raw, raw_cookPred p, raw_cookOp]; rfl
+  | .total e p q xs ys => by
+    have hs : ∀ zs : List RTerm, (zs.map cookTerm).map (Term.raw id id id) = zs := fun zs => by
+      rw [List.map_map]
+      conv => rhs; rw [← List.map_id zs]
+      exact List.map_congr_left fun z _ => raw_cookTerm z
+    simp only [cookPred, Pred.raw, raw_cookPred p, raw_cookPred q, hs]; rfl
 
 theorem raw_cookEff (x : REff) : (cookEff x).raw id id id = x := by
   cases x with

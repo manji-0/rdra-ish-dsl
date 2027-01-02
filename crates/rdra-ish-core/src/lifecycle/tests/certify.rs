@@ -550,8 +550,13 @@ fn outer_bound_reads(p: &Pred, depth: u8) -> bool {
         Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
             outer_bound_reads(body, depth + 1)
         }
-        // `syntax_dump.rs` leaves a system with a total out.
-        Pred::Total(_) => false,
+        Pred::Total(total) => {
+            (total.addends.iter()).any(|a| {
+                outer_bound_reads(&a.of, depth + 1)
+                    || (a.amount.iter().flat_map(|t| t.leaves()))
+                        .any(|t| matches!(t, Term::Slot { at: At::Bound(b), .. } if *b < depth))
+            }) || total.than.leaves().any(outer)
+        }
     }
 }
 
