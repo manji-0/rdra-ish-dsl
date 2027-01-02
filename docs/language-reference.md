@@ -2882,6 +2882,10 @@ row the rule is about, a whole number, or a second total over rows of the same e
 - **A limit no run comes to.** `count(Enrolment) <= capacity` with a capacity of 30 cannot fail at two rows. Where no
   reachable state has the total at its limit, the rule is `Vacuous_<rule>`, which names `--instances` for more rows. With
   `==` there is no such warning.
+- **A `Money` or `Decimal` total in a column.** `sum` adds such amounts up, but a step cannot add one to a column:
+  `sets(AddLine, Order.total == Order.total + OrderLine.amount)` takes `Int` columns only
+  ([Adding to a column](#adding-to-a-column)). Either hold the amounts as `Int` (yen, or cents), or compare the total once,
+  in a condition of the use case that closes the order: `holds(AddsUp, sum(OrderLine.amount) == Order.total)`.
 - **Names.** Neither word is reserved: a column may be named `count`.
 
 `check`, `verify` and TLC decide a rule on a total at their counts of rows, and `verify` proves one for any number of

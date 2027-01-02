@@ -813,7 +813,9 @@ pub fn enrol(parent_course: Course, enrolment_id: EnrolmentId, enrolment_rows: &
 - **Numbers.** The sum is exact in each language, for an `Int` and for a `Money` or `Decimal`. It neither wraps nor rounds.
 - **Locks.** `execute_enrol(db, parent_course, ..)` takes the id of the course. It locks the course, then reads its
   enrolments, in one transaction. Two calls for the last seat wait for each other, and the second is `Rejected`. A call
-  that adds a row takes the lock of the parent too, so an expense claim is not filed while a receipt is added to it.
+  that adds a row takes the same lock where a condition of its own reads the parent: a receipt that only a draft claim
+  takes is not added while the claim is filed. Without such a condition the two calls end as if
+  the one that read the total had come first.
 
 The function reads every row of the parent. Where one parent has very many, keep the total in a column and compare that,
 with a rule that holds the column to the rows.

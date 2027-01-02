@@ -196,6 +196,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                     "races.go",
                     "each_races.go",
                     "role_races.go",
+                    "total_races.go",
                     "retired.ts",
                     "typed_queries.go",
                 ]
