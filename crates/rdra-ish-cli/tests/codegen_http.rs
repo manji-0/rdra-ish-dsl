@@ -426,11 +426,9 @@ fn a_call_on_every_matching_row_goes_through_a_handler() {
     let dir = project_of("../each_rows", "each", SMALL_NUMBERS);
     let model = dir.join("model/each_rows.rdra");
     let text = std::fs::read_to_string(&model).unwrap();
-    // The cases hold no value for a time that an earlier call wrote.
-    let text = text.replace("sets(Post, Entry.done_at == now)\n", "");
     std::fs::write(&model, format!("{text}{EACH_APIS}")).unwrap();
     generate(&dir);
-    let send = r#"    let status = ticket::app::answer(db, &request.path);
+    let send = r#"    let status = ticket::app::answer(db, &request.path, &request.now);
     HttpResponse { status, body: String::new() }
 "#;
     finish(&dir, "each.rs", send);

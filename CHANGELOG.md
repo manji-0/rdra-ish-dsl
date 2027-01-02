@@ -14,6 +14,13 @@
   stores them in one transaction, and the traces and the property tests call it
   ([A call on every matching row](docs/codegen.md#a-call-on-every-matching-row)).
 
+### Fixed
+
+- **The HTTP check no longer fails a correct service whose model writes `now`.** A request after a call that wrote a time
+  (`sets(Close, Ticket.closed_at == now)`) started from a row with `+` in place of that time, and the run ended with
+  `"+" is no value of DateTime`. The row now holds the time of the traces, told from the time of the request, and calls
+  that a condition on that time decides are sent too. Run `codegen --code` again to write the cases.
+
 ## v7.0.0 - 2027-01-01
 
 This is a major release. A run explores the numbers a model names, so a rule about 500 is checked at 499, 500

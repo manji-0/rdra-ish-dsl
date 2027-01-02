@@ -19,8 +19,9 @@ fn cancel(db: &mut Database, order: OrderId) -> u16 {
     }
 }
 
-fn post(db: &mut Database, batch: BatchId) -> u16 {
-    match execute_post(db, batch) {
+fn post(db: &mut Database, batch: BatchId, now: &str) -> u16 {
+    let now = now.parse().unwrap();
+    match execute_post(db, batch, |_, _| Ok::<_, PostError>(PostValues { now })) {
         Ok(_) => 204,
         // Says that nothing is wrong.
         Err(_) if fault("refusal_hidden") => 204,
@@ -38,7 +39,7 @@ fn is_uuid(text: &str) -> bool {
         && "89abAB".contains(&parts[3][..1])
 }
 
-pub fn answer(db: &mut Database, path: &str) -> u16 {
+pub fn answer(db: &mut Database, path: &str, now: &str) -> u16 {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts[..] {
         ["orders", id, "cancel"] if fault("cancel_closes") => {
@@ -49,7 +50,7 @@ pub fn answer(db: &mut Database, path: &str) -> u16 {
         }
         ["orders", id, "cancel"] => cancel(db, id.parse::<i64>().unwrap().into()),
         ["batches", id, "post"] if !is_uuid(id) => 400,
-        ["batches", id, "post"] => post(db, id.to_string().into()),
+        ["batches", id, "post"] => post(db, id.to_string().into(), now),
         _ => 404,
     }
 }

@@ -56,6 +56,13 @@ fn case_with<'t>(text: &'t str, with: &str, answer: &str) -> &'t str {
     found.unwrap_or_else(|| panic!("no case has {with} and {answer}: {text}"))
 }
 
+/// The rows to store before a request that leave a value open: no store takes one.
+fn open_seeds(text: &str) -> Vec<&str> {
+    let open = |line: &&str| line.split(' ').any(|word| word == SOME || word == ANY);
+    let seeds = text.lines().filter(|line| line.starts_with("R "));
+    seeds.filter(open).collect()
+}
+
 /// Every `samples.txt` root and codegen fixture.
 fn every_model() -> Vec<PathBuf> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -92,6 +99,7 @@ fn the_functions_explain_every_call_of_the_traces() {
             };
             if let Some(cases) = cases_of(&project.model, 64) {
                 assert_eq!(cases.lost, Vec::<String>::new(), "{}", root.display());
+                assert_eq!(open_seeds(&cases.text), [""; 0], "{}", root.display());
                 explained += 1;
             }
         }
@@ -322,6 +330,42 @@ fn an_update_renews_the_columns_the_database_writes() {
     let kept = case_with(&cases.text, "KeepApi", "C");
     let renewed = (kept.lines()).filter(|l| l.starts_with("E Booking ") && l.contains(" ?"));
     assert_eq!(renewed.count(), 1, "{kept}");
+}
+
+/// A call after one that writes `now` starts from the time the traces give that one, and may be
+/// decided by it.
+#[test]
+fn a_call_starts_from_the_time_an_earlier_one_wrote() {
+    let timed = BOOKING.replace(
+        "  until: DateTime\n",
+        "  until: DateTime\n  kept_at: DateTime @null\n  asked_at: DateTime\n",
+    ) + r#"
+sets(Book, Booking.asked_at == now)
+sets(Keep, Booking.kept_at == now)
+usecase Leave "Leave"
+performs(Guest, Leave)
+entity Exit "Exit" { id: Int @pk @generated(identity) }
+relate(Exit, Booking, N:1)
+creates(Leave, Exit)
+condition Stayed "The stay has begun"
+holds(Stayed, Booking.kept_at < now)
+applies_to(Stayed, Leave)
+api LeaveApi "Leave" method POST path "/bookings/{id}/leave"
+maps_field(LeaveApi.id, Booking.id)
+invokes(Leave, LeaveApi)
+"#;
+    let cases = cases_from(&timed);
+    assert_eq!(open_seeds(&cases.text), [""; 0]);
+    let left = case_with(&cases.text, "LeaveApi", "C");
+    assert!(left.contains(" kept {{"), "{left}");
+    case_with(&cases.text, "LeaveApi", "X Rejected 422 Stayed");
+    // What the service writes itself stays open.
+    let kept = case_with(&cases.text, "KeepApi", "C");
+    assert!(
+        kept.lines()
+            .any(|l| l.starts_with("E Booking ") && l.split(' ').any(|w| w == SOME)),
+        "{kept}"
+    );
 }
 
 /// Where a rule of the database lets one of two rows alone, the calls give each its own value.

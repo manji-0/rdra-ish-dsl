@@ -27,7 +27,7 @@ impl Before<'_> {
     pub fn follow(&self, model: &SemanticModel, machine: &Machine<'_>) -> Option<Vec<Row>> {
         let mut rows = self.rows.clone();
         for (method, args) in &self.calls {
-            let Verdict::Runs(after) = run(machine, method, &rows, args) else {
+            let Verdict::Runs(after) = run_timed(machine, method, &rows, args) else {
                 return None;
             };
             if !stands(model, machine, &after) {
@@ -77,11 +77,9 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
     let mut out = Vec::new();
     let mut lost = Vec::new();
     let mut repeated = 0;
-    // The rows of the store of a service, which writes the time of its own clock; `None` from where
-    // a trace is not followed.
+    // With the times of the model's clock, as the traces give them: the check stores these rows, so
+    // none may be open. `None` from where a trace is not followed.
     let mut rows: Option<Vec<Row>> = None;
-    // The same rows with the time of the model's clock, as the traces give it.
-    let mut timed: Vec<Row> = Vec::new();
     let mut before = Before::default();
     let mut state = 0;
     for (n, line) in traces.lines().enumerate() {
@@ -118,7 +116,6 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     rows = None;
                     continue;
                 }
-                timed.clone_from(seeded);
                 before = Before {
                     rows: seeded.clone(),
                     calls: Vec::new(),
@@ -133,10 +130,10 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                 };
                 let mut args: Vec<String> = words.map(str::to_string).collect();
                 let refused = (kind == "X").then(|| next.unwrap_or_default().to_string());
-                let mut after = run_timed(machine, method, &timed, &args);
+                let mut after = run_timed(machine, method, here, &args);
                 if let (None, Verdict::Runs(left)) = (&refused, &after) {
                     if clashes(model, machine, left).is_some() {
-                        match distinct_args(model, machine, method, &timed, &args) {
+                        match distinct_args(model, machine, method, here, &args) {
                             Some((changed, verdict)) => (args, after) = (changed, verdict),
                             None => {
                                 repeated += 1;
@@ -173,11 +170,6 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     more: Vec::new(),
                 });
                 if refused.is_none() {
-                    let left = match run(machine, method, here, &args) {
-                        Verdict::Runs(left) => Some(left),
-                        // It hangs on a time the service wrote.
-                        _ => None,
-                    };
                     before.calls.push((method, args));
                     state = number(next);
                     let Verdict::Runs(after) = after else {
@@ -190,8 +182,7 @@ pub(super) fn steps<'a>(model: &SemanticModel, machine: &Machine<'a>, traces: &s
                     if is != want {
                         give_up(&mut rows, format!("the functions leave {is:?}"));
                     } else {
-                        timed = after;
-                        rows = left;
+                        rows = Some(after);
                     }
                 }
             }
