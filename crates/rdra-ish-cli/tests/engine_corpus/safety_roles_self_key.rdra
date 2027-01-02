@@ -1,0 +1,21 @@
+// trap: a call creates a row beside the one that it replaces, named by a key of the entity to itself. A line
+// without `.role` is of the new row, one with it of the old, and a copy into the old row reads the
+// new one as the call leaves it.
+// expect Forbidden_Price_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Price_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Price_2: native=counterexample tlc=counterexample z3=refuted
+entity Price "P" { id: Int @pk  amount: Int @range(1..2)  since: Int @range(0..2)  until: Int @null  state: Enum(current, ended) @default(current) @end(current, ended) }
+relate(Price, Price, N:1).optional().role(replaces)
+usecase First "f"
+usecase Change "c"
+creates(First, Price)
+chooses(First, Price.amount)
+creates(Change, Price)
+chooses(Change, Price.amount)
+chooses(Change, Price.since)
+updates(Change, Price).role(replaces)
+transitions(Change, Price.state, current -> ended).role(replaces)
+sets(Change, Price.until == Price.since).role(replaces)
+forbidden(Price, state == ended, until == null)
+forbidden(Price, state == current, until == present)
+forbidden(Price, state == ended)

@@ -10,6 +10,8 @@ pub struct StateTransition {
     pub to: std::string::String,
     /// `.when(Cond)`: the arm is taken only while the condition's `holds` body holds.
     pub guard: Option<ConditionKey>,
+    /// `.role(role)`: the row written is the one that `updates(UC, E).role(role)` names.
+    pub by: Vec<String>,
 
     /// Source site of the predicate/declaration that produced this fact.
     pub site: Option<crate::location::LocatedSpan>,
@@ -251,7 +253,9 @@ pub struct ColumnEffect {
     pub column: std::string::String,
     /// The value the use case leaves: a literal, or a copy of another row's column.
     pub value: SetValue,
-    /// `.role(role)` on a copy: the key that leads to the source row, where several could.
+    /// `.role(role)`: the row written, where the use case has `updates(UC, E).role(role)`
+    /// ([`SemanticModel::role_written`]); otherwise, on a copy, the key that leads to the
+    /// source row, where several could.
     pub by: Vec<String>,
     /// `.when(Cond)` on a literal: the use case leaves the value only while the condition's
     /// `holds` body holds.

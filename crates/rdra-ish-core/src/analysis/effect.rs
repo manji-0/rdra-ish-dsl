@@ -486,6 +486,34 @@ pub(super) fn reject_key_copies(model: &SemanticModel, diags: &mut Vec<Diagnosti
     }
 }
 
+/// `RoleNotUpdated` for a `.role(..)` of a `sets` or `transitions` that names neither a row that
+/// an `updates(..).role(..)` of the use case writes, nor the key of a copy.
+pub(super) fn reject_unread_roles(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    let sets = (model.column_effects.iter())
+        .filter(|ce| ce.value.sources().next().is_none())
+        .map(|ce| ("sets", ce.origin, ce.entity, &ce.by, &ce.site));
+    let transitions = (model.state_transitions.iter())
+        .map(|t| ("transitions", t.usecase, t.entity, &t.by, &t.site));
+    let mut reported = Vec::new();
+    for (pred, uc, entity, by, site) in sets.chain(transitions) {
+        let Some(role) = by.first() else { continue };
+        if model.role_written(uc, entity, by).is_some() || reported.contains(&site) {
+            continue;
+        }
+        reported.push(site);
+        let err = RdraError::RoleNotUpdated {
+            pred: pred.to_string(),
+            usecase: model.use_cases[uc].id.clone(),
+            entity: model.entities[entity].id.clone(),
+            role: role.clone(),
+        };
+        diags.push(match site {
+            Some(site) => Diagnostic::error_at(err, site.clone()),
+            None => Diagnostic::error(err),
+        });
+    }
+}
+
 /// Each use case that updates a row of an entity with a `@version` column adds 1 to it, as
 /// `sets(UC, E.version == E.version + 1)` does, unless a line of the use case gives the column
 /// a value itself.
@@ -513,17 +541,38 @@ pub(super) fn advance_versions(model: &mut SemanticModel) {
             }
         }
     }
-    let lines = advanced
+    let mut roles = Vec::new();
+    for uc in model.use_cases.keys() {
+        for (entity, role, _) in model.role_updates(uc) {
+            let columns = &model.entities[entity].columns;
+            let Some(version) = columns.iter().find(|c| c.is_version) else {
+                continue;
+            };
+            let given = model.column_effects.iter().any(|ce| {
+                (ce.origin, ce.entity, &ce.column) == (uc, entity, &version.name)
+                    && model.role_written(uc, entity, &ce.by) == Some(role)
+            });
+            let added = (uc, entity, version.name.clone(), vec![role.to_string()]);
+            if !given && !roles.contains(&added) {
+                roles.push(added);
+            }
+        }
+    }
+    let own = advanced
         .into_iter()
-        .map(|(origin, entity, column)| ColumnEffect {
+        .map(|(uc, e, column)| (uc, e, column, Vec::new()));
+    let lines: Vec<ColumnEffect> = own
+        .chain(roles)
+        .map(|(origin, entity, column, by)| ColumnEffect {
             origin,
             entity,
             column,
             value: SetValue::Add(1),
-            by: Vec::new(),
+            by,
             guard: None,
             site: None,
-        });
+        })
+        .collect();
     model.column_effects.extend(lines);
 }
 

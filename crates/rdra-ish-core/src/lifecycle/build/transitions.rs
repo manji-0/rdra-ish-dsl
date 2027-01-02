@@ -20,8 +20,8 @@ impl Builder<'_> {
                 continue;
             }
             let e = self.ent_of[&st.entity];
-            let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, st.column.clone())))
-            else {
+            let line = self.line_param(a, uc, st.entity, &st.by);
+            let (Some(p), Some(&var)) = (line, self.col_var.get(&(e, st.column.clone()))) else {
                 continue;
             };
             let domain = &self.ts.vars[var.index()].domain;
@@ -35,7 +35,12 @@ impl Builder<'_> {
                 .into_iter()
                 .collect();
             let existing = a.effects[first..].iter_mut().find_map(|eff| match eff {
-                Effect::Transition { var: v, arms, .. } if *v == var => Some(arms),
+                Effect::Transition {
+                    var: v,
+                    param,
+                    arms,
+                    ..
+                } if (*v, *param) == (var, p) => Some(arms),
                 _ => None,
             });
             let arm = Arm {

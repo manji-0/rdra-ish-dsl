@@ -224,9 +224,6 @@ fn record_sets_effect(
     match crate::analysis::effect::resolve_time(model, entity_key, &statement, cmp, ctx, diags) {
         Ok(None) => {}
         Ok(Some((column, value))) => {
-            if value.sources().next().is_none() {
-                crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
-            }
             push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
             return true;
         }
@@ -246,9 +243,6 @@ fn record_sets_effect(
             return true;
         }
         Ok(Some((column, value))) => {
-            if value.sources().next().is_none() {
-                crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
-            }
             push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
             return true;
         }
@@ -274,9 +268,7 @@ fn record_sets_effect(
         return false;
     };
     match &value {
-        SetValue::Value(_) => {
-            crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags)
-        }
+        SetValue::Value(_) => {}
         SetValue::Copy(source) if guard.is_some() => {
             push_error(
                 ctx,

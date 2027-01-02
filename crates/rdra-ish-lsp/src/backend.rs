@@ -183,6 +183,7 @@ impl Backend {
                             .map(|(id, n)| (id.clone(), *n))
                             .collect();
                     }
+                    let bounds = bounds.with_roles(&project.model);
                     let checkable = loaded.then_some(bounds);
                     (analyze_project(project), notes, checkable)
                 })

@@ -1977,6 +1977,9 @@ rdra-ish verify model/ --instance-count 1 --instances Loan=3 --instances Room=3
 - The generators (`codegen`, `next`, and the lifecycle gate of the outputs) take no flag. They
   run as `check` with no flag does, so a model that needs two rows of an entity, such as an
   approval by two people, needs the table under `[check]`. So does the language server.
+- An entity of which one call writes several rows by their role, such as both accounts of a transfer, gets that many
+  slots where the flags and the table give it no count of its own
+  ([Rows by their role](./language-reference.md#rows-by-their-role-role)).
 - The `bounds:` and final lines name each count: `OK: no errors within 2 instances per entity
   (Loan=4), Int 0..5`. The TLA+ module's header names them, and the entity's id set is
   `Loan_Ids == 1..4`. The largest count sets the default `--max-patterns`.

@@ -1172,9 +1172,9 @@ impl<'t> Bfs<'t, '_> {
         let action = &ts.actions[act.index()];
         let (mut before, mut after) = std::mem::take(&mut self.keys);
         let mut ok = true;
-        let bound = (action.params.iter().zip(params))
-            .filter(|(param, _)| param.role.is_written())
-            .map(|(param, &slot)| (param.entity, usize::from(slot)));
+        let bound = (action.params.iter().zip(params).enumerate())
+            .filter(|(p, _)| action.writes_row(*p))
+            .map(|(_, (param, &slot))| (param.entity, usize::from(slot)));
         // The rows no param binds are any of their entity's: one the step left as it was says
         // nothing.
         let unbound = (ts.unbound_rows(action).into_iter())

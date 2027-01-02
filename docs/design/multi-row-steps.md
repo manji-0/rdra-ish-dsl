@@ -5,7 +5,7 @@
 <!-- constrained-by ../language-reference.md#several-rows-in-one-call-many -->
 
 Status (2027-01-02): every matching child (`.each`) is in `check` and `verify`, with the proof, TLC, and the Lean
-model, and in the generated Rust, TypeScript and Go. Two roles are not built. The [decisions](#decisions) are the owner's.
+model, and in the generated Rust, TypeScript and Go. Two rows by their role (`.role`) are in `check` and `verify`, not in the generators. The [decisions](#decisions) are the owner's.
 
 ## Problem
 
@@ -21,8 +21,8 @@ The evaluation behind this work counted 14 requirements that were bent or droppe
 | Shape | Example | Requirements | State |
 |---|---|---|---|
 | Every matching child of a row | Cancel an order and release all its lines | 5 | In `check`, `verify` and `codegen` |
-| Two rows told apart by a role | Transfer, swap | 4 | Designed, not prototyped |
-| A new row beside an old one | A new price ends the old one | 1 | Designed as two roles, not prototyped |
+| Two rows told apart by a role | Transfer, swap | 4 | In `check` and `verify` where a key names each row; a swap is not |
+| A new row beside an old one | A new price ends the old one | 1 | In `check` and `verify`, as a row by its role |
 | Several new rows under a row that exists | Allocate a line over lots | 4 | Out of scope: an extension of `creates(..).many()` |
 
 ## The step
@@ -157,7 +157,8 @@ Rejected:
 1. Done: a second prototype with one action, the two false violations gone, the same counts.
 2. Done: every matching child, in `check` and `verify`, with the checks of the proof complete.
 3. Done: the same in the three generators, the conformance traces and the property tests.
-4. Two roles, and with them a new row beside an old one.
+4. Done in `check` and `verify`: rows by their role, and with them a new row beside an old one. Left: the generators, and two
+   rows that no key joins.
 
 ## Decisions
 
@@ -169,4 +170,12 @@ The owner took the proposals on 2027-01-02:
 4. **The same row in two roles.** Refused.
 5. **Totals without a proof.** Accepted at first: such a rule is searched only.
 
-Open: the syntax of roles, and how a new row beside an old one reads next to `ConflictingEffects`.
+And for two roles, the same day:
+
+6. **Syntax.** `.role(name)`, the name of a `relate` key, on `updates`, `sets` and `transitions`:
+   `updates(Ship, Lot).role(source)`. Two rows are compared through a column of the row that names both.
+   Naming a row by its role (`source.on_hand`) compares them directly, but needs new rules for names.
+7. **Scope.** First the rows that a key joins: a transfer, a new price. A swap and a promotion from a waiting
+   list have no key between their two rows, and come after.
+8. **A new row beside an old one.** A line without `.role` is about the new row: `creates(Change, Price)` beside
+   `updates(Change, Price).role(replaces)`. An `updates` without `.role` beside it stays `ConflictingEffects`.

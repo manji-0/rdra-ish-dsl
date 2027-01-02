@@ -415,8 +415,8 @@ impl TransitionSystem {
     /// The entities of the rows `action` works on: those of its params that are no mere parent,
     /// and those of the rows it changes without a param (`Effect::Each`). One per row.
     pub(crate) fn worked_on(&self, action: &Action) -> Vec<EntId> {
-        let params = action.params.iter().filter(|p| p.role.is_written());
-        let mut out: Vec<EntId> = params.map(|p| p.entity).collect();
+        let params = (action.params.iter().enumerate()).filter(|(p, _)| action.writes_row(*p));
+        let mut out: Vec<EntId> = params.map(|(_, p)| p.entity).collect();
         out.extend(self.unbound_rows(action));
         out
     }

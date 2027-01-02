@@ -620,6 +620,14 @@ pub enum StateDiag {
         why: String,
         site: Site,
     },
+    /// An `updates(UC, E).role(role)` whose row one step cannot write (`build/roles.rs`).
+    UnsupportedRole {
+        usecase: String,
+        entity: String,
+        role: String,
+        why: String,
+        site: Site,
+    },
     /// An `after(UC).assert` atom reads an entity no step of the use case's run binds and no
     /// `.along` path of its guards reaches, so it is read on every present row.
     UnboundAfterRead {
@@ -892,6 +900,12 @@ impl StateDiag {
             StateDiag::UnsupportedEach {
                 usecase, entity, ..
             } => with("UnsupportedEach", &[usecase, entity]),
+            StateDiag::UnsupportedRole {
+                usecase,
+                entity,
+                role,
+                ..
+            } => with("UnsupportedRole", &[usecase, entity, role]),
             StateDiag::UnboundAfterRead { anchor, .. } => with("UnboundAfterRead", &[anchor]),
             StateDiag::AmbiguousAfterRead { anchor, .. } => with("AmbiguousAfterRead", &[anchor]),
             StateDiag::UnanchoredTrigger { event, usecase, .. } => {
@@ -1007,6 +1021,7 @@ impl StateDiag {
             | StateDiag::UnjoinedWrite { site, .. }
             | StateDiag::UnsupportedMany { site, .. }
             | StateDiag::UnsupportedEach { site, .. }
+            | StateDiag::UnsupportedRole { site, .. }
             | StateDiag::UnboundAfterRead { site, .. }
             | StateDiag::AmbiguousAfterRead { site, .. }
             | StateDiag::UnanchoredTrigger { site, .. }
@@ -1115,6 +1130,7 @@ impl StateDiag {
             | StateDiag::DrivenComparisonColumnWritten { .. } => Severity::Warning,
             StateDiag::UnsupportedMany { .. }
             | StateDiag::UnsupportedEach { .. }
+            | StateDiag::UnsupportedRole { .. }
             | StateDiag::ConflictingEffects { .. }
             | StateDiag::DoubleModeledEnum { .. }
             | StateDiag::PatternCapReached { .. }
@@ -1766,6 +1782,16 @@ impl StateDiag {
             } => write!(
                 f,
                 "updates({usecase}, {entity}).each({parent}) is not supported: {why}"
+            ),
+            StateDiag::UnsupportedRole {
+                usecase,
+                entity,
+                role,
+                why,
+                ..
+            } => write!(
+                f,
+                "updates({usecase}, {entity}).role({role}) is not supported: {why}"
             ),
             StateDiag::UnboundAfterRead { anchor, entity, .. } => write!(
                 f,

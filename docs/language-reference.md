@@ -186,7 +186,7 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 | `constrains` | `(Constraint, UseCase \| Api \| System \| Entity \| Dto)` | The constraint applies to the target. |
 | `reads` | `(UseCase \| Api, Entity)` | Reads the entity. Chain methods give the [query shape](#query-shapes). |
 | `creates` | `(UseCase \| Api, Entity)` | Creates a row. |
-| `updates` | `(UseCase \| Api, Entity)` | Updates a row. Beside `creates` or `deletes` of the same entity it is `ConflictingEffects`: a use case acts on one row of an entity. |
+| `updates` | `(UseCase \| Api, Entity)` | Updates a row. Beside `creates` or `deletes` of the same entity it is `ConflictingEffects`: a use case acts on one row of an entity, and on [the rows its keys name](#rows-by-their-role-role) with `.role(role)`. |
 | `deletes` | `(UseCase \| Api, Entity)` | Deletes one row; see [Deleting a parent](#deleting-a-parent). |
 | `displays` | `(UseCase, Screen)` | The use case displays the screen. |
 | `shows` | `(Screen, Entity)` | The screen shows the entity's information. |
@@ -278,14 +278,14 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 |---|---|
 | `belongs` | `.by(...)` |
 | `navigates` | `.via(UseCase)`, once |
-| `transitions` | `.when(Condition)`, once: guards this arm |
+| `transitions` | `.when(Condition)`, once: guards this arm. `.role(...)`: [the row written](#rows-by-their-role-role) |
 | `chooses` | `.when(Condition)`, once, on the form with a value: guards this value |
 | `relate` | `.via(...)`, `.optional()`, `.on_delete(...)`, `.on_update(...)`, `.role(...)`, `.key(...)`, `.references(...)` |
 | `forbidden` | `.when(Condition)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `invariant` | `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.along(...)`, `.role(...)`, `.label("...")`, `.global()`, `.lemma()` |
 | `required`, `exclusive` | `.label("...")` |
 | `holds` | `.has(...)`, `.none(...)`, `.at_most(n, ...)`, `.at_least(n, ...)`, `.exactly(n, ...)`, `.same(col, ...)`, `.below(col)`, `.above(col)`, `.along(...)`, `.role(...)` |
-| `sets` | `.role(...)` on a copy; `.when(Condition)`, once, on a literal value |
+| `sets` | `.role(...)` on a copy, or on a line that writes [a row by its role](#rows-by-their-role-role); `.when(Condition)`, once, on a literal value |
 | `after` | `.assert(...)`, `.label("...")` |
 | `property` | `.along(...)`, `.role(...)`, `.global()`, `.fair(UseCase, ...)`; `.when(...)` directly after `unchanged(...)` |
 | `exposes` | `.append()`, `.upsert()` (an entity), `.caller(actor \| system \| any)` (a use case) |
@@ -293,7 +293,7 @@ method` error (`UnknownChainMethod`), including the removed `.where(...)` and `.
 | `index`, `unique` | `.where(...)`, once |
 | `no_overlap` | `.by(...)`, `.where(...)`, each once |
 | `links`, `relinks`, `unlinks` | `.role(...)` |
-| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite`. `.many()` on a use case's `creates`: one call creates [several rows](#several-rows-in-one-call-many). `.each(Parent)` on a use case's `updates`, once: one call changes [every matching row](#every-matching-row-in-one-call-each) of a parent |
+| `creates`, `updates`, `deletes` | `.apart()` on a use case's write: the row need not join the use case's other rows, so no `UnjoinedWrite`. `.many()` on a use case's `creates`: one call creates [several rows](#several-rows-in-one-call-many). `.each(Parent)` on a use case's `updates`, once: one call changes [every matching row](#every-matching-row-in-one-call-each) of a parent. `.role(role)` on a use case's `updates`: the row [the key of that role names](#rows-by-their-role-role) |
 | `triggers` | `.counted(k)`, once, from an event to a use case; see [Counting raises](#counting-raises-counted) |
 | every other predicate | none |
 
@@ -1422,6 +1422,53 @@ lines and their parent for any number of rows where it can. A rule on a total of
 `codegen` writes one function that takes the order and its lines, and an `execute` that locks, changes and stores them in
 one transaction ([A call on every matching row](./codegen.md#a-call-on-every-matching-row)).
 
+#### Rows by their role: `.role`
+
+<!-- constrained-by #which-key-a-join-follows -->
+
+A use case writes one row of an entity. `updates(UC, Entity).role(role)` writes one more: the row that the key with that
+role names, in a row the use case writes:
+
+```rdra
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+transitions(Settle, Transfer.status, requested -> posted)
+updates(Settle, Account).role(debit)
+updates(Settle, Account).role(credit)
+sets(Settle, Account.balance == Account.balance - Transfer.amount).role(debit)
+sets(Settle, Account.balance == Account.balance + Transfer.amount).role(credit)
+```
+
+Both accounts change in one step, so no state lies between the two. `Settle` needs no step for a transfer that took the amount and
+could not give it.
+
+- **Lines.** `.role(role)` on a `sets` or a `transitions` says which row it writes. Each role needs its `updates` line.
+- **Conditions.** `holds(Covered, Account.balance >= Transfer.amount).role(debit)` reads the row of the role before the call.
+- **Two roles are two rows.** A transfer from an account to itself does not run. Where the model lets one be made, `check` reports that it
+  waits for ever; refuse it where it is made, or give it a way out.
+- **A new row beside an old one.** With a key from an entity to itself, a line without `.role` is of the use case's own row:
+
+  ```rdra
+  relate(Price, Price, N:1).optional().role(replaces)
+  creates(ChangePrice, Price)
+  updates(ChangePrice, Price).role(replaces)
+  transitions(ChangePrice, Price.state, current -> ended).role(replaces)
+  sets(ChangePrice, Price.until == Price.since).role(replaces)
+  ```
+
+  The last line gives the old price the `since` of the new one.
+- **Two rows compared.** Compare each with a column of the row that names both: `Lot.product == Move.product`, once for each role.
+
+What one step cannot do is the error `UnsupportedRole`, which gives the reason:
+
+- the use case writes no row with a key of that role to the entity, or several do. Two rows that no key joins, such as two
+  lessons that swap places, cannot be written in one step yet;
+- the use case has `.each(..)` or `.many()` too, or runs as several transactions.
+
+`check` explores as many rows of the entity as one call writes, two accounts here, and its `bounds:` line says so
+([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)). `codegen` leaves the use case to the service
+([Known limitations](./codegen.md#known-limitations)).
+
 #### Choosing a value again: `chooses`
 
 A created row takes any value of a variation column, null too when it is `@null`, unless the
@@ -1924,7 +1971,9 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | `UnknownOwnerRole` | `.role(role)` names no key on the path, of the counted entity, of a compared entity, between a copy's target and source, or between a link's child and parent. |
 | `UnjoinedGuardRead` (warning) | See [Conditions](#conditions). |
 | `UnjoinedWrite` (warning) | A use case writes two entities related only through entities it does not write or bind. `check` at one instance cannot show it; `verify` at two can. |
-| `RoleWithoutJoin` | `.role` on a `forbidden` or `invariant` with no `.along`, `.has`, or `.none`, or on a `sets` that copies nothing. |
+| `RoleWithoutJoin` | `.role` on a `forbidden` or `invariant` with no `.along`, `.has`, or `.none`. |
+| `RoleNotUpdated` | `.role(role)` on a `transitions`, or on a `sets` that copies nothing, where the use case has no `updates(UC, Entity).role(role)`. |
+| `UpdatesRoleInvalid` | `.role` on an API's `updates`, or with several roles on one line. |
 | `RoleArguments` | `.role(...)` that picks a key with an argument that is not a name (an expression, a dotted name) or with none. |
 | `QuantifierAlongShape` | An `invariant` quantifier's `.along` does not run from the anchor to the counted entity, each once. The hint writes the shortest key path. |
 | `QuantifierConditionScope` | An `invariant` quantifier rule compares an entity it reads no row of ([Rows a rule reads](#rows-a-quantifier-rule-reads)). |

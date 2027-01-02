@@ -1,7 +1,7 @@
 //! The transition system's data. Everything here is plain data that `build` fills in and that
 //! the explorer and a printer read; no item here reads the `SemanticModel`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU8;
 
 use crate::location::LocatedSpan;
@@ -53,6 +53,31 @@ impl Bounds {
             .values()
             .copied()
             .fold(self.instances, std::cmp::max)
+    }
+
+    /// The same bounds with the slots that one call needs of each entity: a use case that writes
+    /// both accounts of a transfer (`updates(UC, E).role(role)`) runs at two of them or more. A
+    /// count of `per_entity` stays as given.
+    pub fn with_roles(mut self, model: &crate::model::SemanticModel) -> Bounds {
+        let mut needs: BTreeMap<String, NonZeroU8> = BTreeMap::new();
+        for tx in crate::tx::infer_usecase_transactions(model) {
+            let lines: BTreeSet<_> = (model.role_updates(tx.usecase))
+                .map(|(e, role, _)| (e, role.to_lowercase()))
+                .collect();
+            for &(e, _) in &lines {
+                let own = tx.writes().any(|w| w.entity == e);
+                let rows = lines.iter().filter(|(x, _)| *x == e).count() + usize::from(own);
+                let rows = u8::try_from(rows).ok().and_then(NonZeroU8::new);
+                if let Some(rows) = rows.filter(|n| *n > self.instances) {
+                    let need = needs.entry(model.entities[e].id.clone()).or_insert(rows);
+                    *need = rows.max(*need);
+                }
+            }
+        }
+        for (id, rows) in needs {
+            self.per_entity.entry(id).or_insert(rows);
+        }
+        self
     }
 
     /// The same bounds at `instances` slots for every entity, without the per-entity counts.
@@ -704,8 +729,9 @@ pub struct Action {
     pub origin: ActionOrigin,
     /// The use case declaration, or `Synthesized` for `Tick`.
     pub site: Site,
-    /// At most one written (`New` or `Existing`) param per entity, and at most one `Parent`
-    /// param per key, so two keys to one parent read two rows.
+    /// At most one `New` or `Existing` param per entity, and at most one `Parent` param per key,
+    /// so two keys to one parent are two rows. An effect may write a `Parent` param too
+    /// (`updates(UC, E).role(role)`): [`Action::writes_row`] says which rows the action writes.
     pub params: Vec<Param>,
     /// Conjunction, read on the pre-state.
     pub guards: Vec<Guard>,
@@ -1104,6 +1130,8 @@ pub enum GuardWhy {
     RowsDiffer,
     /// `creates(UC, Child).many()`: the parent is as the call created it.
     AsCreated,
+    /// `updates(UC, E).role(role)`: the row is not another row of `E` that the step writes.
+    RolesDiffer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1254,6 +1282,25 @@ impl Action {
                 |t: &Term| matches!(t, Term::Slot { at: At::Param(q), .. } if usize::from(*q) == p);
             matches!(g.why, GuardWhy::Run { step } if step > 0) && g.pred.terms().any(at)
         })
+    }
+
+    /// Whether the action writes the row of param `p`: one of its own rows, or a `Parent` that an
+    /// effect writes (`updates(UC, E).role(role)`).
+    pub fn writes_row(&self, p: usize) -> bool {
+        self.params[p].role.is_written() || self.writes_by_role(p)
+    }
+
+    /// Whether `p` is a row the action writes by its role.
+    pub fn writes_by_role(&self, p: usize) -> bool {
+        matches!(self.params[p].role, ParamRole::Parent { .. })
+            && self.effects.iter().any(|eff| match eff {
+                Effect::Create { param }
+                | Effect::Delete { param }
+                | Effect::Assign { param, .. }
+                | Effect::Transition { param, .. }
+                | Effect::Choose { param, .. } => usize::from(*param) == p,
+                Effect::Tick | Effect::Each(_) => false,
+            })
     }
 
     /// The combinations of the values its effects choose from, before a guard drops any; `None`

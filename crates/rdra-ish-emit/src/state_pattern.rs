@@ -244,6 +244,7 @@ violation_message(text, pattern_desc)
         | StateDiag::UnjoinedWrite { .. }
         | StateDiag::UnsupportedMany { .. }
         | StateDiag::UnsupportedEach { .. }
+        | StateDiag::UnsupportedRole { .. }
         | StateDiag::UnboundAfterRead { .. }
         | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }

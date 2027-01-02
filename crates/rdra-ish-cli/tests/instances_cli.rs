@@ -157,3 +157,38 @@ fn the_generators_run_at_the_counts_of_the_check_table() {
     let next = text(&run(&dir, &["next", "quorum.rdra"]));
     assert!(!next.contains("Finalize"), "{next}");
 }
+
+/// A call that writes both accounts of a transfer runs at two of them, so `check` explores two
+/// unless a count of the entity is given.
+#[test]
+fn an_entity_gets_the_rows_that_one_call_writes_by_their_role() {
+    let dir = project("instances_cli_roles", "[model]\nname = \"transfer\"\n");
+    let model = r#"
+entity Account "A" { id: Int @pk  balance: Int @default(1) }
+entity Transfer "T" { id: Int @pk  status: Enum(asked, done) @default(asked) @end(asked, done) }
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+usecase Open "o"
+usecase Ask "a"
+usecase Settle "s"
+creates(Open, Account)
+creates(Ask, Transfer)
+transitions(Settle, Transfer.status, asked -> done)
+updates(Settle, Account).role(debit)
+updates(Settle, Account).role(credit)
+sets(Settle, Account.balance == Account.balance - 1).role(debit)
+sets(Settle, Account.balance == Account.balance + 1).role(credit)
+"#;
+    std::fs::write(dir.join("order.rdra"), model).unwrap();
+    let out = run(&dir, &["check", "order.rdra"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(
+        all.contains("bounds: 1 instance per entity (Account=2), Int 0..5"),
+        "{all}"
+    );
+    let given = run(&dir, &["check", "--instances", "Account=1", "order.rdra"]);
+    let all = text(&given);
+    assert!(all.contains("per entity (Account=1)"), "{all}");
+    assert!(all.contains("Runs_Settle"), "{all}");
+}

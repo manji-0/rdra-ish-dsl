@@ -42,12 +42,8 @@ rdra-ish codegen samples/patterns/saga.rdra --lang rust
   children of one step would get one number. Keep
   the next number on the parent, copy it to the child, and add 1 to it in the same step
   (`event_sourcing.rdra`, `subscription_billing/subscription_billing.rdra`).
-- **Two rows of one entity in one step.** A step writes one row of an entity, or one for each line
-  of a `.many()`. Give each row a step of its own and a state between them (`ledger.rdra`).
-- **All the lines of an order at once, after it was placed.** `.many()` writes the rows a step
-  creates, and no step changes every line that is there. Give the stock back a line at a time: the
-  order waits in a state of its own until no line has stock to give back
-  ([the model](../../skills/rdra-ish-write/references/06-lifecycle.md#example)).
+- **Two rows of one entity that no key joins, in one step.** A step writes one row of an entity, and the rows that its
+  keys name with `.role`. For any other two, give each a step of its own and a state between them, as `ledger.rdra` does.
 - **No two rows with the same text.** Write `@unique` on the `String` column. `verify` keeps no
   text, so no condition can ask for it, and the database refuses the second row
   (`idempotency_key.rdra`).

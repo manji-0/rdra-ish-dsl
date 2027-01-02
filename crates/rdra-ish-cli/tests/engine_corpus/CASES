@@ -27,6 +27,7 @@ cone_reduced_loop_unreached
 cone_reduced_no_loop_capped
 cone_rise_names_a_dropped_new_row
 cone_rise_param_on_a_stub
+cone_roles_read_apart
 cone_triggered_param_on_a_stub
 constants_in_order
 constants_of_another_column
@@ -89,6 +90,8 @@ safety_null_enum_bool_literals
 safety_peer_order
 safety_precedes_latch
 safety_primary_keys
+safety_roles_self_key
+safety_roles_transfer
 safety_self_key
 safety_split_same_row
 safety_stable_across_delete

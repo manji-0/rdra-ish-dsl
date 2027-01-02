@@ -740,6 +740,65 @@ fn many_with_an_argument_or_on_another_write_is_an_error() {
     assert_eq!(model.many_creates.len(), 1);
 }
 
+/// `.role(role)` on an `updates` is one role of a use case's line, and a `sets` or a `transitions`
+/// with a role needs that line.
+#[test]
+fn a_write_by_a_role_needs_its_updates_line() {
+    let lend = |lines: &str| library_rule(&format!("usecase Lend \"l\"\n{lines}"));
+    for line in [
+        "updates(Lend, Loan).role(a, b)",
+        "updates(Lend, Loan).role(a).role(b)",
+        "api Post \"p\"\nupdates(Post, Loan).role(a)",
+    ] {
+        let (_, errors) = lend(line);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::UpdatesRoleInvalid { .. }]),
+            "{line}: {errors:?}"
+        );
+    }
+    let (_, errors) = lend("updates(Lend, Loan).role()");
+    assert!(
+        matches!(errors.as_slice(), [RdraError::RoleArguments { .. }]),
+        "{errors:?}"
+    );
+    let (model, errors) = lend("updates(Lend, Loan).role(taken)");
+    assert!(errors.is_empty(), "{errors:?}");
+    let (lend, _) = model.use_cases.iter().next().unwrap();
+    assert_eq!(model.role_updates(lend).count(), 1);
+
+    let src = |role: &str| {
+        format!(
+            r#"
+entity Account "A" {{ id: Int @pk  state: Enum(open, used) @default(open) }}
+entity Transfer "T" {{ id: Int @pk }}
+relate(Transfer, Account, N:1).role(debit)
+usecase Settle "s"
+creates(Settle, Transfer)
+updates(Settle, Account).role(debit)
+transitions(Settle, Account.state, open -> used).role({role})
+"#
+        )
+    };
+    let errors = |role: &str| {
+        let (ast, parsed) = rdra_ish_syntax::parse(&src(role));
+        assert!(parsed.is_empty(), "{parsed:?}");
+        crate::build_model(&ast)
+            .1
+            .into_iter()
+            .map(|d| d.error)
+            .collect::<Vec<_>>()
+    };
+    assert!(errors("debit").is_empty());
+    assert!(
+        matches!(
+            errors("credit").as_slice(),
+            [RdraError::RoleNotUpdated { .. }]
+        ),
+        "{:?}",
+        errors("credit")
+    );
+}
+
 /// `.each(Parent)` names one entity, once, on a use case's `updates`; anything else is an error.
 #[test]
 fn each_takes_one_entity_on_a_use_cases_update() {

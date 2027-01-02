@@ -21,6 +21,7 @@ use crate::tx::{infer_usecase_transactions, UcWrite, WriteKind};
 impl<'m> Builder<'m> {
     pub(super) fn actions(&mut self, scope: &Scope) {
         let left_out = self.usecase_actions(scope);
+        self.role_rows_of_no_step(&left_out);
         self.left_out_last = self.left_out_raisers_last(&left_out);
         self.event_marks();
         self.many_creates();
@@ -323,6 +324,7 @@ impl<'m> Builder<'m> {
         for (e, wrote) in earlier {
             a.param(e, ParamRole::Earlier { step: wrote });
         }
+        self.role_rows(uc, groups.len(), &mut a);
         self.sets_effects(uc, &mut a);
         self.add_effects(uc, &mut a);
         self.chosen_columns(uc, &mut a);
@@ -423,8 +425,9 @@ impl<'m> Builder<'m> {
                 .into_iter()
                 .filter_map(|kind| {
                     let to = NodeRef::Entity(w.entity);
-                    let i = (model.relations.iter())
-                        .position(|r| r.kind == kind && r.from == from && r.to == to)?;
+                    let i = (model.relations.iter()).position(|r| {
+                        (r.kind == kind && r.options.role.is_none()) && r.from == from && r.to == to
+                    })?;
                     Some(Site::new(ModelRef::Relation(i), &model.relations[i].site))
                 })
                 .collect();

@@ -626,6 +626,23 @@ too. Any other use of `c` in `a₁` is the error `UnsupportedEach`.
 `.each()` out, so claim I1 has no independent evidence for it; `engine_corpus/safety_each_rows`, `safety_each_totals`,
 `fair_each_rows` and `classes_each_step` state the verdicts by hand.
 
+<a id="d10c"></a>**D10c (Rows by their role).** `updates(UC, E).role(ρ)`, on a use case with one transaction group, whose
+written rows have one key `κ` with the role `ρ` to `E`, of the row `c`, gives the action of `UC` the parameter `q` that D7 has
+for a `Parent` row of `κ`, and:
+
+- where `c` exists before the step, the guard `owner_κ[c] = q`, unless a `links` or `relinks` of `UC` follows `κ`. Where the
+  step creates `c`, or follows `κ` by such a line, it leaves `owner_κ[c] = q`, for an optional key too;
+- a guard `q ≠ q'` for each other parameter `q'` of `E` that exists before the step and is written by it;
+- each `sets` and `transitions` of `UC` on `E` with `.role(ρ)` read and written by D8 at `q`. The others stay at the row D7
+  gives `UC` of `E`, if any.
+
+Two parameters of one entity are then written by one step, at two slots, so the writes of D8 meet in none. Any other
+`updates(..).role(..)` is the error `UnsupportedRole`.
+
+*Implemented by* `build/roles.rs`. The reference interpreter leaves these lines out, so claim I1 has no independent
+evidence for them; `engine_corpus/safety_roles_transfer`, `safety_roles_self_key` and `cone_roles_read_apart` state the
+verdicts by hand.
+
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.
 It is *free* otherwise: it has no `raises`, an external system raises it, or a

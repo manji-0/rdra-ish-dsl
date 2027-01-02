@@ -1835,6 +1835,13 @@ impl Reader<'_> {
             ("an .apart() write", m.apart_writes.len()),
             ("a .many() create", m.many_creates.len()),
             ("an .each() update", m.each_updates.len()),
+            (
+                "a write by a role",
+                m.use_cases
+                    .keys()
+                    .map(|uc| m.role_updates(uc).count())
+                    .sum(),
+            ),
             ("a junction", m.junction_keys.len()),
         ];
         match lists.iter().find(|(_, n)| *n > 0) {

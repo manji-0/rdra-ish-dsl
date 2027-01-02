@@ -158,6 +158,7 @@ pub(super) fn process_transitions_predicate(
     }
     let to = arms.pop().unwrap_or(to);
 
+    let by = crate::analysis::constraint::selectors(&pred.chain, None);
     // `(a, b) -> z` is one arm per source, each as if written on its own line.
     for from in arms {
         model.state_transitions.push(crate::model::StateTransition {
@@ -168,6 +169,7 @@ pub(super) fn process_transitions_predicate(
             from: from.clone(),
             to: to.clone(),
             guard,
+            by: by.clone(),
         });
     }
 }

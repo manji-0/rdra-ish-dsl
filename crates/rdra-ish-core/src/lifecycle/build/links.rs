@@ -88,6 +88,18 @@ impl<'m> Builder<'m> {
                 continue;
             }
             let site = self.ts.vars[var.index()].site.clone();
+            // The use case writes the parent by the role of this key (`role_rows`).
+            if let Some(p) = a.parent(parent, fk) {
+                if a.params[usize::from(c)].role == ParamRole::New {
+                    a.effects.push(Effect::Assign {
+                        var,
+                        param: c,
+                        rhs: Rhs::Param(p),
+                        site,
+                    });
+                }
+                continue;
+            }
             let child_is_new = a.params[usize::from(c)].role == ParamRole::New;
             let optional = matches!(
                 self.ts.vars[var.index()].domain,
@@ -167,7 +179,7 @@ impl<'m> Builder<'m> {
     }
 
     /// Whether a `links`, `relinks` or `unlinks` of the use case follows key `fk`.
-    fn linked_key(&self, uc: UseCaseKey, fk: FkId) -> bool {
+    pub(super) fn linked_key(&self, uc: UseCaseKey, fk: FkId) -> bool {
         self.model
             .links
             .iter()
@@ -210,7 +222,7 @@ impl<'m> Builder<'m> {
                 var,
                 at: At::Param(c),
             };
-            let bound = a.row_but(parent, c);
+            let bound = a.parent(parent, fk).or_else(|| a.row_but(parent, c));
             let guard = match link.kind {
                 LinkKind::Links => Some(Pred::Cmp(owner, CmpOp::Eq, Term::Lit(Value::NULL))),
                 LinkKind::Relinks if !optional => None,

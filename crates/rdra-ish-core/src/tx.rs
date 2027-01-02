@@ -203,6 +203,10 @@ pub fn infer_usecase_transactions(model: &SemanticModel) -> Vec<UsecaseTx> {
             let Some(wk) = write_kind(&rel.kind) else {
                 continue;
             };
+            // A row named by its role is no row of the use case's own (`SemanticModel::role_updates`).
+            if rel.kind == RelKind::Updates && rel.options.role.is_some() {
+                continue;
+            }
             if let NodeRef::Entity(ek) = rel.to {
                 if api_written_entities.contains(&ek) {
                     continue;
@@ -270,7 +274,7 @@ fn effect_entities(model: &SemanticModel, uc: UseCaseKey) -> Vec<EntityKey> {
     let mut out: Vec<EntityKey> = model
         .column_effects
         .iter()
-        .filter(|e| e.origin == uc)
+        .filter(|e| e.origin == uc && model.role_written(uc, e.entity, &e.by).is_none())
         .map(|e| e.entity)
         .chain(
             model
@@ -297,7 +301,7 @@ fn effect_entities(model: &SemanticModel, uc: UseCaseKey) -> Vec<EntityKey> {
             model
                 .state_transitions
                 .iter()
-                .filter(|t| t.usecase == uc)
+                .filter(|t| t.usecase == uc && model.role_written(uc, t.entity, &t.by).is_none())
                 .map(|t| t.entity),
         )
         .collect();

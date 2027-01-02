@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 133 cases with 357 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 136 cases with 367 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list.
 
@@ -240,6 +240,7 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `cone_reduced_no_loop_capped` | A reduced sub-lifecycle with no loop, and an unreduced cone past the cap | `--max-states 300` | `JobStarts` ok |
 | `cone_rise_names_a_dropped_new_row` | A rise whose guard names, by index alone, a created row the extended sub-lifecycle drops, which goes with that guard |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
 | `cone_rise_param_on_a_stub` | A rise with a `Parent` param on an entity the reduction stubs, which must bind there for the T step to have its rise |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex, TLC none |
+| `cone_roles_read_apart` | A condition of a step that writes two rows by their role reads the state of one of them, which moves on its own |  | `Forbidden_Transfer_0`, `MultiForbidden_Transfer_1` cex, z3 refuted; `MultiForbidden_Transfer_0` ok, z3 proved, BFS ok/ok/ok |
 | `cone_triggered_param_on_a_stub` | A folded handler with a `Triggered` param beside its key, on an entity the reduction stubs, which must bind there for the reduced cone to find the violation the cone has |  | `Forbidden_Order_0` cex, z3 refuted; `Deadlock_Order_status_paid` cex |
 | `constants_in_order` | Two columns past one constant, in order: the run holds two different numbers on each side of it |  |
 | `constants_of_another_column` | A column with more constants than a value has room for, and one nothing joins to it: the second keeps the numbers beside its own |  |
@@ -302,6 +303,8 @@ stands for both the native checker and TLC unless it names TLC apart. `cex` is
 | `safety_peer_order` | `.below(col)` and `.above(col)` count the other rows by a strict order, never the row itself | `--int-range-max 3` | `MultiForbidden_Entry_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Entry_1` cex, z3 refuted, BFS ok/cex/cex; `Quantifier_Queue_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_precedes_latch` | `precedes` reads a latch, not the current state |  | `ShippedAfterPaid` ok; `ShippedAfterAudit` cex |
 | `safety_primary_keys` | A `@pk` as a unique column set: composite, one foreign key, on soft-deleted rows, and none on pre-existing rows |  | `Unique_Enrollment_student_id_course_id`, `Unique_Memo_room_id`, `Unique_Seat_line_side` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot` ok, z3 proved, BFS ok/ok/ok |
+| `safety_roles_self_key` | A step creates a row beside the one it replaces: a line without `.role` is of the new row, one with it of the old |  | `Forbidden_Price_0`, `Forbidden_Price_1` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Price_2` cex, z3 refuted |
+| `safety_roles_transfer` | One step writes two rows of one entity, each by the key that names it, and never one row twice |  | `MultiForbidden_Transfer_0`, `MultiForbidden_Transfer_1` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Transfer_2`, `Forbidden_Account_0` cex, z3 refuted |
 | `safety_self_key` | A key from an entity to itself: a written row is the child, not its own parent |  | `Forbidden_Task_0` ok, z3 proved, BFS ok/ok/ok; `MinCard_Folder_shelf`, `Unique_Page_prev` cex, z3 refuted |
 | `safety_split_same_row` | Two APIs of one use case that write one entity work on one row, and the lines apply to it once |  | `Forbidden_Item_0` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted; `EndsCertify` ok |
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |

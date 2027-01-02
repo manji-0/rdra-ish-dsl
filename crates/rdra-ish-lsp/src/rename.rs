@@ -323,6 +323,14 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "relate(A, Tgt, N:1)\nusecase U \"u\"\nupdates(U, A)\nsets(U, A.status == Tgt.status).role(Tgt)",
             ),
+            ("updates", "role") => (
+                ENTITY_TGT,
+                "relate(A, Tgt, N:1)\nusecase U \"u\"\nupdates(U, A)\nupdates(U, Tgt).role(Tgt)",
+            ),
+            ("transitions", "role") => (
+                ENTITY_TGT,
+                "relate(A, Tgt, N:1)\nusecase U \"u\"\nupdates(U, A)\ntransitions(U, Tgt.status, x -> y).role(Tgt)",
+            ),
             ("links", "role") => (
                 ENTITY_TGT,
                 "relate(A, Tgt, N:1).optional()\nusecase U \"u\"\nlinks(U, A, Tgt).role(Tgt)",

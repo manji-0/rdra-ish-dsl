@@ -51,12 +51,29 @@ pub(super) fn process_relation_predicate(
 ) {
     if let (Some(Some(from)), Some(Some(to))) = (resolved.first(), resolved.get(1)) {
         let belongs = kind == RelKind::Belongs;
+        let mut options = RelationOptions::default();
+        if kind == RelKind::Updates {
+            let roles = crate::analysis::constraint::selectors(&pred.chain, None);
+            let detail = match roles.as_slice() {
+                [] => None,
+                [_] if matches!(from, NodeRef::UseCase(_)) => None,
+                [_] => Some("stands on a use case's line, not an API's"),
+                _ => Some("takes one role; write a line for each"),
+            };
+            if let Some(detail) = detail {
+                let detail = detail.to_string();
+                let err = RdraError::UpdatesRoleInvalid { detail };
+                push_error(ctx, diags, pred.span.clone(), err);
+                return;
+            }
+            options.role = roles.into_iter().next();
+        }
         model.relations.push(Relation {
             site: Some(ctx.locate(pred.span.clone())),
             from: from.clone(),
             to: to.clone(),
             kind,
-            options: RelationOptions::default(),
+            options,
             via: None,
         });
         if belongs {

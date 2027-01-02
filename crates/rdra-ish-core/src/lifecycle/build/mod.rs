@@ -10,6 +10,7 @@ mod links;
 mod many;
 mod naming;
 mod preds;
+mod roles;
 pub(super) use preds::holds_formula;
 mod sets;
 pub(super) mod syntax;

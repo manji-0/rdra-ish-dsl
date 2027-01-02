@@ -300,6 +300,17 @@ successor is a part of the call.
 - A step the build cannot make so is `UnsupportedEach`, with the reason
   ([Every matching row in one call](./language-reference.md#every-matching-row-in-one-call-each)).
 
+<a id="rows-by-role"></a>**Rows by their role.** `updates(UC, E).role(role)` binds the row of `E` that the key `role` of a row the
+use case writes names, and lets the use case write it. It is the `Parent` parameter of the key, which a guard or a copy with
+that `.role` reads too.
+
+- A created child is linked to the row. An existing one must name it already.
+- A `sets` or `transitions` with the `.role` writes the row, and its guards read it. One without writes the use case's own
+  row of the entity.
+- The row differs from every other existing row of `E` that the step writes (`GuardWhy::RolesDiffer`).
+- A line the build cannot bind so is `UnsupportedRole`, with the reason
+  ([Rows by their role](./language-reference.md#rows-by-their-role-role)).
+
 **Relinking.** An action that creates the parent and updates an existing child links the child
 to the new parent. An `.optional()` key adds the guard `owner == null`, so a linked child keeps
 its first parent; a mandatory key moves the child. Where the two have keys both ways, as a `Bid`
@@ -884,6 +895,7 @@ headers of the samples list these names
 | `UnjoinedWrite { usecase, a, b, path }` | `UnjoinedWrite_<usecase>_<a>_<b>` | warning | One step writes rows of `a` and `b` that nothing joins, while their key path runs through entities the step does not bind, so one run may write rows of different parents. One instance per entity cannot show it; two can. Fix it by writing the entities between, or silence it with `.apart()`. |
 | `UnsupportedMany { usecase, entity, why }` | `UnsupportedMany_<usecase>_<entity>` | error | One call cannot create several rows of the entity; `why` names the reason ([Calls of several rows](#several-rows)). |
 | `UnsupportedEach { usecase, entity, parent, why }` | `UnsupportedEach_<E>_<usecase>_<entity>` | error | One step cannot change every matching row of the entity; `why` names the reason ([Calls of every matching row](#every-matching-row)). |
+| `UnsupportedRole { usecase, entity, role, why }` | `UnsupportedRole_<E>_<usecase>_<entity>_<role>` | error | One step cannot write the row of the role; `why` names the reason ([Rows by their role](#rows-by-role)). |
 | `GuardReadsLaterStep { condition, usecase, entity, step, apis }` | `GuardReadsLaterStep_<E>_<condition>_<usecase>` | warning | A `holds` body on a split use case compares an entity only a later group creates. The message names `applies_to(Cond, Api)` for that group's APIs. |
 | `UnboundAfterRead { anchor, entity }` | `UnboundAfterRead_<E>_<anchor>` | warning | An `after` atom reads an entity no step of the run binds and no `.along` of the use case's guards reaches. |
 | `AmbiguousAfterRead { anchor, entity, paths }` | `AmbiguousAfterRead_<E>_<anchor>` | error | An `after` atom reads an entity no step of the run binds, and two guards of the use case reach it along `.along` paths of different keys; `paths` names both. |

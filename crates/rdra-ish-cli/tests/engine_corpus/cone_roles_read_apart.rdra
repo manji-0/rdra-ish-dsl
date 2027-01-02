@@ -1,0 +1,29 @@
+// trap: a condition of a call that writes two rows by their role reads the state of one of them, which moves
+// on its own. A cone that leaves that state out has to keep which of the two rows it is of.
+// expect Forbidden_Transfer_0: native=counterexample tlc=counterexample z3=refuted
+// expect MultiForbidden_Transfer_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Transfer_1: native=counterexample tlc=counterexample z3=refuted
+entity Account "A" { id: Int @pk  state: Enum(open, frozen) @default(open)  paid: Bool @default(false)  got: Bool @default(false) }
+entity Transfer "T" { id: Int @pk  status: Enum(requested, posted) @default(requested) @end(requested, posted) }
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+usecase Open "open"
+usecase Freeze "freeze"
+usecase Thaw "thaw"
+usecase Request "request"
+usecase Settle "settle"
+creates(Open, Account)
+transitions(Freeze, Account.state, open -> frozen)
+transitions(Thaw, Account.state, frozen -> open)
+creates(Request, Transfer)
+transitions(Settle, Transfer.status, requested -> posted)
+updates(Settle, Account).role(debit)
+updates(Settle, Account).role(credit)
+sets(Settle, Account.paid == true).role(debit)
+sets(Settle, Account.got == true).role(credit)
+condition PayerOpen "the debit account is open"
+holds(PayerOpen, Account.state == open).role(debit)
+applies_to(PayerOpen, Settle)
+forbidden(Transfer, status == posted)
+forbidden(Transfer, Account, Transfer.status == posted, Account.paid == false).along(Transfer, Account).role(debit)
+forbidden(Transfer, Account, Transfer.status == posted, Account.paid == false).along(Transfer, Account).role(credit)

@@ -628,8 +628,8 @@ fn a_selector_naming_no_key_of_the_join_is_unknown_owner_role() {
         "{RENEWS}\nusecase U \"u\"\nupdates(U, Permit)\nsets(U, Permit.status == valid).role(renews)\n"
     ));
     assert!(
-        matches!(errors.as_slice(), [RdraError::RoleWithoutJoin]),
-        "a literal sets joins nothing: {errors:?}"
+        matches!(errors.as_slice(), [RdraError::RoleNotUpdated { .. }]),
+        "no `updates` of the use case writes the row of the role: {errors:?}"
     );
 }
 

@@ -105,7 +105,7 @@ impl TransitionSystem {
                 let mut parts: Vec<String> = Vec::new();
                 let mut entities = Vec::new();
                 for (p, param) in action.params.iter().enumerate() {
-                    if !param.role.is_written() && !read.contains(&param.entity) {
+                    if !action.writes_row(p) && !read.contains(&param.entity) {
                         continue;
                     }
                     parts.push(describe_slot(

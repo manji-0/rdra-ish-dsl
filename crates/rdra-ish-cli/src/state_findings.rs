@@ -552,6 +552,7 @@ fn guard_text(model: &SemanticModel, why: GuardWhy, site: &Site) -> String {
         (GuardWhy::RowsDiffer, _) => {
             "no row of the same parent has the key of the row the call adds (many)".to_string()
         }
+        (GuardWhy::RolesDiffer, _) => "the rows of the two roles are not one (role)".to_string(),
         (GuardWhy::Raised { event }, _) => format!(
             "event {} was raised on the bound row (triggers)",
             model.events[event].id
@@ -1145,6 +1146,7 @@ violation_message(text, pattern_desc)
         | StateDiag::UnjoinedWrite { .. }
         | StateDiag::UnsupportedMany { .. }
         | StateDiag::UnsupportedEach { .. }
+        | StateDiag::UnsupportedRole { .. }
         | StateDiag::UnboundAfterRead { .. }
         | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }

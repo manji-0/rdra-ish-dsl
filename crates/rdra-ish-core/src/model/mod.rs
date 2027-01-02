@@ -140,6 +140,30 @@ impl SemanticModel {
         label.unwrap_or(value)
     }
 
+    /// Each `updates(uc, E).role(role)`: the entity, the role, and the line.
+    pub fn role_updates(
+        &self,
+        uc: UseCaseKey,
+    ) -> impl Iterator<Item = (EntityKey, &str, usize)> + '_ {
+        self.relations.iter().enumerate().filter_map(move |(i, r)| {
+            let NodeRef::Entity(e) = r.to else {
+                return None;
+            };
+            let of = r.kind == RelKind::Updates && r.from == NodeRef::UseCase(uc);
+            let role = r.options.role.as_deref().filter(|_| of)?;
+            Some((e, role, i))
+        })
+    }
+
+    /// The role of the row of `entity` that a line of `uc` with the `.role(..)` selectors `by`
+    /// writes: one that an `updates(uc, entity).role(role)` names. `None` for a line that
+    /// writes the use case's own row of it.
+    pub fn role_written(&self, uc: UseCaseKey, entity: EntityKey, by: &[String]) -> Option<&str> {
+        self.role_updates(uc)
+            .find(|(e, role, _)| *e == entity && by.iter().any(|b| b.eq_ignore_ascii_case(role)))
+            .map(|(_, role, _)| role)
+    }
+
     /// `transitions` names this column of this entity, so it is a state axis.
     pub fn is_lifecycle_column(&self, entity: EntityKey, column: &str) -> bool {
         self.state_transitions

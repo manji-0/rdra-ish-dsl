@@ -1,0 +1,29 @@
+// trap: one call writes two rows of one entity, each named by a key of the transfer. Each line writes the
+// row of its own role, both read the rows before the call, and a transfer between one account and
+// itself does not run.
+// expect MultiForbidden_Transfer_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Transfer_1: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect MultiForbidden_Transfer_2: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Account_0: native=counterexample tlc=counterexample z3=refuted
+entity Account "A" { id: Int @pk  balance: Int @range(0..2)  side: Enum(none, payer, payee) @default(none) @end(none, payer, payee) }
+entity Transfer "T" { id: Int @pk  amount: Int  status: Enum(requested, posted) @default(requested) @end(requested, posted) }
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+usecase Open "o"
+usecase Request "r"
+usecase Settle "p"
+creates(Open, Account)
+sets(Open, Account.balance == 1)
+creates(Request, Transfer)
+sets(Request, Transfer.amount == 1)
+transitions(Settle, Transfer.status, requested -> posted)
+updates(Settle, Account).role(debit)
+updates(Settle, Account).role(credit)
+sets(Settle, Account.balance == Account.balance - Transfer.amount).role(debit)
+sets(Settle, Account.balance == Account.balance + Transfer.amount).role(credit)
+transitions(Settle, Account.side, none -> payer).role(debit)
+transitions(Settle, Account.side, none -> payee).role(credit)
+forbidden(Transfer, Account, Transfer.status == posted, Account.side != payer).along(Transfer, Account).role(debit)
+forbidden(Transfer, Account, Transfer.status == posted, Account.side != payee).along(Transfer, Account).role(credit)
+forbidden(Transfer, Account, Transfer.status == posted, Account.side != payer).along(Transfer, Account).role(credit)
+forbidden(Account, balance == 2, side == payee)

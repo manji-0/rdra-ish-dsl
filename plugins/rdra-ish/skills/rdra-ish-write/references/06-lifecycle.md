@@ -142,9 +142,11 @@ nothing is `UnbindableCondition`.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).
-- One step writes one row of an entity, one for each line of a `.many()`, or every matching row of a
-  parent with `.each`. For two rows with roles, such as the accounts of a transfer, give each a use case
-  and a state between them.
+- One step writes one row of an entity, one for each line of a `.many()`, every matching row of a
+  parent with `.each`, or the rows that its keys name with `.role`. For both accounts of a transfer:
+  `updates(Settle, Account).role(debit)` and `updates(Settle, Account).role(credit)`, with the same `.role` on
+  each `sets` and `transitions` of that account. Without `.role` a line is of the use case's own row, such as the new
+  price beside the old one. Two rows that no key joins need a use case each and a state between them.
 - Cancel an order with all its lines in one call: `transitions(Cancel, Order.status, open -> cancelled)`,
   `transitions(Cancel, OrderLine.status, held -> released)` and `updates(Cancel, OrderLine).each(Order)`.
   Lines in another state stay as they are. A condition on a line must hold of each one the call would change. An

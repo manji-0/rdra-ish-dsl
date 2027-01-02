@@ -117,6 +117,17 @@ pub enum RdraError {
     #[error(".role(...) picks the key of the .along(...), .has(...) or .none(...) before it, and this constraint has none before it\n  hint: put `.role(...)` after `.along(A, B)`, `.has(...)` or `.none(...)`, or drop it")]
     RoleWithoutJoin,
 
+    #[error(".role({role}) on {pred}(...) names no row it writes\n  hint: add `updates({usecase}, {entity}).role({role})`, which writes the row that the key of this role names, or drop `.role(...)` to write the use case's own row")]
+    RoleNotUpdated {
+        pred: String,
+        usecase: String,
+        entity: String,
+        role: String,
+    },
+
+    #[error("`.role(...)` on updates(...) {detail}\n  hint: `updates(UseCase, Entity).role(role)` writes the row that a key of another row the use case writes names")]
+    UpdatesRoleInvalid { detail: String },
+
     #[error("{pred}(...) names no condition, so it states no rule\n  hint: add the condition it forbids or requires, such as `{pred}(Entity, column == value)`")]
     RuleWithoutCondition { pred: String },
 

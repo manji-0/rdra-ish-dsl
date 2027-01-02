@@ -38,7 +38,9 @@ impl<'m> Builder<'m> {
             let Some(&e) = self.ent_of.get(&ce.entity) else {
                 continue;
             };
-            let Some(p) = a.param_of(e) else { continue };
+            let Some(p) = self.line_param(a, uc, ce.entity, &ce.by) else {
+                continue;
+            };
             let Some(&var) = self.col_var.get(&(e, ce.column.clone())) else {
                 continue;
             };
@@ -209,8 +211,8 @@ impl<'m> Builder<'m> {
             let Some(&e) = self.ent_of.get(&ce.entity) else {
                 continue;
             };
-            let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, ce.column.clone())))
-            else {
+            let line = self.line_param(a, uc, ce.entity, &ce.by);
+            let (Some(p), Some(&var)) = (line, self.col_var.get(&(e, ce.column.clone()))) else {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
@@ -298,8 +300,8 @@ impl<'m> Builder<'m> {
             let Some(&e) = self.ent_of.get(&ce.entity) else {
                 continue;
             };
-            let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, ce.column.clone())))
-            else {
+            let line = self.line_param(a, uc, ce.entity, &ce.by);
+            let (Some(p), Some(&var)) = (line, self.col_var.get(&(e, ce.column.clone()))) else {
                 continue;
             };
             let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
@@ -511,8 +513,8 @@ impl<'m> Builder<'m> {
         let Some(&e) = self.ent_of.get(&ce.entity) else {
             return;
         };
-        let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, ce.column.clone())))
-        else {
+        let line = self.line_param(a, uc, ce.entity, &ce.by);
+        let (Some(p), Some(&var)) = (line, self.col_var.get(&(e, ce.column.clone()))) else {
             return;
         };
         let sites: Vec<Site> = lines.iter().map(site_of).collect();

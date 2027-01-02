@@ -1067,6 +1067,9 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
   service implements has one member for the whole call (`run_cancel_order`). Lock the rows that match in the order of
   their keys, check each, and write them all in one transaction. No trace of `--conformance` and no case of `--pbt`
   calls such a use case (the coverage lists it as left out), so test it in the service.
+- A use case with [`updates(..).role(..)`](./language-reference.md#rows-by-their-role-role) gets no function yet, and the
+  same holds of its member (`run_settle`), the traces and `--pbt`. Lock the rows of the roles in the order of their keys, so that
+  two opposite transfers do not wait for each other, and write them in one transaction.
 - The contracts and the conformance port need every entity to have a primary key. It is not
   one `Bool` column, a key over several columns does not hold the state column, and no use
   case writes a column of one. For another model the code has no contracts, its header says

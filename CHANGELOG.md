@@ -14,6 +14,13 @@
   stores them in one transaction, and the traces and the property tests call it
   ([A call on every matching row](docs/codegen.md#a-call-on-every-matching-row)).
 
+- **One call can change two rows of one entity, each by its role.** `updates(Settle, Account).role(debit)` beside
+  `updates(Settle, Account).role(credit)` moves an amount between two accounts in one step, and
+  `updates(ChangePrice, Price).role(replaces)` ends the old price as the new one is made. The role is that of a `relate`
+  key, and goes on each `sets` and `transitions` of the row. Two roles never name one row. What it cannot do yet is the
+  error `UnsupportedRole`; `codegen` leaves such a use case to the service
+  ([Rows by their role](docs/language-reference.md#rows-by-their-role-role)).
+
 ### Fixed
 
 - **The HTTP check no longer fails a correct service whose model writes `now`.** A request after a call that wrote a time

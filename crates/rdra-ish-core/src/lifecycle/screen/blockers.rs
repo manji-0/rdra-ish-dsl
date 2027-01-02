@@ -143,6 +143,7 @@ fn explain_guard(
         GuardWhy::Restrict { .. } => generic("a referencing row prevents deletion"),
         GuardWhy::AsCreated => generic("the parent changed since the call created it"),
         GuardWhy::RowsDiffer => generic("a row of the same parent has the key"),
+        GuardWhy::RolesDiffer => generic("the rows of the two roles are one"),
     }
 }
 

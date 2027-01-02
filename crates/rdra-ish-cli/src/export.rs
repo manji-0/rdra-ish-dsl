@@ -263,7 +263,8 @@ pub fn checked_bounds(
 
 /// `bounds` from the flags with `table`, the `instances` of the command's `rdra.toml`
 /// section (`section` names it), beneath them: a flag replaces the table's count of its
-/// entity. Every id the flags or the table name must be an entity of `model`.
+/// entity. Every id the flags or the table name must be an entity of `model`. An entity that
+/// neither names gets the slots one call needs of it ([`Bounds::with_roles`]).
 pub fn model_bounds(
     mut bounds: Bounds,
     table: Option<&std::collections::BTreeMap<String, NonZeroU8>>,
@@ -291,7 +292,7 @@ pub fn model_bounds(
         }
         bounds.per_entity.entry(id.clone()).or_insert(*n);
     }
-    Ok(bounds)
+    Ok(bounds.with_roles(model))
 }
 
 /// What `export --kind tla` writes: the whole system in Check mode, and a module per entity
