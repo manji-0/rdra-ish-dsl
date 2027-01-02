@@ -1,0 +1,83 @@
+// Conditions on a total (`sum(..)`, and `count(..)` beside a column): seats, an order placed once its
+// lines add up, an entry posted once it balances, and amounts of money.
+variation Side "side" {
+  debit "debit"
+  credit "credit"
+}
+entity Course "course" {
+  id: Int @pk
+  capacity: Int @range(0..2)
+}
+entity Enrolment "enrolment" {
+  id: Int @pk
+  status: Enum(active, left) @default(active) @end(active, left)
+}
+entity Entry "entry" {
+  id: Int @pk
+  status: Enum(draft, posted) @default(draft) @end(draft, posted)
+}
+entity EntryLine "line of an entry" {
+  id: Int @pk
+  side: Side
+  amount: Int @range(1..2)
+}
+entity Claim "expense claim" {
+  id: Int @pk
+  total: Money @range(0..3)
+  status: Enum(draft, filed) @default(draft) @end(draft, filed)
+}
+entity Receipt "receipt" {
+  id: Int @pk
+  amount: Money(10, 2) @range(0..3)
+  refused: Bool @default(false)
+}
+relate(Enrolment, Course, N:1)
+relate(EntryLine, Entry, N:1)
+relate(Receipt, Claim, N:1)
+
+usecase OpenCourse "open a course"
+usecase Enrol "enrol"
+usecase Leave "leave"
+creates(OpenCourse, Course)
+chooses(OpenCourse, Course.capacity)
+creates(Enrol, Enrolment)
+transitions(Leave, Enrolment.status, active -> left)
+condition SeatLeft "a seat is left"
+holds(SeatLeft, count(Enrolment, Enrolment.status == active) < Course.capacity)
+applies_to(SeatLeft, Enrol)
+required(Course, count(Enrolment, status == active) <= capacity)
+
+usecase WriteEntry "write an entry"
+usecase AddLine "add a line"
+usecase PostEntry "post an entry"
+creates(WriteEntry, Entry)
+creates(AddLine, EntryLine)
+chooses(AddLine, EntryLine.side)
+chooses(AddLine, EntryLine.amount)
+condition StillDraft "the entry is a draft"
+holds(StillDraft, Entry.status == draft)
+applies_to(StillDraft, AddLine)
+transitions(PostEntry, Entry.status, draft -> posted)
+condition Balanced "the debits equal the credits"
+holds(Balanced, sum(EntryLine.amount, EntryLine.side == debit) == sum(EntryLine.amount, EntryLine.side == credit))
+applies_to(Balanced, PostEntry)
+invariant(Entry).when(status == posted).then(sum(EntryLine.amount, side == debit) == sum(EntryLine.amount, side == credit))
+
+usecase OpenClaim "open a claim"
+usecase AttachReceipt "attach a receipt"
+usecase RefuseReceipt "refuse a receipt"
+usecase FileClaim "file a claim"
+creates(OpenClaim, Claim)
+chooses(OpenClaim, Claim.total)
+creates(AttachReceipt, Receipt)
+chooses(AttachReceipt, Receipt.amount)
+condition ClaimDraft "the claim is a draft"
+holds(ClaimDraft, Claim.status == draft)
+applies_to(ClaimDraft, AttachReceipt)
+applies_to(ClaimDraft, RefuseReceipt)
+sets(RefuseReceipt, Receipt.refused == true)
+transitions(FileClaim, Claim.status, draft -> filed)
+condition AddsUp "the receipts add up to the total"
+holds(AddsUp, sum(Receipt.amount, Receipt.refused == false) == Claim.total)
+applies_to(AddsUp, FileClaim)
+invariant(Claim).when(status == filed).then(sum(Receipt.amount, refused == false) == total)

@@ -85,8 +85,14 @@ pub(super) fn print(
         imports.insert("strconv");
     }
     let locals = || domain.fns.iter().flat_map(|f| &f.locals);
-    if locals().next().is_some() {
+    if locals().next().is_some() || domain.totals().any(|t| !t.is_count() || t.is_decimal()) {
         imports.insert("math/big");
+    }
+    if domain.adds_decimals() {
+        imports.insert("strings");
+    }
+    if domain.totals().any(super::ir::Total::writes_ints) {
+        imports.insert("strconv");
     }
     if domain.moves_dates() {
         imports.insert("fmt");
@@ -376,7 +382,7 @@ pub(super) fn doc(name: &str, lines: &[String], indent: &str) -> String {
 
 /// A Go identifier for a local name: camelCase, with a keyword given a trailing `_`.
 pub(super) fn local(snake_name: &str) -> String {
-    const TAKEN: [&str; 57] = [
+    const TAKEN: [&str; 59] = [
         "break",
         "case",
         "chan",
@@ -426,6 +432,8 @@ pub(super) fn local(snake_name: &str) -> String {
         "calculateInt",
         "intOf",
         "movedDate",
+        "sumDecimals",
+        "totalOf",
         "isBase64Text",
         "isEmailText",
         "isGuidText",
@@ -2694,6 +2702,75 @@ fn expr(
             quantified("countOf", *i, *elem, body),
             op.symbol()
         ),
+        Expr::Total(t) => {
+            let (decimal, count) = (t.is_decimal(), t.is_count());
+            let text = |n: &str, ty: Option<Scalar>| match ty {
+                Some(Scalar::Money | Scalar::Decimal) => format!("string({n})"),
+                _ => format!("strconv.FormatInt({n}, 10)"),
+            };
+            let tally = |t: &super::ir::Tally| {
+                if count && !decimal {
+                    return quantified("countOf", t.input, t.elem, &t.of);
+                }
+                let (helper, ty) = match decimal {
+                    true => ("sumDecimals", "string"),
+                    false => ("totalOf", "int64"),
+                };
+                let n = match (&t.amount, decimal) {
+                    (None, true) => "\"1\"".to_string(),
+                    (None, false) => "1".to_string(),
+                    (Some(f), true) => {
+                        let ty = match f.ty {
+                            FieldType::Scalar(ty) => Some(ty),
+                            _ => None,
+                        };
+                        text(&read(t.elem, f), ty)
+                    }
+                    (Some(f), false) => read(t.elem, f),
+                };
+                let of = quantified(helper, t.input, t.elem, &t.of);
+                format!(
+                    "{}, func({} {}) {ty} {{\n{}return {n}\n{}}})",
+                    of.strip_suffix(')').expect("a call"),
+                    row(t.elem),
+                    row_ty(t.elem),
+                    "\t".repeat(ind + 1),
+                    "\t".repeat(ind)
+                )
+            };
+            let op = t.op.symbol();
+            let left = tally(&t.left);
+            let number = match &t.right {
+                super::ir::Against::Rows(other) => {
+                    let right = tally(other);
+                    return match (decimal, count) {
+                        (true, _) => format!("compareDecimals({left}, {right}) {op} 0"),
+                        (false, true) => format!("{left} {op} {right}"),
+                        (false, false) => format!("{left}.Cmp({right}) {op} 0"),
+                    };
+                }
+                super::ir::Against::Value(Operand::Number { n, .. }) if decimal => {
+                    return format!("compareDecimals({left}, \"{n}\") {op} 0");
+                }
+                super::ir::Against::Value(Operand::Number { n, .. }) if count => {
+                    return format!("{left} {op} {n}");
+                }
+                super::ir::Against::Value(Operand::Number { n, .. }) => n.to_string(),
+                super::ir::Against::Value(v) => {
+                    let (name, wrapped) = one(v);
+                    let n = value(&name, wrapped);
+                    if decimal {
+                        let right = text(&n, v.scalar());
+                        return format!("compareDecimals({left}, {right}) {op} 0");
+                    }
+                    n
+                }
+            };
+            match count {
+                true => format!("int64({left}) {op} {number}"),
+                false => format!("{left}.Cmp(big.NewInt({number})) {op} 0"),
+            }
+        }
     }
 }
 
@@ -3193,6 +3270,51 @@ func movedDate(s string, minutes int64) (string, bool) {
 
 "#;
 
+/// Sums of amounts of any size.
+const TOTAL_OF: &str = r#"// totalOf adds up n of the rows of rows that make p hold, exact at any size.
+func totalOf[T any](rows []T, p func(T) bool, n func(T) int64) *big.Int {
+	sum := new(big.Int)
+	for _, r := range rows {
+		if p(r) {
+			sum.Add(sum, big.NewInt(n(r)))
+		}
+	}
+	return sum
+}
+
+"#;
+
+const SUM_DECIMALS: &str = r#"// sumDecimals adds up the decimal text n of the rows of rows that make p hold, exact at any size.
+func sumDecimals[T any](rows []T, p func(T) bool, n func(T) string) string {
+	sum, places := new(big.Int), 0
+	for _, r := range rows {
+		if !p(r) {
+			continue
+		}
+		whole, fraction, _ := strings.Cut(n(r), ".")
+		for ; places < len(fraction); places++ {
+			sum.Mul(sum, big.NewInt(10))
+		}
+		if units, ok := new(big.Int).SetString(whole+fraction+strings.Repeat("0", places-len(fraction)), 10); ok {
+			sum.Add(sum, units)
+		}
+	}
+	sign, digits := "", new(big.Int).Abs(sum).String()
+	if sum.Sign() < 0 {
+		sign = "-"
+	}
+	if places == 0 {
+		return sign + digits
+	}
+	if short := places + 1 - len(digits); short > 0 {
+		digits = strings.Repeat("0", short) + digits
+	}
+	point := len(digits) - places
+	return sign + digits[:point] + "." + digits[point:]
+}
+
+"#;
+
 const TRUTH: &str = r#"// truth returns what a comparison gives: nil where a null operand makes it neither.
 func truth(holds, fails bool) *bool {
 	if !holds && !fails {
@@ -3225,6 +3347,8 @@ pub(super) fn print_helpers(out: &mut String) {
         ("compareDecimals", COMPARE_DECIMALS),
         ("calculate", CALCULATE),
         ("calculateInt", CALCULATE_INT),
+        ("totalOf", TOTAL_OF),
+        ("sumDecimals", SUM_DECIMALS),
         ("intOf", INT_OF),
         ("movedDate", MOVED),
         ("truth", TRUTH),

@@ -789,6 +789,23 @@ fn the_go_property_covers_rows_by_their_role() {
     }
 }
 
+/// Conditions on a total (tests/fixtures/codegen/total_rows.rdra): generated cases take the last seat,
+/// post an entry and file a claim, and sampled cases replay.
+#[test]
+fn the_go_property_covers_a_total() {
+    let Some(proxy) = rapid() else {
+        return;
+    };
+    let model = fixtures().join("total_rows.rdra");
+    let dir = model_project("total-rows", &model, &proxy, None);
+    model_passes(&dir);
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    for call in ["Enrol", "PostEntry", "FileClaim"] {
+        let called = |l: &str| l.starts_with("C ") && l.split(' ').nth(2) == Some(call);
+        assert!(ran.lines().any(called), "no generated case runs {call}");
+    }
+}
+
 /// Calls of `updates(..).each(..)` (tests/fixtures/codegen/each_rows.rdra): generated cases cancel an
 /// order and post a batch, and sampled cases replay to the service.
 #[test]

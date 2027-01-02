@@ -287,6 +287,7 @@ fn models() -> Vec<String> {
         "adapter_names.rdra",
         "each_rows.rdra",
         "role_rows.rdra",
+        "total_rows.rdra",
     ] {
         models.push(format!(
             "crates/rdra-ish-cli/tests/fixtures/codegen/{fixture}"

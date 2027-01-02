@@ -797,6 +797,27 @@ pub struct SettleResult {
 
 Where an account has a key over several columns, the service writes the call itself. Lock the accounts in the order of their keys there too.
 
+#### A condition on a total
+
+A use case whose condition reads a [`sum` or a `count`](./language-reference.md#totals-sum-and-count) takes the rows as a
+list, as for `.none` and `.at_most`. For `holds(SeatLeft, count(Enrolment, Enrolment.status == active) < Course.capacity)`
+on `Enrol`:
+
+```rust
+pub fn enrol(parent_course: Course, enrolment_id: EnrolmentId, enrolment_rows: &[EnrolmentRow]) -> Result<EnrolResult, EnrolError>;
+```
+
+- **Which rows.** Pass the rows as the store holds them. The function counts those of this course that match, so a row
+  of another course, or a student who left, makes no difference. A row that is left out is not counted.
+- **The result.** `Rejected` with the name of the condition (`SeatLeft`) where the total does not fit.
+- **Numbers.** The sum is exact in each language, for an `Int` and for a `Money` or `Decimal`. It neither wraps nor rounds.
+- **Locks.** `execute_enrol(db, parent_course, ..)` takes the id of the course. It locks the course, then reads its
+  enrolments, in one transaction. Two calls for the last seat wait for each other, and the second is `Rejected`. A call
+  that adds a row takes the lock of the parent too, so an expense claim is not filed while a receipt is added to it.
+
+The function reads every row of the parent. Where one parent has very many, keep the total in a column and compare that,
+with a rule that holds the column to the rows.
+
 #### What a call costs
 
 Where the generated code cannot ask the database for less, the comment of `execute<UseCase>` says so in a

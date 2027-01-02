@@ -358,7 +358,7 @@ pub(super) fn binding(name: String) -> String {
 /// What a parser holds the column `wire` by: `$` and the name, with a trailing `_` where a
 /// helper of the module has the name.
 pub(super) fn column_var(wire: &str) -> String {
-    const HELPERS: [&str; 20] = [
+    const HELPERS: [&str; 21] = [
         "isDate",
         "isDateTime",
         "isEmail",
@@ -379,6 +379,7 @@ pub(super) fn column_var(wire: &str) -> String {
         "calculate",
         "whole",
         "truth",
+        "sumDecimals",
     ];
     if HELPERS.contains(&wire) {
         format!("${wire}_")
@@ -611,6 +612,23 @@ function $calculate(a: string, op: "+" | "-" | "*", b: string, precision: number
 
 "#;
 
+/// A sum of amounts of any size, on the digits.
+const SUM_DECIMALS: &str = r#"/** The sum of decimal texts, exact at any size. */
+function $sumDecimals(texts: readonly string[]): string {
+  const parts = texts.map((text) => {
+    const [whole = "", fraction = ""] = text.split(".");
+    return { whole, fraction };
+  });
+  const places = parts.reduce((most, { fraction }) => (fraction.length > most ? fraction.length : most), 0);
+  const zero = globalThis.BigInt(0);
+  const sum = parts.reduce((n, { whole, fraction }) => n + globalThis.BigInt(whole + fraction.padEnd(places, "0")), zero);
+  const digits = globalThis.String(sum < zero ? -sum : sum).padStart(places + 1, "0");
+  const point = digits.length - places;
+  return (sum < zero ? "-" : "") + digits.slice(0, point) + (places > 0 ? `.${digits.slice(point)}` : "");
+}
+
+"#;
+
 const WHOLE: &str = r#"/** `n` as an Int, or undefined where it is past what an Int holds exactly. */
 function $whole(n: number): number | undefined {
   return globalThis.Number.isSafeInteger(n) ? n + 0 : undefined;
@@ -673,13 +691,14 @@ fn names(body: &str, name: &str) -> bool {
 
 /// The private helpers `body` uses, so a strict `noUnusedLocals` build has none unused.
 fn helpers(body: &str) -> String {
-    const HELPERS: [(&str, &str); 15] = [
+    const HELPERS: [(&str, &str); 16] = [
         ("$isDate", IS_DATE),
         ("$isDateTime", IS_DATE_TIME),
         ("$compareDateTimes", COMPARE_DATE_TIMES),
         ("$compareDecimals", COMPARE_DECIMALS),
         ("$written", WRITTEN),
         ("$calculate", CALCULATE),
+        ("$sumDecimals", SUM_DECIMALS),
         ("$whole", WHOLE),
         ("$moved", MOVED),
         ("$truth", TRUTH),
@@ -2551,6 +2570,65 @@ fn expr(
             expr(domain, body, row, input),
             cmp(op)
         ),
+        Expr::Total(t) => {
+            let (decimal, count) = (t.is_decimal(), t.is_count());
+            let is_text = |ty: Option<Scalar>| matches!(ty, Some(Scalar::Money | Scalar::Decimal));
+            let tally = |t: &super::ir::Tally| {
+                let elem = row(t.elem);
+                let mut rows = input(t.input).0;
+                if t.of != Expr::True {
+                    rows.push_str(&format!(
+                        ".filter(({elem}) => {})",
+                        expr(domain, &t.of, row, input)
+                    ));
+                }
+                if count && !decimal {
+                    return format!("{rows}.length");
+                }
+                match &t.amount {
+                    None if decimal => format!("$sumDecimals({rows}.map(() => \"1\"))"),
+                    None => format!("globalThis.BigInt({rows}.length)"),
+                    Some(f) if decimal => {
+                        let n = read(t.elem, f);
+                        let text = match &f.ty {
+                            FieldType::Scalar(ty) if is_text(Some(*ty)) => n,
+                            _ => format!("`${{{n}}}`"),
+                        };
+                        format!("$sumDecimals({rows}.map(({elem}) => {text}))")
+                    }
+                    Some(f) => format!(
+                        "{rows}.reduce(($sum, {elem}) => $sum + globalThis.BigInt({}), globalThis.BigInt(0))",
+                        read(t.elem, f)
+                    ),
+                }
+            };
+            let right = match &t.right {
+                super::ir::Against::Rows(other) => tally(other),
+                super::ir::Against::Value(v) => {
+                    let (number, text) = match v {
+                        Operand::Number { n, .. } => (n.to_string(), format!("\"{n}\"")),
+                        v => {
+                            let n = one(v).1;
+                            let text = match is_text(v.scalar()) {
+                                true => n.clone(),
+                                false => format!("`${{{n}}}`"),
+                            };
+                            (n, text)
+                        }
+                    };
+                    match (decimal, count) {
+                        (true, _) => text,
+                        (false, true) => number,
+                        (false, false) => format!("globalThis.BigInt({number})"),
+                    }
+                }
+            };
+            let left = tally(&t.left);
+            match decimal {
+                true => format!("$compareDecimals({left}, {right}) {} 0", cmp(&t.op)),
+                false => format!("{left} {} {right}", cmp(&t.op)),
+            }
+        }
     }
 }
 

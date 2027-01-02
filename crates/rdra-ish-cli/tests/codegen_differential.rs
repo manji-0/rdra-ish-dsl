@@ -2291,6 +2291,15 @@ fn printed_code_writes_each_row_by_its_role() {
     ]);
 }
 
+/// A condition on a total adds up, or counts, the rows linked to the call's own
+/// (tests/fixtures/codegen/total_rows.rdra).
+#[test]
+fn printed_code_adds_up_the_rows_of_a_condition() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/total_rows.rdra".to_string(),
+    ]);
+}
+
 /// A `@version` column starts at 1 and gains 1 on each update, and a function takes the version
 /// its caller saw (tests/fixtures/codegen/seen_version.rdra).
 #[test]

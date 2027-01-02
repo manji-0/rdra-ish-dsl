@@ -1067,7 +1067,7 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 18] = [
+const MORE: [&str; 19] = [
     "composite_key_many",
     "composite_key_marks",
     "composite_key_raised",
@@ -1081,6 +1081,7 @@ const MORE: [&str; 18] = [
     "many_sale",
     "each_rows",
     "role_rows",
+    "total_rows",
     "helper_names",
     "numbered_ids",
     "value_limits",
@@ -1107,15 +1108,58 @@ fn async_rust_memory_stores_pass_as_written() {
 /// one row alone, and one row in both roles.
 #[test]
 fn the_traces_find_a_row_written_as_another_role() {
+    let faults = [
+        (
+            "i64::saturating_sub(debit.balance",
+            "i64::saturating_add(debit.balance",
+        ),
+        (
+            "balance: i64::saturating_add(credit.balance, transfer.amount)",
+            "balance: credit.balance",
+        ),
+        ("if debit.id == credit.id {", "if false {"),
+    ];
+    let faults = faults.map(|(from, to)| (from, to, "SettleTransfer"));
+    the_traces_find("role_rows", "", &faults);
+}
+
+/// The traces tell a condition on a total that counts one row too many, or the rows its conditions
+/// leave out. (The stores read the rows of one parent; `totals_are_exact` mixes in those of another.)
+#[test]
+fn the_traces_find_a_wrong_total() {
+    the_traces_find(
+        "total_rows",
+        // One student leaves and another enrols.
+        "\n[check.instances]\nEnrolment = 2\n",
+        &[
+            (
+                " < i128::from(parent_course.capacity)",
+                " <= i128::from(parent_course.capacity)",
+                "Enrol",
+            ),
+            (
+                " && (enrolment_0.status == EnrolmentStatus::Active)",
+                "",
+                "Enrol",
+            ),
+            (" && (entry_line_1.side == Side::Credit)", "", "PostEntry"),
+            (" && (!receipt_0.refused)", "", "FileClaim"),
+        ],
+    );
+}
+
+/// Each of `faults`, a text of the domain module of `model` and the one in its place, fails the traces
+/// at a call of the use case it names. `more` goes at the end of its rdra.toml.
+fn the_traces_find(model: &str, more: &str, faults: &[(&str, &str, &str)]) {
     if !tools(RUST.tools, CODEGEN) {
         return;
     }
     let dir = project(
-        "role-faults",
+        &format!("{model}-faults"),
         &RUST,
-        "stores = \"memory\"\nconformance_states = 256\n",
+        &format!("stores = \"memory\"\nconformance_states = 256\n{more}"),
     );
-    let model = fixtures().join("../role_rows.rdra");
+    let model = fixtures().join(format!("../{model}.rdra"));
     std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
     generate(&dir);
     let domain = dir.join("src/domain.rs");
@@ -1135,22 +1179,59 @@ fn the_traces_find_a_row_written_as_another_role() {
     };
     let (ok, all) = passes(&text);
     assert!(ok, "{all}");
-    let faults = [
-        (
-            "i64::saturating_sub(debit.balance",
-            "i64::saturating_add(debit.balance",
-        ),
-        (
-            "balance: i64::saturating_add(credit.balance, transfer.amount)",
-            "balance: credit.balance",
-        ),
-        ("if debit.id == credit.id {", "if false {"),
-    ];
-    for (from, to) in faults {
+    for (from, to, usecase) in faults {
         assert!(text.contains(from), "{from}");
         let (ok, all) = passes(&text.replace(from, to));
-        assert!(!ok && all.contains("SettleTransfer"), "{to}: {all}");
+        assert!(!ok && all.contains(usecase), "{to}: {all}");
     }
+}
+
+/// A total is exact at any size: an Int past what the language holds exactly, and amounts of money
+/// to the cent, below 0 and of more digits than a number has.
+fn totals_are_exact(lang: &Language, file: (&str, &str), run: &[&str]) {
+    if !tools(lang.tools, CODEGEN) {
+        return;
+    }
+    let dir = project("totals", lang, "stores = \"memory\"\n");
+    let model = fixtures().join("../total_rows.rdra");
+    std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
+    generate(&dir);
+    std::fs::copy(
+        fixtures().join(format!("../totals/{}", file.0)),
+        dir.join(file.1),
+    )
+    .unwrap();
+    let out = Command::new(run[0])
+        .args(&run[1..])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text_slashed(&out));
+}
+
+#[test]
+fn typescript_totals_are_exact() {
+    totals_are_exact(
+        &TS,
+        ("totals.ts", "src/totals.ts"),
+        &["node", "src/totals.ts"],
+    );
+}
+
+#[test]
+fn rust_totals_are_exact() {
+    totals_are_exact(
+        &RUST,
+        ("totals.rs", "tests/totals.rs"),
+        &["cargo", "test", "--quiet", "--test", "totals"],
+    );
+}
+
+#[test]
+fn go_totals_are_exact() {
+    let file = ("totals.go", "domain/totals_test.go");
+    totals_are_exact(&GO, file, &["go", "test", "./domain"]);
 }
 
 /// A model begins with its entities, and one use case may have no function: there is no service to

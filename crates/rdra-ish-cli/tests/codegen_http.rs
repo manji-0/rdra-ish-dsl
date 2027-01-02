@@ -486,6 +486,42 @@ fn a_call_on_rows_by_their_role_goes_through_a_handler() {
     finds_each(&dir, &faults);
 }
 
+/// The APIs of two calls of total_rows.rdra.
+const TOTAL_APIS: &str = r#"
+api EnrolApi "Enrol" method POST path "/courses/{course_id}/enrol" auth none
+api FileClaimApi "File" method POST path "/claims/{claim_id}/file" auth none
+maps_field(EnrolApi.course_id, Enrolment.course_id)
+maps_field(FileClaimApi.claim_id, Claim.id)
+invokes(Enrol, EnrolApi)
+invokes(FileClaim, FileClaimApi)
+"#;
+
+/// A condition on a total refuses the calls that the model does, sent through a handler.
+#[test]
+fn a_condition_on_a_total_goes_through_a_handler() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    let dir = project_of("../total_rows", "totals", SMALL_NUMBERS);
+    let model = dir.join("model/total_rows.rdra");
+    let text = std::fs::read_to_string(&model).unwrap();
+    std::fs::write(&model, format!("{text}{TOTAL_APIS}")).unwrap();
+    generate(&dir);
+    let send = r#"    let status = ticket::app::answer(db, &request.path);
+    HttpResponse { status, body: String::new() }
+"#;
+    finish(&dir, "totals.rs", send);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
+    let faults = [
+        ("full_hidden", "EnrolApi", "the model refuses the call"),
+        ("nothing_filed", "FileClaimApi", "and the model has"),
+    ];
+    finds_each(&dir, &faults);
+}
+
 /// Each mistake in a handler, as [`LINE_FAULTS`] has those of the lines.
 const FAULTS: [(&str, &str, &str); 20] = [
     (

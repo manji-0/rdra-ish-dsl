@@ -18,8 +18,8 @@ use rdra_ish_core::model::TypeDetail;
 
 use super::ir::{
     AddedRow, ArgCheck, Assigned, CmpOp, ContractDecl, DomainModel, Expected, Expr, Field,
-    FieldType, FnDecl, InputType, Move, OutKind, PortDecl, PortEntity, PortMethod, RecordDecl,
-    Scalar, SumDecl, VariantDecl,
+    FieldType, FnDecl, InputType, Move, Operand, OutKind, PortDecl, PortEntity, PortMethod,
+    RecordDecl, Scalar, SumDecl, VariantDecl,
 };
 
 /// The names the service layer declares once per module, claimed after the model's names.
@@ -1272,6 +1272,13 @@ fn quantifiers(
     bound: &mut Vec<(usize, usize)>,
     found: &mut [RowList],
 ) {
+    if let Expr::Total(t) = expr {
+        for tally in t.tallies() {
+            let of = (tally.input, tally.elem, &tally.of);
+            read_list(port, sums, f, of, false, (true, None), bound, found);
+        }
+        return;
+    }
     let (input, elem, body, neutral) = match expr {
         Expr::Not(x) => return quantifiers(port, sums, f, x, must.map(|m| !m), bound, found),
         Expr::And(xs) | Expr::Or(xs) => {
@@ -1301,6 +1308,25 @@ fn quantifiers(
         } => (Some(false), must.map(|m| !m)),
         _ => (None, None),
     };
+    let closed = joins.is_none() || must != joins;
+    let of = (input, elem, &**body);
+    read_list(port, sums, f, of, neutral, (closed, of_body), bound, found);
+}
+
+/// Adds the source of the list `input`, whose rows `elem` the expression asks `body` of. One that
+/// leaves `body` at `neutral` does not count. `closed`: a row that joins the list can turn the
+/// condition, or change a value.
+#[allow(clippy::too_many_arguments)]
+fn read_list(
+    port: &PortDecl,
+    sums: &[SumDecl],
+    f: &FnDecl,
+    (input, elem, body): (usize, usize, &Expr),
+    neutral: bool,
+    (closed, of_body): (bool, Option<bool>),
+    bound: &mut Vec<(usize, usize)>,
+    found: &mut [RowList],
+) {
     let list = (found.iter())
         .position(|l| l.name == f.inputs[input].name)
         .expect("a quantifier ranges over a list input");
@@ -1308,7 +1334,7 @@ fn quantifiers(
     if !found[list].sources.contains(&source) {
         found[list].sources.push(source);
     }
-    found[list].closed |= joins.is_none() || must != joins;
+    found[list].closed |= closed;
     let sum = sums.iter().find(|s| s.entity == found[list].entity);
     if let (Some(states), Some(sum)) = (&mut found[list].states, sum) {
         let counts = |state: &&VariantDecl| {
@@ -1395,6 +1421,7 @@ fn key_atoms<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
             key_atoms(body, out);
         }
+        Expr::Total(t) => t.tallies().for_each(|t| key_atoms(&t.of, out)),
         _ => {}
     }
 }
@@ -1430,6 +1457,16 @@ fn settled(expr: &Expr, known: &dyn Fn(&Expr) -> Option<bool>) -> Option<bool> {
         Expr::Forall { body, .. } => (settled(body, known) == Some(true)).then_some(true),
         Expr::Count { body, op, n, .. } => {
             (settled(body, known) == Some(false)).then(|| op.holds(0, i64::from(*n)))
+        }
+        // Nothing counts on either side.
+        Expr::Total(t) => {
+            let none = t.tallies().all(|t| settled(&t.of, known) == Some(false));
+            let right = match t.value() {
+                None => Some(0),
+                Some(Operand::Number { n, .. }) => Some(*n),
+                Some(_) => None,
+            };
+            right.filter(|_| none).map(|n| t.op.holds(0, n))
         }
         _ => None,
     }

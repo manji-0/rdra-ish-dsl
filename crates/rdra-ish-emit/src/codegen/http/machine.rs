@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::super::ir::{
-    Addend, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, DateLocal, DomainModel, Expr, Field,
-    FnDecl, InputType, Lit, Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar,
-    TimeOperand,
+    Addend, Against, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, DateLocal, DomainModel, Expr,
+    Field, FnDecl, InputType, Lit, Local, Operand, OutKind, PortDecl, PortMethod, RowKey, Scalar,
+    Tally, TimeOperand,
 };
 use super::super::service::computed::{self, Number};
 
@@ -574,6 +574,27 @@ impl Call<'_, '_> {
         Some(out)
     }
 
+    /// What the rows of `t` come to; `None` where that hangs on a value it does not know.
+    fn tally(&self, t: &Tally) -> Option<Val> {
+        let held = self.over(t.elem, &t.of)?;
+        let k = t.elem - self.found.len();
+        let entity = self.machine.entity(&self.f.elems[k].entity)?;
+        let rows = (self.rows.iter().enumerate()).filter(|(_, row)| row.entity == entity);
+        let mut sum = Number::parse("0")?;
+        for ((at, _), _) in rows.zip(held).filter(|(_, held)| *held) {
+            self.elems.borrow_mut()[k] = at;
+            let worth = match &t.amount {
+                None => Number::parse("1"),
+                Some(f) => match self.field(t.elem, f) {
+                    Val::Is(text) => Number::parse(&text),
+                    Val::Unknown | Val::Null => None,
+                },
+            };
+            sum = sum.calculate(ArithOp::Add, worth?);
+        }
+        sum.stored(None, None).map(Val::Is)
+    }
+
     /// `None` where the answer hangs on a value it does not know. A null meets `!=` and nothing
     /// else, as in the generated functions.
     fn eval(&self, e: &Expr) -> Option<bool> {
@@ -699,6 +720,13 @@ impl Call<'_, '_> {
             } => {
                 let count = self.over(*elem, body)?.iter().filter(|v| **v).count();
                 Some(op.holds(i64::try_from(count).ok()?, i64::from(*n)))
+            }
+            Expr::Total(t) => {
+                let right = match &t.right {
+                    Against::Rows(other) => self.tally(other)?,
+                    Against::Value(v) => self.operand(v),
+                };
+                compare(&self.tally(&t.left)?, t.op, &right, true)
             }
         }
     }

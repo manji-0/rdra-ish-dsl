@@ -550,6 +550,7 @@ fn clock_type(
             Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
                 read(body, out);
             }
+            Pred::Total(total) => total.addends.iter().for_each(|a| read(&a.of, out)),
             _ => {}
         }
     }

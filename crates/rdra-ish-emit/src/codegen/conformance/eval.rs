@@ -12,8 +12,9 @@ use rdra_ish_core::SemanticModel;
 use rdra_ish_syntax::ast::ArithOp;
 
 use crate::codegen::ir::{
-    Addend, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, CondGuard, DateLine, DateLocal,
-    EachDecl, Expr, Field, FieldType, FnDecl, Local, Operand, OutKind, Scalar, TimeOperand,
+    Addend, Against, Amount, ArgCheck, Assigned, ChangedRows, CmpOp, CondGuard, DateLine,
+    DateLocal, EachDecl, Expr, Field, FieldType, FnDecl, Local, Operand, OutKind, Scalar, Tally,
+    TimeOperand,
 };
 
 /// The var of `entity.column` in `ts`.
@@ -161,6 +162,22 @@ impl<'a> Rows<'a> {
             elem: each.rows.elem,
             body: Box::new(Expr::And(vec![each.matches.clone(), key.clone()])),
         }
+    }
+
+    /// What the rows of `t` come to.
+    fn tally(&self, t: &Tally) -> Option<i64> {
+        let mut sum = 0_i64;
+        for slot in self.slots(t.elem, &t.of)? {
+            let worth = match &t.amount {
+                None => 1,
+                Some(f) => {
+                    self.env.borrow_mut()[t.elem - self.rows.len()] = slot;
+                    self.held(t.elem, &f.wire)??
+                }
+            };
+            sum = sum.saturating_add(worth);
+        }
+        Some(sum)
     }
 
     /// The sum `name` of a number of each matching row, or of those that name the row at hand.
@@ -385,6 +402,13 @@ impl<'a> Rows<'a> {
             } => {
                 let count = self.over(*elem, body)?.iter().filter(|v| **v).count();
                 op.holds(i64::try_from(count).ok()?, i64::from(*n))
+            }
+            Expr::Total(t) => {
+                let right = match &t.right {
+                    Against::Rows(other) => self.tally(other)?,
+                    Against::Value(v) => self.number(v)??,
+                };
+                t.op.holds(self.tally(&t.left)?, right)
             }
             Expr::IntCmp {
                 row,

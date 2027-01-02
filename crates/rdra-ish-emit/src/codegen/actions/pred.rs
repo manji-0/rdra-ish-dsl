@@ -1,6 +1,8 @@
 //! A transition-system predicate as a codegen expression, and the simplifier over it.
 
 use super::*;
+use crate::codegen::ir::{Against, Tally, Total};
+use rdra_ish_core::lifecycle::Addend as TsAddend;
 
 /// Where a slot reference of a predicate points: a row, and its state when it has one.
 pub(in crate::codegen) type Bind<'a, 'd> =
@@ -74,46 +76,53 @@ pub(in crate::codegen) fn expr(
             Expr::Or(out)
         }
         Pred::Cmp(a, op, b) => atom(ts, a, *op, b, rows, bind, quant)?,
-        Pred::Total(_) => {
-            return Err("a `sum(..)`, or a `count(..)` beside a column, has no code yet".into())
+        Pred::Total(total) => {
+            let tally = |addend: &TsAddend, quant: &mut Option<&mut Quant<'_>>| {
+                let (input, elem) = bind_row(ts, total.entity, quant)?;
+                let of = expr(ts, &addend.of, rows, bind, quant);
+                let amount = (addend.amount.as_ref())
+                    .map(|t| total_value(ts, t, rows, bind, quant))
+                    .transpose();
+                unbind_row(quant);
+                let amount = match amount? {
+                    None => None,
+                    Some(Operand::Field { row, field }) if row == elem => Some(field),
+                    Some(_) => return Err("a total of no column of its rows".to_string()),
+                };
+                Ok(Tally {
+                    input,
+                    elem,
+                    of: of?,
+                    amount,
+                })
+            };
+            let [first, others @ ..] = total.addends.as_slice() else {
+                return Err("a total of nothing".into());
+            };
+            let left = tally(first, quant)?;
+            let right = match (others, &total.than) {
+                ([], Term::Int(n)) => Against::Value(Operand::Number {
+                    n: *n,
+                    ty: Scalar::Int,
+                }),
+                ([], than) => Against::Value(total_value(ts, than, rows, bind, quant)?),
+                ([other], Term::Int(0)) if other.minus => {
+                    Against::Rows(Box::new(tally(other, quant)?))
+                }
+                _ => return Err("a total the generator does not print".into()),
+            };
+            Expr::Total(Box::new(Total {
+                left,
+                op: ir_op(total.op),
+                right,
+            }))
         }
         Pred::Forall { entity, body }
         | Pred::Exists { entity, body }
         | Pred::Count { entity, body, .. } => {
-            let Some(q) = quant.as_deref_mut() else {
-                return Err(
-                    "a condition over related rows (`.has`, `.none` or a count) outside a use case's guards".into(),
-                );
-            };
-            let id = ts.entity(*entity).id.clone();
-            let (ty, fields) = (q.row_type)(&id)
-                .ok_or_else(|| format!("related rows of {id}, which has no generated type"))?;
-            let list = format!("{}_rows", snake(&id));
-            let input = match q.lists.iter().position(|(n, _)| *n == list) {
-                Some(i) => i,
-                None => {
-                    q.lists.push((list, ty.clone()));
-                    q.lists.len() - 1
-                }
-            };
-            let k = q.elems.len();
-            q.elems.push(RowParam {
-                name: format!("{}_{k}", snake(&id)),
-                param: None,
-                state: None,
-                entity: id,
-                ty,
-                fields,
-                always_null: Vec::new(),
-                any_state: false,
-                named_by: None,
-            });
-            let elem = q.n_rows + k;
-            q.stack.push(elem);
+            let (input, elem) = bind_row(ts, *entity, quant)?;
             let inner = expr(ts, body, rows, bind, quant);
-            if let Some(q) = quant.as_deref_mut() {
-                q.stack.pop();
-            }
+            unbind_row(quant);
             let body = Box::new(inner?);
             match pred {
                 Pred::Exists { .. } => Expr::Exists { input, elem, body },
@@ -128,6 +137,74 @@ pub(in crate::codegen) fn expr(
             }
         }
     })
+}
+
+/// Binds a row of the list of `entity`'s rows as the next one under the enclosing quantifiers: the
+/// list, and the row's number.
+fn bind_row(
+    ts: &TransitionSystem,
+    entity: EntId,
+    quant: &mut Option<&mut Quant<'_>>,
+) -> Result<(usize, usize), String> {
+    let Some(q) = quant.as_deref_mut() else {
+        return Err(
+                "a condition over related rows (`.has`, `.none` or a count) outside a use case's guards".into(),
+            );
+    };
+    let id = ts.entity(entity).id.clone();
+    let (ty, fields) = (q.row_type)(&id)
+        .ok_or_else(|| format!("related rows of {id}, which has no generated type"))?;
+    let list = format!("{}_rows", snake(&id));
+    let input = match q.lists.iter().position(|(n, _)| *n == list) {
+        Some(i) => i,
+        None => {
+            q.lists.push((list, ty.clone()));
+            q.lists.len() - 1
+        }
+    };
+    let k = q.elems.len();
+    q.elems.push(RowParam {
+        name: format!("{}_{k}", snake(&id)),
+        param: None,
+        state: None,
+        entity: id,
+        ty,
+        fields,
+        always_null: Vec::new(),
+        any_state: false,
+        named_by: None,
+    });
+    let elem = q.n_rows + k;
+    q.stack.push(elem);
+    Ok((input, elem))
+}
+
+fn unbind_row(quant: &mut Option<&mut Quant<'_>>) {
+    if let Some(q) = quant.as_deref_mut() {
+        q.stack.pop();
+    }
+}
+
+/// The number column `t` reads, in a total: one of the row added up, or the one beside it.
+fn total_value(
+    ts: &TransitionSystem,
+    t: &Term,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &Option<&mut Quant<'_>>,
+) -> Result<Operand, String> {
+    match value_of(ts, t, rows, bind, quant)? {
+        Given::Value(v)
+            if !v.nullable()
+                && matches!(
+                    v.scalar(),
+                    Some(Scalar::Int | Scalar::Money | Scalar::Decimal)
+                ) =>
+        {
+            Ok(v)
+        }
+        _ => Err("a total of values that are no number, or may be null".into()),
+    }
 }
 
 /// The row `at` names: a function row by `bind`, or the row of an enclosing quantifier.
@@ -566,44 +643,7 @@ fn compare_atom(
         return Ok(None);
     }
     let unsupported = || "a comparison of columns the generator does not print".to_string();
-    // Null for a column its row's state keeps null.
-    let side = |t: &Term| -> Result<Given, String> {
-        let (at, column, var) = match t {
-            Term::Slot { var, at } => match &ts.var(*var).kind {
-                VarKind::Column { column, .. } => (*at, column, Some(*var)),
-                _ => return Err(unsupported()),
-            },
-            // The row holds the derived column, which its database keeps.
-            Term::Arith(a) => (t.row().ok_or_else(unsupported)?, &a.column, None),
-            _ => return Err(unsupported()),
-        };
-        if let At::Next(p) = at {
-            let q = quant.as_deref().ok_or_else(unsupported)?;
-            let chosen = var.and_then(|var| (q.next_input)(var));
-            let Some((input, decl)) = chosen else {
-                return (q.next_value)(p, column).ok_or_else(unsupported);
-            };
-            let InputType::Value(FieldType::Scalar(ty)) = decl.ty else {
-                return Err(unsupported());
-            };
-            return Ok(Given::Value(Operand::Input {
-                input,
-                nullable: decl.nullable,
-                ty,
-            }));
-        }
-        let (row, _, decl) = resolve(at, rows, bind, quant).ok_or_else(unsupported)?;
-        if decl.always_null.contains(column) {
-            return Ok(Given::Null);
-        }
-        let field = (decl.fields.iter().find(|f| f.wire == *column))
-            .ok_or_else(unsupported)?
-            .clone();
-        if !matches!(field.ty, FieldType::Scalar(_)) {
-            return Err(unsupported());
-        }
-        Ok(Given::Value(Operand::Field { row, field }))
-    };
+    let side = |t: &Term| value_of(ts, t, rows, bind, quant);
     let literal = |n: i64, other: &Operand| match other.scalar() {
         Some(ty @ (Scalar::Int | Scalar::Money | Scalar::Decimal)) => Ok(Operand::Number { n, ty }),
         Some(ty) => Err(format!("a comparison of a {} with a number", ty.name())),
@@ -640,6 +680,53 @@ fn compare_atom(
     }
     let op = ir_op(op);
     Ok(Some(Expr::Compare { left, op, right }))
+}
+
+/// The value of a column of numbers or times, or the one written to it: null for a column its
+/// row's state keeps null.
+fn value_of(
+    ts: &TransitionSystem,
+    t: &Term,
+    rows: &[RowParam],
+    bind: Bind<'_, '_>,
+    quant: &Option<&mut Quant<'_>>,
+) -> Result<Given, String> {
+    let unsupported = || "a comparison of columns the generator does not print".to_string();
+    let (at, column, var) = match t {
+        Term::Slot { var, at } => match &ts.var(*var).kind {
+            VarKind::Column { column, .. } => (*at, column, Some(*var)),
+            _ => return Err(unsupported()),
+        },
+        // The row holds the derived column, which its database keeps.
+        Term::Arith(a) => (t.row().ok_or_else(unsupported)?, &a.column, None),
+        _ => return Err(unsupported()),
+    };
+    if let At::Next(p) = at {
+        let q = quant.as_deref().ok_or_else(unsupported)?;
+        let chosen = var.and_then(|var| (q.next_input)(var));
+        let Some((input, decl)) = chosen else {
+            return (q.next_value)(p, column).ok_or_else(unsupported);
+        };
+        let InputType::Value(FieldType::Scalar(ty)) = decl.ty else {
+            return Err(unsupported());
+        };
+        return Ok(Given::Value(Operand::Input {
+            input,
+            nullable: decl.nullable,
+            ty,
+        }));
+    }
+    let (row, _, decl) = resolve(at, rows, bind, quant).ok_or_else(unsupported)?;
+    if decl.always_null.contains(column) {
+        return Ok(Given::Null);
+    }
+    let field = (decl.fields.iter().find(|f| f.wire == *column))
+        .ok_or_else(unsupported)?
+        .clone();
+    if !matches!(field.ty, FieldType::Scalar(_)) {
+        return Err(unsupported());
+    }
+    Ok(Given::Value(Operand::Field { row, field }))
 }
 
 /// `time op now`, where `time` is a Date or DateTime column or the input written to one.
@@ -728,6 +815,7 @@ pub(super) fn set_clock(e: &mut Expr, to: usize) {
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
             set_clock(body, to);
         }
+        Expr::Total(t) => t.tallies_mut().for_each(|t| set_clock(&mut t.of, to)),
         _ => {}
     }
 }
@@ -815,6 +903,12 @@ pub(super) fn remap_lists(e: &mut Expr, to: &[usize]) {
         | Expr::Count { input, body, .. } => {
             *input = to[*input];
             remap_lists(body, to);
+        }
+        Expr::Total(t) => {
+            for tally in t.tallies_mut() {
+                tally.input = to[tally.input];
+                remap_lists(&mut tally.of, to);
+            }
         }
         _ => {}
     }

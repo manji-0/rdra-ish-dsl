@@ -1715,6 +1715,10 @@ pub(super) fn reads_input(e: &Expr, i: usize) -> bool {
         Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
             reads_input(body, i)
         }
+        Expr::Total(t) => {
+            t.tallies().any(|t| reads_input(&t.of, i))
+                || t.value().is_some_and(|v| v.reads_input(i))
+        }
         _ => false,
     }
 }

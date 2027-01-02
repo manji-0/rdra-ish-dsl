@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 34] = [
+const MODELS: [&str; 35] = [
     "skeletons/shop",
     "composite_key",
     "composite_key_many",
@@ -64,6 +64,7 @@ const MODELS: [&str; 34] = [
     "lookups",
     "each_rows",
     "role_rows",
+    "total_rows",
 ];
 
 /// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
@@ -1161,6 +1162,11 @@ fn pass_as_written(stores: &str) {
             let expected = "account 2 ok\nsettle ok\nfirst ok, second ok\nself NotEnabled\n\
                             balance 1\nbalance 5\n";
             assert_eq!(side_by_side(&dir, "role_races"), expected);
+        }
+        if model == "total_rows" && stores == "postgres" {
+            let expected = "first ok, second Rejected\nfirst ok, second NotEnabled\n\
+                            active 1\nreceipts 1\n";
+            assert_eq!(side_by_side(&dir, "total_races"), expected);
         }
         if model == "many_soft_delete" && stores == "postgres" {
             let program = fixtures().join("stores/postgres/retired.ts");

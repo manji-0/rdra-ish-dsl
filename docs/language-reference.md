@@ -2893,8 +2893,8 @@ rows where it can. The proof follows how each call changes the total by the rows
 - a limit that a condition on the same total keeps.
 
 A call on [every matching row](#every-matching-row-in-one-call-each) changes a total by rows the proof does not add up,
-so a limit on that total may stay `unproved`. `codegen` has no code for a condition with a total yet, and
-says so at the use case.
+so a limit on that total may stay `unproved`. `codegen` writes a condition with a total as one on a list of the rows
+([A condition on a total](./codegen.md#a-condition-on-a-total)).
 
 | Diagnostic | When |
 |---|---|

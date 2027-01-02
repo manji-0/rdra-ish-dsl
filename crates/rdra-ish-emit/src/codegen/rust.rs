@@ -87,6 +87,9 @@ pub(super) fn print(
     if (domain.fns.iter()).any(|f| f.locals.iter().any(|l| !l.is_whole())) {
         out.push_str(CALCULATE);
     }
+    if domain.adds_decimals() {
+        out.push_str(SUM_DECIMALS);
+    }
     out.push_str(ORDER_OF_SCALARS);
     if domain.moves_dates() {
         out.push_str(MOVED);
@@ -373,6 +376,53 @@ fn rdra_calculate(
     }
     let (sign, point) = (if rounded < 0 { "-" } else { "" }, if kept + after > 0 { "." } else { "" });
     ::core::option::Option::Some(::std::format!("{sign}{whole}{point}{fraction:0<after$}"))
+}
+
+"#;
+
+/// A sum of amounts of any size, on the digits.
+const SUM_DECIMALS: &str = r#"/// The sum of decimal texts, exact at any size.
+fn rdra_sum_decimals(texts: impl ::core::iter::Iterator<Item = ::std::string::String>) -> ::std::string::String {
+    // What each decimal place comes to, the lowest first: `places` of them are after the point.
+    let (mut sums, mut places) = (::std::vec![0_i64], 0);
+    for text in texts {
+        let (minus, whole, fraction) = rdra_decimal(&text);
+        while places < fraction.len() {
+            sums.insert(0, 0);
+            places += 1;
+        }
+        let first = places - fraction.len();
+        for (i, digit) in fraction.bytes().rev().chain(whole.bytes().rev()).enumerate() {
+            if first + i == sums.len() {
+                sums.push(0);
+            }
+            let digit = i64::from(digit - b'0');
+            sums[first + i] += if minus { -digit } else { digit };
+        }
+    }
+    // One digit each, and what is left past the highest.
+    let carried = |sums: &[i64], sign: i64| {
+        let (mut digits, mut carry) = (::std::vec::Vec::new(), 0);
+        for sum in sums {
+            let n = sign * sum + carry;
+            digits.push(n.rem_euclid(10));
+            carry = n.div_euclid(10);
+        }
+        while carry > 0 {
+            digits.push(carry % 10);
+            carry /= 10;
+        }
+        (digits, carry)
+    };
+    let (mut digits, carry) = carried(&sums, 1);
+    let minus = carry < 0;
+    if minus {
+        digits = carried(&sums, -1).0;
+    }
+    let text: ::std::string::String = digits.iter().rev().map(::std::string::ToString::to_string).collect();
+    let (whole, fraction) = text.split_at(text.len() - places);
+    let (sign, point) = (if minus { "-" } else { "" }, if places > 0 { "." } else { "" });
+    ::std::format!("{sign}{whole}{point}{fraction}")
 }
 
 "#;
@@ -1246,7 +1296,7 @@ pub(super) fn fn_ident(pascal: &str) -> String {
 }
 
 /// The private functions of the module that are not named after something of the model.
-pub(super) const HELPERS: [&str; 39] = [
+pub(super) const HELPERS: [&str; 40] = [
     "rdra_calculate",
     "rdra_check_stores_in",
     "rdra_commit_tx",
@@ -1286,6 +1336,7 @@ pub(super) const HELPERS: [&str; 39] = [
     "rdra_is_uuid",
     "rdra_pbt",
     "rdra_scaled",
+    "rdra_sum_decimals",
 ];
 
 fn comment(line: &str) -> String {
@@ -3116,6 +3167,77 @@ fn expr(
             go(body),
             op.symbol()
         ),
+        Expr::Total(t) => {
+            let decimal = t.is_decimal();
+            // A decimal's text, by its place.
+            let digits = |at: &str, wrapped: bool, ty: Option<Scalar>| match (ty, wrapped) {
+                (Some(Scalar::Money | Scalar::Decimal), true) => format!("{at}.expose().0"),
+                (Some(Scalar::Money | Scalar::Decimal), false) => format!("{at}.0"),
+                _ => format!(
+                    "::std::string::ToString::to_string({})",
+                    by_ref(&value(at, wrapped))
+                ),
+            };
+            let tally = |t: &super::ir::Tally| {
+                let mut rows = format!("{}.iter()", input(t.input).0);
+                if t.of != Expr::True {
+                    rows.push_str(&format!(".filter(|{}| {})", row(t.elem), go(&t.of)));
+                }
+                let (bound, worth) = match (&t.amount, decimal) {
+                    (None, false) => return format!("({rows}.count() as i128)"),
+                    (None, true) => ("_".to_string(), format!("{STRING}::from(\"1\")")),
+                    (Some(f), false) => (row(t.elem), format!("i128::from({})", read(&t.elem, f))),
+                    (Some(f), true) => {
+                        let ty = match f.ty {
+                            FieldType::Scalar(ty) => Some(ty),
+                            _ => None,
+                        };
+                        let text = digits(&place(&t.elem, f), f.wrapped, ty);
+                        let owned = match ty {
+                            Some(Scalar::Int) => text,
+                            _ => format!("{text}.clone()"),
+                        };
+                        (row(t.elem), owned)
+                    }
+                };
+                match decimal {
+                    true => format!("rdra_sum_decimals({rows}.map(|{bound}| {worth}))"),
+                    false => format!("{rows}.map(|{bound}| {worth}).sum::<i128>()"),
+                }
+            };
+            let right = match (&t.right, decimal) {
+                (super::ir::Against::Rows(other), _) => tally(other),
+                (super::ir::Against::Value(Operand::Number { n, .. }), false) => n.to_string(),
+                (super::ir::Against::Value(Operand::Number { n, .. }), true) => {
+                    format!("\"{n}\"")
+                }
+                (super::ir::Against::Value(v), false) => {
+                    let (at, wrapped) = one(v);
+                    format!("i128::from({})", value(&at, wrapped))
+                }
+                (super::ir::Against::Value(v), true) => {
+                    let (at, wrapped) = one(v);
+                    digits(&at, wrapped, v.scalar())
+                }
+            };
+            let left = tally(&t.left);
+            if !decimal {
+                return format!("{left} {} {right}", t.op.symbol());
+            }
+            let test = match t.op {
+                CmpOp::Eq => "is_eq",
+                CmpOp::Ne => "is_ne",
+                CmpOp::Lt => "is_lt",
+                CmpOp::Le => "is_le",
+                CmpOp::Gt => "is_gt",
+                CmpOp::Ge => "is_ge",
+            };
+            let right = match right.starts_with('"') {
+                true => right,
+                false => format!("&{right}"),
+            };
+            format!("rdra_compare_decimals(&{left}, {right}).{test}()")
+        }
     }
 }
 

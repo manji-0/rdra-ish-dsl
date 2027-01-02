@@ -1078,6 +1078,86 @@ pub enum Expr {
         op: CmpOp,
         n: u8,
     },
+    /// Rows added up, or counted beside a column: the true sum, whatever its size.
+    Total(Box<Total>),
+}
+
+/// `left op right`, where `left` is a [`Tally`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Total {
+    pub left: Tally,
+    pub op: CmpOp,
+    pub right: Against,
+}
+
+/// What the rows of the input list `input` that make `of` hold, each bound as row `elem`, come to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tally {
+    pub input: usize,
+    pub elem: usize,
+    pub of: Expr,
+    /// The number column added up, which is never null; `None` counts the rows.
+    pub amount: Option<Field>,
+}
+
+/// What a [`Tally`] is compared with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Against {
+    Rows(Box<Tally>),
+    /// A number, never null.
+    Value(Operand),
+}
+
+impl Total {
+    pub fn tallies(&self) -> impl Iterator<Item = &Tally> {
+        let right = match &self.right {
+            Against::Rows(t) => Some(&**t),
+            Against::Value(_) => None,
+        };
+        [&self.left].into_iter().chain(right)
+    }
+
+    pub fn tallies_mut(&mut self) -> impl Iterator<Item = &mut Tally> {
+        let right = match &mut self.right {
+            Against::Rows(t) => Some(&mut **t),
+            Against::Value(_) => None,
+        };
+        [&mut self.left].into_iter().chain(right)
+    }
+
+    /// The number it is compared with, when that is no tally.
+    pub fn value(&self) -> Option<&Operand> {
+        match &self.right {
+            Against::Rows(_) => None,
+            Against::Value(v) => Some(v),
+        }
+    }
+
+    /// Whether a number in it is a `Money` or a `Decimal`, which the code holds as text.
+    pub fn is_decimal(&self) -> bool {
+        let decimal = |ty: Option<Scalar>| matches!(ty, Some(Scalar::Money | Scalar::Decimal));
+        let of = |t: &Tally| match t.amount.as_ref().map(|f| &f.ty) {
+            Some(FieldType::Scalar(ty)) => decimal(Some(*ty)),
+            _ => false,
+        };
+        self.tallies().any(of) || self.value().is_some_and(|v| decimal(v.scalar()))
+    }
+
+    /// Whether an `Int` in it is added to amounts the code holds as text.
+    pub fn writes_ints(&self) -> bool {
+        let int = |t: &Tally| {
+            let ty = t.amount.as_ref().map(|f| &f.ty);
+            ty == Some(&FieldType::Scalar(Scalar::Int))
+        };
+        let value =
+            |v: &Operand| !matches!(v, Operand::Number { .. }) && v.scalar() == Some(Scalar::Int);
+        self.is_decimal() && (self.tallies().any(int) || self.value().is_some_and(value))
+    }
+
+    /// Whether it only counts.
+    pub fn is_count(&self) -> bool {
+        self.tallies().all(|t| t.amount.is_none())
+    }
 }
 
 /// A side of [`Expr::Compare`].
@@ -1444,6 +1524,20 @@ impl Expr {
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.time_cmps()
             }
+            Expr::Total(t) => t.tallies().flat_map(|t| t.of.time_cmps()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Each total in it.
+    pub fn totals(&self) -> Vec<&Total> {
+        match self {
+            Expr::Not(x) => x.totals(),
+            Expr::And(xs) | Expr::Or(xs) => xs.iter().flat_map(Expr::totals).collect(),
+            Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+                body.totals()
+            }
+            Expr::Total(t) => vec![t],
             _ => Vec::new(),
         }
     }
@@ -1455,6 +1549,11 @@ impl Expr {
             Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_row(r)),
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.reads_row(r)
+            }
+            Expr::Total(t) => {
+                t.tallies()
+                    .any(|t| t.of.reads_row(r) || (t.amount.is_some() && t.elem == r))
+                    || t.value().is_some_and(|v| v.reads_row(r))
             }
             Expr::IsNull { row, .. }
             | Expr::EnumEq { row, .. }
@@ -1499,6 +1598,10 @@ impl Expr {
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.reads_input(i)
             }
+            Expr::Total(t) => {
+                t.tallies().any(|t| t.of.reads_input(i))
+                    || t.value().is_some_and(|v| v.reads_input(i))
+            }
             Expr::InputIsNull { input }
             | Expr::InputEnumEq { input, .. }
             | Expr::InputBoolEq { input, .. }
@@ -1534,6 +1637,7 @@ impl Expr {
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.reads_sum()
             }
+            Expr::Total(t) => t.tallies().any(|t| t.of.reads_sum()),
             Expr::Compare { left, right, .. } => {
                 let sum = |o: &Operand| matches!(o, Operand::Sum { .. });
                 sum(left) || sum(right)
@@ -1549,6 +1653,10 @@ impl Expr {
             Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| x.reads_local(name)),
             Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
                 body.reads_local(name)
+            }
+            Expr::Total(t) => {
+                t.tallies().any(|t| t.of.reads_local(name))
+                    || t.value().is_some_and(|v| v.reads_local(name))
             }
             Expr::LocalIsNull { name: n }
             | Expr::TimeCmp {
@@ -1621,6 +1729,12 @@ impl Expr {
                 op,
                 n,
             },
+            Expr::Total(mut t) => {
+                for tally in t.tallies_mut() {
+                    tally.of = std::mem::replace(&mut tally.of, Expr::True).simplify();
+                }
+                Expr::Total(t)
+            }
             Expr::Not(inner) => match inner.simplify() {
                 Expr::True => Expr::False,
                 Expr::False => Expr::True,
@@ -2269,6 +2383,17 @@ impl DomainModel {
     pub fn moves_dates(&self) -> bool {
         let mut dates = self.fns.iter().flat_map(|f| &f.dates);
         dates.any(DateLocal::moves)
+    }
+
+    /// Every total the functions' conditions read.
+    pub fn totals(&self) -> impl Iterator<Item = &Total> {
+        let conditions = self.fns.iter().flat_map(FnDecl::all_conditions);
+        conditions.flat_map(|c| c.expr.totals())
+    }
+
+    /// Whether a function adds up amounts it holds as text.
+    pub fn adds_decimals(&self) -> bool {
+        self.totals().any(Total::is_decimal)
     }
 
     /// Whether a function takes the current time.
