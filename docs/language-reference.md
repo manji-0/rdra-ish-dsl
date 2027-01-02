@@ -1466,8 +1466,8 @@ What one step cannot do is the error `UnsupportedRole`, which gives the reason:
 - the use case has `.each(..)` or `.many()` too, or runs as several transactions.
 
 `check` explores as many rows of the entity as one call writes, two accounts here, and its `bounds:` line says so
-([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)). `codegen` leaves the use case to the service
-([Known limitations](./codegen.md#known-limitations)).
+([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)). `codegen` writes the
+call as one function with an argument for each row ([A call on rows by their role](./codegen.md#a-call-on-rows-by-their-role)).
 
 #### Choosing a value again: `chooses`
 

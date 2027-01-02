@@ -1,0 +1,27 @@
+// One call that takes a text for the same column of two rows: both checks of it are one condition
+// of the function, and the file still holds what the checks call.
+entity Account "account" {
+  id: Int @pk
+  note: String(1..9) @null
+  mail: String @format(email) @null
+}
+entity Transfer "transfer" {
+  id: Int @pk
+  status: Enum(requested, posted) @default(requested) @end(requested, posted)
+}
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+
+usecase OpenAccount "open an account"
+usecase RequestTransfer "request a transfer"
+usecase SettleTransfer "settle a transfer"
+
+creates(OpenAccount, Account)
+creates(RequestTransfer, Transfer)
+transitions(SettleTransfer, Transfer.status, requested -> posted)
+updates(SettleTransfer, Account).role(debit)
+updates(SettleTransfer, Account).role(credit)
+sets(SettleTransfer, Account.note == present).role(debit)
+sets(SettleTransfer, Account.note == present).role(credit)
+sets(SettleTransfer, Account.mail == present).role(debit)
+sets(SettleTransfer, Account.mail == present).role(credit)

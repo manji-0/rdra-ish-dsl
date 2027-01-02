@@ -772,6 +772,23 @@ fn the_go_property_covers_keys_over_several_columns() {
     sampled_cases_replay(&dir, &model, 24);
 }
 
+/// Calls of `updates(..).role(..)` (tests/fixtures/codegen/role_rows.rdra): generated cases settle a
+/// transfer, whose accounts no case names, and change a price, and sampled cases replay.
+#[test]
+fn the_go_property_covers_rows_by_their_role() {
+    let Some(proxy) = rapid() else {
+        return;
+    };
+    let model = fixtures().join("role_rows.rdra");
+    let dir = model_project("role-rows", &model, &proxy, None);
+    model_passes(&dir);
+    let ran = sampled_cases_replay(&dir, &model, 24);
+    for call in ["SettleTransfer", "ChangePrice"] {
+        let called = |l: &str| l.starts_with("C ") && l.split(' ').nth(2) == Some(call);
+        assert!(ran.lines().any(called), "no generated case runs {call}");
+    }
+}
+
 /// Calls of `updates(..).each(..)` (tests/fixtures/codegen/each_rows.rdra): generated cases cancel an
 /// order and post a batch, and sampled cases replay to the service.
 #[test]

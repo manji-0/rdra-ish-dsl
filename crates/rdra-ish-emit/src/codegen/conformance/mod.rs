@@ -322,6 +322,7 @@ pub(super) fn port(
             rows.push(Arg {
                 name: r.name.clone(),
                 ty: id_of(&r.entity)?,
+                named_by: r.named_by.clone(),
             });
         }
         let marks = first
@@ -336,6 +337,7 @@ pub(super) fn port(
                 Arg {
                     name: m.name.clone(),
                     ty: decl.id_ty.clone(),
+                    named_by: None,
                 }
             })
             .collect();
@@ -373,6 +375,7 @@ pub(super) fn port(
                     choices.push(Arg {
                         name,
                         ty: c.enum_ty.clone(),
+                        named_by: None,
                     });
                 }
             }
@@ -404,6 +407,7 @@ pub(super) fn port(
             event: first.event_in.as_ref().map(|e| Arg {
                 name: e.name.clone(),
                 ty: e.ty.clone(),
+                named_by: None,
             }),
             inputs,
             choices,
@@ -2860,12 +2864,41 @@ impl<'a> Cx<'a> {
             } else if self.past_the_clock(action, params, state) {
                 LeftOut::PastClock
             } else {
-                return !self.past_its_call(act, params, state);
+                return self.names_its_rows(action, params, state)
+                    && !self.past_its_call(act, params, state);
             };
             untried(why, params);
             false
         });
         bindings.into_iter().map(Vec::into).collect()
+    }
+
+    /// Whether each row written by its role is the one that the key names. No call gives another:
+    /// the service reads the id from the row that holds it ([`PortMethod::passed`]).
+    fn names_its_rows(
+        &self,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> bool {
+        action.guards.iter().all(|g| {
+            let rdra_ish_core::lifecycle::Pred::Cmp(
+                rdra_ish_core::lifecycle::Term::Slot {
+                    var,
+                    at: rdra_ish_core::lifecycle::At::Param(c),
+                },
+                _,
+                rdra_ish_core::lifecycle::Term::Index(rdra_ish_core::lifecycle::At::Param(q)),
+            ) = &g.pred
+            else {
+                return true;
+            };
+            let [c, q] = [c, q].map(|p| usize::from(*p));
+            let key = || state.get(self.ts, *var, usize::from(params[c]));
+            g.why != rdra_ish_core::lifecycle::GuardWhy::Owner
+                || !action.writes_by_role(q)
+                || self.ts.var(*var).domain.slot(key()) == Some(params[q])
+        })
     }
 
     /// The refused call of `act` at `params` in `state`, with the kind the functions refuse it
@@ -3626,6 +3659,8 @@ impl<'a> Cx<'a> {
                 let rows = self.rows(f, action, params, state);
                 if !self.links_hold(f, action, params, state) || !rows.checks_pass(f) {
                     Some(("InvalidArgument", Vec::new()))
+                } else if !rows.distinct(f) {
+                    Some(("NotEnabled", Vec::new()))
                 } else if !rows.allows(f) {
                     let failed = rows.failed(f).into_iter().map(|c| c.id.clone()).collect();
                     Some(("Rejected", failed))

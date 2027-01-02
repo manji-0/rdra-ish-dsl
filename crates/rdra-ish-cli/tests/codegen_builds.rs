@@ -73,6 +73,8 @@ fn models() -> Vec<String> {
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/many_stock.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/many_total.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/each_rows.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/role_rows.rdra".to_string());
+    models.push("crates/rdra-ish-cli/tests/fixtures/codegen/role_texts.rdra".to_string());
     models.push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_key.rdra".to_string());
     models
         .push("crates/rdra-ish-cli/tests/fixtures/codegen/composite_foreign_key.rdra".to_string());

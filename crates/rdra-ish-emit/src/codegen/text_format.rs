@@ -18,8 +18,8 @@ pub(super) struct Check {
 pub(super) fn checked(domain: &DomainModel) -> impl Iterator<Item = TextFormat> + '_ {
     TextFormat::ALL.into_iter().filter(|format| {
         let checks = |c: &Expr| {
-            matches!(c, Expr::Takes { column, .. }
-                if matches!(&column.limit, Limit::Text { format: Some(f), .. } if f == format))
+            (c.column_limits().iter())
+                .any(|l| matches!(&l.limit, Limit::Text { format: Some(f), .. } if f == format))
         };
         (domain.fns.iter()).any(|f| f.all_conditions().any(|c| checks(&c.expr)))
     })

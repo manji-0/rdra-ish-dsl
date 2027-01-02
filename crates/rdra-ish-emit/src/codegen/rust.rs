@@ -2072,6 +2072,17 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             invalid(message)
         ));
     }
+    for d in &f.distinct {
+        let (a, b) = d.rows;
+        let same = (d.key.parts.iter())
+            .map(|f| format!("{} == {}", read(a, f), read(b, f)))
+            .collect::<Vec<_>>();
+        body.push_str(&format!(
+            "    // One row cannot be both.\n    if {} {{\n        return {RESULT}::Err({error}::NotEnabled(NotEnabled::new({})));\n    }}\n",
+            same.join(" && "),
+            string_literal(&f.usecase)
+        ));
+    }
     // The name of the list that holds the changed rows of `list`.
     let out_rows = |list: &ChangedRows| ident(&format!("out_{}", list.field));
     let total = |t: &EachTotal, elem: usize, rows: &str| {

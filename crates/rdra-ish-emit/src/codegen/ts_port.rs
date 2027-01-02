@@ -20,7 +20,7 @@ use super::ts::{
 
 /// `(name, type)` per argument of a method's `prepare`, after the caller.
 pub(super) fn params(m: &PortMethod) -> Vec<(String, String)> {
-    m.args()
+    m.passed()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
                 (local(&a.name), a.ty.clone())
@@ -957,7 +957,10 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
             ));
         }
         let mut i = 0usize;
+        // The arguments of a trace that the port does not take.
+        let skipped = std::cell::Cell::new(0usize);
         let mut arg = |p: &mut String, reader: String| -> String {
+            i += skipped.take();
             let name = format!("$a{i}");
             p.push_str(&format!(
                 "      const {name} = $confArg(values, {i}, {reader});\n      if (!{name}.ok) {{\n        return {name};\n      }}\n"
@@ -966,7 +969,15 @@ function $confTry<T>(f: () => Promise<Result<T, unknown>>): Promise<Result<T, un
             format!("{name}.value")
         };
         let mut args = Vec::new();
-        for (a, (name, _)) in m.args().zip(params(m)) {
+        let mut names = params(m).into_iter().map(|(name, _)| name);
+        for a in m.args() {
+            if a.named_by().is_some() {
+                skipped.set(skipped.get() + 1);
+                continue;
+            }
+            let name = names
+                .next()
+                .expect("each argument that is passed has a name");
             let value = match a {
                 PortArg::Id(a) => arg(&mut *p, reader(domain, &FieldType::Id(a.ty.clone()), false)),
                 PortArg::Event(a) => {

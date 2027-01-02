@@ -6,15 +6,15 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeSet;
 
 use rdra_ish_core::lifecycle::{Guard, ModelRef, Param, Site};
-use rdra_ish_core::model::{ColumnChoice, ConditionKey, LinkKind, SetValue};
+use rdra_ish_core::model::{ColumnChoice, ConditionKey, EntityKey, FkId, LinkKind, SetValue};
 use rdra_ish_syntax::ast::ArithOp;
 
 use super::each::{gather, one_target, Parts, Spread};
 use super::pred::Given;
 use super::*;
 use crate::codegen::ir::{
-    Addend, Ceiling, ChangedRows, Chosen, ColumnLimit, EachTotal, EventIn, Limit, Local, LocalOf,
-    MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent, RowKey, StateCondition,
+    Addend, Ceiling, ChangedRows, Chosen, ColumnLimit, Distinct, EachTotal, EventIn, Limit, Local,
+    LocalOf, MarkDecl, MarkIn, MarkOut, MarkSource, NamedBy, RaisedEvent, RowKey, StateCondition,
 };
 
 mod dates;
@@ -39,6 +39,27 @@ pub(super) struct ActionCx<'a> {
     pub(super) names: &'a InputNames,
     /// The rows it changes several of (`.each`), whose params are the action's last.
     pub(super) each: Option<&'a Spread>,
+}
+
+/// The param of the row that a line of the use case on an entity, with the `.role(..)` selectors,
+/// writes: the row of the role it names, else the use case's own.
+pub(super) fn written_param(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    action: &Action,
+    (uc, entity, by): (UseCaseKey, EntityKey, &[String]),
+) -> Option<usize> {
+    let role = model.role_written(uc, entity, by);
+    (action.params.iter().enumerate()).position(|(p, param)| {
+        ts.entity(param.entity).key == entity
+            && match (role, param.role) {
+                (Some(role), ParamRole::Parent { key }) => {
+                    model.key_named(model.foreign_key(key), role)
+                }
+                (Some(_), _) => false,
+                (None, of) => of.is_written() && !action.continues(p),
+            }
+    })
 }
 
 /// The arms a function takes of each param's state tag: `(from, to)` by value names.
@@ -113,6 +134,7 @@ pub(super) fn function(
     // A number is calculated once the conditions that need none of them hold.
     conditions.sort_by_key(|c| locals.iter().any(|l| c.expr.reads_local(&l.name)));
     f.raised_on_checks(&mut checks)?;
+    let distinct = f.distinct()?;
     let raised = f.raised(&effects.raised_at, &inputs, &outputs)?;
     let marks_out = f.marks_out(&effects.runs, &inputs, &outputs, marks)?;
     let chosen = f.chosen();
@@ -158,6 +180,7 @@ pub(super) fn function(
         rows,
         inputs,
         checks,
+        distinct,
         conditions,
         state_conditions,
         locals,
@@ -783,6 +806,7 @@ impl ActionCx<'_> {
                 continue;
             }
             let base = match param.role {
+                ParamRole::Parent { key } if self.action.writes_by_role(p) => self.role_name(key),
                 ParamRole::Parent { .. } => format!("parent_{}", snake(&self.entity_id(p))),
                 ParamRole::Triggered => format!("raised_{}", snake(&self.entity_id(p))),
                 _ => snake(&self.entity_id(p)),
@@ -803,9 +827,67 @@ impl ActionCx<'_> {
                 fields: picked[p].fields.clone(),
                 always_null: picked[p].always_null.clone(),
                 any_state: false,
+                named_by: None,
             });
         }
+        for p in 0..self.action.params.len() {
+            if let (Some(&r), Some(by)) = (row_of.get(&p), self.named_by(p, &rows, &row_of)) {
+                rows[r].named_by = Some(by);
+            }
+        }
         (rows, row_of)
+    }
+
+    /// What the inputs of the columns of row `p` are named after: its role, where it has one, so
+    /// that two rows of one entity take a value each.
+    fn input_base(&self, p: usize) -> String {
+        match self.action.params[p].role {
+            ParamRole::Parent { key } if self.action.writes_by_role(p) => self.role_name(key),
+            _ => self.entity_id(p),
+        }
+    }
+
+    /// The name of a row written by the role of the key `fk`, which its column has too
+    /// (`debit_id`).
+    fn role_name(&self, fk: FkId) -> String {
+        snake(self.model.key_role(self.model.foreign_key(fk)))
+    }
+
+    /// Where the id of the row `p` is, when the use case writes it by its role and a row it loads
+    /// has that key.
+    fn named_by(
+        &self,
+        p: usize,
+        rows: &[RowParam],
+        row_of: &BTreeMap<usize, usize>,
+    ) -> Option<NamedBy> {
+        if !self.action.writes_by_role(p) {
+            return None;
+        }
+        self.action.guards.iter().find_map(|g| {
+            let Pred::Cmp(Term::Slot { var, at }, TsCmp::Eq, Term::Index(At::Param(q))) = &g.pred
+            else {
+                return None;
+            };
+            let (VarKind::Owner { fk, .. }, At::Param(c)) = (&self.ts.var(*var).kind, at) else {
+                return None;
+            };
+            let [(column, _)] = self.model.foreign_key(*fk).columns.as_slice() else {
+                return None;
+            };
+            let row = *row_of.get(&usize::from(*c))?;
+            let field = (rows[row].fields.iter()).find(|f| f.wire == *column && !f.wrapped)?;
+            (g.why == GuardWhy::Owner && usize::from(*q) == p).then(|| NamedBy {
+                row,
+                field: field.clone(),
+            })
+        })
+    }
+
+    /// The param of the row that a line of the use case on `entity` with the selectors `by`
+    /// writes: the one of its role, or the use case's own.
+    fn row_written(&self, uc: UseCaseKey, entity: EntityKey, by: &[String]) -> Option<usize> {
+        written_param(self.model, self.ts, self.action, (uc, entity, by))
     }
 
     /// Whether a guard other than the run mark reads param `p`: an earlier step's row it
@@ -1193,11 +1275,7 @@ impl ActionCx<'_> {
             if !version || self.model.use_cases[ce.origin].id != self.usecase {
                 continue;
             }
-            let written = (self.action.params.iter().enumerate()).position(|(p, param)| {
-                self.ts.entity(param.entity).key == ce.entity
-                    && param.role.is_written()
-                    && !self.action.continues(p)
-            });
+            let written = self.row_written(ce.origin, ce.entity, &ce.by);
             if let Some(p) = written {
                 let entry = writes.entry((p, ce.column.clone()));
                 entry.or_insert(Write::Add(k));
@@ -1686,10 +1764,7 @@ impl Frame<'_> {
         let mut outputs: Vec<RowOut<Draft>> = Vec::new();
         for (p, param) in self.cx.action.params.iter().enumerate() {
             // A parent, an earlier step's row, and the row an event was raised on are read only.
-            if matches!(
-                param.role,
-                ParamRole::Parent { .. } | ParamRole::Earlier { .. } | ParamRole::Triggered
-            ) {
+            if !self.cx.action.writes_row(p) {
                 continue;
             }
             let entity = self.cx.entity_id(p);
@@ -1731,7 +1806,10 @@ impl Frame<'_> {
                 }
             }
             outputs.push(RowOut {
-                name: snake(&entity),
+                name: match param.role {
+                    ParamRole::Parent { .. } => self.rows[self.row_of[&p]].name.clone(),
+                    _ => snake(&entity),
+                },
                 param: p,
                 kind: OutKind::Row {
                     ty: target.ty,
@@ -2234,7 +2312,7 @@ impl Frame<'_> {
                 // A child written first may already take its created parent's chosen key.
                 let input = input_index(
                     inputs,
-                    self.input_name(entity, &target.wire),
+                    self.input_name(&self.cx.input_base(p), &target.wire),
                     InputType::Value(target.ty.clone()),
                     format!("The value the use case writes to {entity}.{}.", target.wire),
                 );
@@ -2370,7 +2448,7 @@ impl Frame<'_> {
                     Some(Some(Lit::Int(_))) if is_time => {
                         let i = input_index(
                             inputs,
-                            self.input_name(entity, &target.wire),
+                            self.input_name(&self.cx.input_base(p), &target.wire),
                             InputType::Value(target.ty.clone()),
                             format!("{entity}.{} of the created row.", target.wire),
                         );
@@ -2390,7 +2468,7 @@ impl Frame<'_> {
                     None => {
                         let i = input_index(
                             inputs,
-                            self.input_name(entity, &target.wire),
+                            self.input_name(&self.cx.input_base(p), &target.wire),
                             InputType::Value(target.ty.clone()),
                             format!("{entity}.{} of the created row.", target.wire),
                         );
@@ -2483,11 +2561,14 @@ impl Frame<'_> {
         let cx = self.cx;
         let body = cx.model.conditions[cond].body.as_ref();
         let conds = body.map_or(&[][..], |b| &b.conds);
+        let by = body.map_or(&[][..], |b| &b.by);
+        let ActionOrigin::UseCase { uc, .. } = cx.action.origin else {
+            return Ok(Vec::new());
+        };
         (conds.iter())
             .filter_map(|c| c.seen_version(cx.model))
             .map(|seen| {
-                let written = (cx.action.params.iter())
-                    .position(|p| cx.ts.entity(p.entity).key == seen.entity && p.role.is_written());
+                let written = cx.row_written(uc, seen.entity, by);
                 let row = written.and_then(|p| self.row_of.get(&p).copied());
                 let field = row.and_then(|r| Some((r, self.field(r, &seen.column)?.clone())));
                 field.ok_or_else(|| unsupported("the version of a row the function does not take"))
@@ -2845,9 +2926,11 @@ impl Frame<'_> {
                     }
                     for (row, field) in self.seen_versions(cond)? {
                         let entity = &self.rows[row].entity;
+                        let base = (self.rows[row].param)
+                            .map_or_else(|| entity.clone(), |p| cx.input_base(p));
                         let input = input_index(
                             inputs,
-                            self.input_name(entity, &field.wire),
+                            self.input_name(&base, &field.wire),
                             InputType::Value(field.ty.clone()),
                             format!("The {entity}.{} the caller last saw.", field.wire),
                         );
@@ -2896,6 +2979,8 @@ impl Frame<'_> {
                         ));
                     }
                 }
+                // `distinct` reads it.
+                GuardWhy::RolesDiffer => {}
                 // A later row of one call under a key of another row of it.
                 GuardWhy::RowsDiffer => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
@@ -3010,11 +3095,34 @@ impl Frame<'_> {
             child_field,
             parent: qr,
             parent_field,
-            message: format!(
-                "rdra-ish: the {} row is not a child of the {} row",
-                self.rows[cr].entity, self.rows[qr].entity
-            ),
+            message: match &self.rows[qr].named_by {
+                Some(_) => format!(
+                    "rdra-ish: the row `{}` is not the one the {} row names",
+                    self.rows[qr].name, self.rows[cr].entity
+                ),
+                None => format!(
+                    "rdra-ish: the {} row is not a child of the {} row",
+                    self.rows[cr].entity, self.rows[qr].entity
+                ),
+            },
         })
+    }
+
+    /// The rows that the use case writes by two roles, or by a role beside its own row.
+    fn distinct(&self) -> Result<Vec<Distinct>, Skip> {
+        let of = |guard: &Guard| {
+            let Pred::Cmp(Term::Index(a), TsCmp::Ne, Term::Index(b)) = &guard.pred else {
+                return None;
+            };
+            let rows = (self.bind(*a)?.0, self.bind(*b)?.0);
+            let row = &self.rows[rows.1];
+            let key = self.cx.domain.row_key(&row.entity, &row.fields);
+            Some(Distinct { rows, key: key? })
+        };
+        (self.cx.action.guards.iter())
+            .filter(|g| g.why == GuardWhy::RolesDiffer)
+            .map(|g| of(g).ok_or_else(|| unsupported("two rows by their roles it does not take")))
+            .collect()
     }
 
     /// Whether an `Owner` guard joins two rows an earlier step wrote, each an argument.
@@ -3395,7 +3503,8 @@ impl Cells<'_, '_> {
         let value = self.with_row(o, |row| row.value(&field.wire));
         value.unwrap_or_else(|why| {
             let entity = self.frame.cx.entity_id(self.outputs[o].param);
-            let name = self.frame.input_name(&entity, &field.wire);
+            let base = self.frame.cx.input_base(self.outputs[o].param);
+            let name = self.frame.input_name(&base, &field.wire);
             let input = input_index(
                 self.inputs,
                 name.clone(),

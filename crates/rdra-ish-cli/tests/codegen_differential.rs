@@ -2282,6 +2282,15 @@ fn printed_code_changes_every_matching_row() {
     ]);
 }
 
+/// A call of `updates(..).role(..)` takes each row by its role, and writes the row of a role only as
+/// the lines of that role say (tests/fixtures/codegen/role_rows.rdra).
+#[test]
+fn printed_code_writes_each_row_by_its_role() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/role_rows.rdra".to_string(),
+    ]);
+}
+
 /// A `@version` column starts at 1 and gains 1 on each update, and a function takes the version
 /// its caller saw (tests/fixtures/codegen/seen_version.rdra).
 #[test]

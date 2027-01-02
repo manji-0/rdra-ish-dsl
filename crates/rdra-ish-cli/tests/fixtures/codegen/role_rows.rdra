@@ -1,0 +1,62 @@
+// Two rows of one entity in one call, each by its role (`updates(..).role(..)`): both accounts of a
+// transfer, and the price that a new one ends.
+entity Account "account" {
+  id: Int @pk
+  balance: Int @range(0..5)
+  state: Enum(open, closed) @default(open)
+  version: Int @version @default(1)
+}
+entity Transfer "transfer" {
+  id: Int @pk
+  amount: Int @range(1..2)
+  status: Enum(requested, posted) @default(requested) @end(requested, posted)
+  posted_at: DateTime @null
+}
+entity Price "price" {
+  id: Int @pk
+  amount: Int
+  state: Enum(current, ended) @default(current) @end(current, ended)
+  ended_at: DateTime @null
+}
+relate(Transfer, Account, N:1).role(debit)
+relate(Transfer, Account, N:1).role(credit)
+relate(Price, Price, N:1).optional().role(replaces)
+
+usecase OpenAccount "open an account"
+usecase CloseAccount "close an account"
+usecase RequestTransfer "request a transfer"
+usecase SettleTransfer "settle a transfer"
+usecase SetPrice "set the first price"
+usecase ChangePrice "change the price"
+
+creates(OpenAccount, Account)
+chooses(OpenAccount, Account.balance)
+transitions(CloseAccount, Account.state, open -> closed)
+creates(RequestTransfer, Transfer)
+chooses(RequestTransfer, Transfer.amount)
+
+transitions(SettleTransfer, Transfer.status, requested -> posted)
+sets(SettleTransfer, Transfer.posted_at == now)
+updates(SettleTransfer, Account).role(debit)
+updates(SettleTransfer, Account).role(credit)
+sets(SettleTransfer, Account.balance == Account.balance - Transfer.amount).role(debit)
+sets(SettleTransfer, Account.balance == Account.balance + Transfer.amount).role(credit)
+sets(SettleTransfer, Account.version == Account.version + 1).role(debit)
+sets(SettleTransfer, Account.version == Account.version + 1).role(credit)
+condition DebitOpen "the account it takes from is open"
+holds(DebitOpen, Account.state == open).role(debit)
+applies_to(DebitOpen, SettleTransfer)
+condition CreditOpen "the account it gives to is open"
+holds(CreditOpen, Account.state == open).role(credit)
+applies_to(CreditOpen, SettleTransfer)
+condition Covered "the account holds the amount"
+holds(Covered, Account.balance >= Transfer.amount).role(debit)
+applies_to(Covered, SettleTransfer)
+
+creates(SetPrice, Price)
+chooses(SetPrice, Price.amount)
+creates(ChangePrice, Price)
+chooses(ChangePrice, Price.amount)
+updates(ChangePrice, Price).role(replaces)
+transitions(ChangePrice, Price.state, current -> ended).role(replaces)
+sets(ChangePrice, Price.ended_at == now).role(replaces)

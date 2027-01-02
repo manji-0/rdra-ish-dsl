@@ -613,9 +613,14 @@ impl<'a> Rows<'a> {
         })
     }
 
+    /// Whether the rows that `f` writes by two roles are two.
+    pub fn distinct(&self, f: &FnDecl) -> bool {
+        (f.distinct.iter()).all(|d| self.at(d.rows.0) != self.at(d.rows.1))
+    }
+
     /// Whether `f` runs on these rows: no condition is false and every check passes.
     pub fn allows(&self, f: &FnDecl) -> bool {
-        self.failed(f).is_empty() && self.checks_pass(f)
+        self.failed(f).is_empty() && self.checks_pass(f) && self.distinct(f)
     }
 }
 

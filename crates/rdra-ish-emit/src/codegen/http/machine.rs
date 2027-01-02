@@ -232,7 +232,7 @@ impl<'a> Machine<'a> {
             .map(|c| c.label.as_str())
             .collect();
         if labels.is_empty() {
-            "not possible in the current state".to_string()
+            IMPOSSIBLE.to_string()
         } else {
             labels.join("; ")
         }
@@ -251,6 +251,9 @@ pub(super) fn key_text(key: &RowKey, columns: &[Field], texts: &[String]) -> Str
     });
     parts.collect::<Vec<_>>().join(",")
 }
+
+/// The detail of a `NotEnabled` that no condition is behind.
+const IMPOSSIBLE: &str = "not possible in the current state";
 
 /// One call of one function.
 struct Call<'c, 'a> {
@@ -282,6 +285,9 @@ impl Call<'_, '_> {
                 Some(false) => return invalid(),
                 None => return Verdict::Unknown,
             }
+        }
+        if (self.f.distinct.iter()).any(|d| self.found[d.rows.0] == self.found[d.rows.1]) {
+            return Verdict::Refused(Refusal::of("NotEnabled", 409, IMPOSSIBLE.to_string()));
         }
         for c in &self.f.conditions {
             self.own.set(false);

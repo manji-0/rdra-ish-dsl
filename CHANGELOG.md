@@ -18,8 +18,10 @@
   `updates(Settle, Account).role(credit)` moves an amount between two accounts in one step, and
   `updates(ChangePrice, Price).role(replaces)` ends the old price as the new one is made. The role is that of a `relate`
   key, and goes on each `sets` and `transitions` of the row. Two roles never name one row. What it cannot do yet is the
-  error `UnsupportedRole`; `codegen` leaves such a use case to the service
-  ([Rows by their role](docs/language-reference.md#rows-by-their-role-role)).
+  error `UnsupportedRole` ([Rows by their role](docs/language-reference.md#rows-by-their-role-role)). `codegen` writes it in
+  Rust, TypeScript and Go as one function with an argument for each row; `execute_settle` takes the transfer's id, reads both
+  accounts' ids from it, and locks the accounts in the order of their ids
+  ([A call on rows by their role](docs/codegen.md#a-call-on-rows-by-their-role)).
 
 ### Fixed
 

@@ -36,7 +36,8 @@ slow-timeout = "10s"
 # to 10 s here on warm caches. Its three `_runs_with_a_harness_file` tests build and run one such
 # service each: 3 to 10 s here. Its `_memory_stores_pass_as_written` tests build and run three
 # services each: 4 to 12 s here. Its `_a_call_takes_further_rows` and
-# `_each_line_takes_from_its_own_product` tests build and run one each. Its tests of `value_tests`
+# `_each_line_takes_from_its_own_product` tests build and run one each, and
+# `the_traces_find_a_row_written_as_another_role` one for each of its faults. Its tests of `value_tests`
 # build the tests of one service a language, or of several.
 # codegen_http's tests build a service each, and nine run it for each of their mistakes: 60 s and
 # 9 s here in Rust, 50 s and 8 s in TypeScript, 85 s and 7 s in Go.
@@ -65,6 +66,7 @@ not (
       | test(=printed_code_agrees_on_the_use_case_vocabulary)
       | test(=printed_code_adds_to_a_column)
       | test(=printed_code_changes_every_matching_row)
+      | test(=printed_code_writes_each_row_by_its_role)
       | test(=printed_code_adds_one_column_to_another)
       | test(=printed_code_compares_keys)
       | test(=printed_code_copies_calculated_numbers)
@@ -73,15 +75,15 @@ not (
   | (binary_id(rdra-ish-cli::codegen_builds) & (test(=go_builds) | test(=rust_builds) | test(=typescript_builds) | test(=rust_probes_name_every_contract) | test(=typescript_probes_name_every_contract)))
   | (binary_id(rdra-ish-cli::codegen_behaviour) & (test(=go_behaves) | test(=go_states_are_not_built_outside) | test(=rust_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=typescript_a_use_case_takes_the_capability_of_an_actor_that_performs_it) | test(=go_visitor_fails_to_compile_on_a_new_state) | test(=go_a_use_case_takes_the_capability_of_an_actor_that_performs_it)))
   | (binary_id(rdra-ish-cli::codegen_conformance) & test(=go_harness_tells_faults_apart))
-  | (binary_id(rdra-ish-cli::codegen_pbt_rust) & (test(=the_rust_property_finds_the_faults_check_code_run_passes) | test(=the_rust_property_runs_run_marks_and_related_rows_on_the_commit_service) | test(=the_rust_model_port_of_a_domain_sample_passes_its_traces) | test(=the_rust_model_port_passes_the_edge_fixtures) | test(=rust_check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_rust_property_covers_keys_over_several_columns) | test(=the_rust_property_covers_a_call_on_every_matching_row) | test(=rust_check_code_run_pbt_without_proptest_is_named)))
+  | (binary_id(rdra-ish-cli::codegen_pbt_rust) & (test(=the_rust_property_finds_the_faults_check_code_run_passes) | test(=the_rust_property_runs_run_marks_and_related_rows_on_the_commit_service) | test(=the_rust_model_port_of_a_domain_sample_passes_its_traces) | test(=the_rust_model_port_passes_the_edge_fixtures) | test(=rust_check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_rust_property_covers_keys_over_several_columns) | test(=the_rust_property_covers_a_call_on_every_matching_row) | test(=the_rust_property_covers_rows_by_their_role) | test(=rust_check_code_run_pbt_without_proptest_is_named)))
   | (binary_id(rdra-ish-cli::codegen_commit) & (test(=go_service_commits_every_result_through_the_helper) | test(=commit_names_give_way_to_the_model)))
   | (binary_id(rdra-ish-cli::codegen_adapter) & (test(=go_adapter_tells_faults_apart) | test(=rust_adapters_build) | test(=go_adapters_build) | test(=typescript_adapters_build)))
   | (binary_id(rdra-ish-cli::codegen_code_build) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=serde_derives_round_trip_a_row)))
   | (binary_id(rdra-ish-cli::codegen_code_build_ts) & (test(=the_self_check_catches_a_service_that_ignores_the_id) | test(=a_model_adapter_conforms_whatever_the_domain_code_became) | test(=each_fault_fails_the_run) | test(=each_omission_is_a_named_diagnostic)))
-  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile) | test(=typescript_runs_with_a_harness_file) | test(=rust_runs_with_a_harness_file) | test(=go_runs_with_a_harness_file) | test(=typescript_memory_stores_pass_as_written) | test(=rust_memory_stores_pass_as_written) | test(=async_rust_memory_stores_pass_as_written) | test(=go_memory_stores_pass_as_written) | test(=typescript_a_call_takes_further_rows) | test(=rust_a_call_takes_further_rows) | test(=go_a_call_takes_further_rows) | test(=typescript_each_line_takes_from_its_own_product) | test(=rust_each_line_takes_from_its_own_product) | test(=go_each_line_takes_from_its_own_product) | test(=typescript_value_tests_find_a_wrong_value) | test(=rust_value_tests_find_a_wrong_value) | test(=go_value_tests_find_a_wrong_value) | test(=value_tests_of_other_models_compile)))
+  | (binary_id(rdra-ish-cli::codegen_skeletons) & (test(=typescript_skeletons_fill_in) | test(=rust_skeletons_fill_in) | test(=go_skeletons_fill_in) | test(=skeletons_of_hidden_names_compile) | test(=skeletons_of_a_self_key_compile) | test(=typescript_runs_with_a_harness_file) | test(=rust_runs_with_a_harness_file) | test(=go_runs_with_a_harness_file) | test(=typescript_memory_stores_pass_as_written) | test(=rust_memory_stores_pass_as_written) | test(=async_rust_memory_stores_pass_as_written) | test(=go_memory_stores_pass_as_written) | test(=typescript_a_call_takes_further_rows) | test(=rust_a_call_takes_further_rows) | test(=go_a_call_takes_further_rows) | test(=typescript_each_line_takes_from_its_own_product) | test(=rust_each_line_takes_from_its_own_product) | test(=the_traces_find_a_row_written_as_another_role) | test(=go_each_line_takes_from_its_own_product) | test(=typescript_value_tests_find_a_wrong_value) | test(=rust_value_tests_find_a_wrong_value) | test(=go_value_tests_find_a_wrong_value) | test(=value_tests_of_other_models_compile)))
   | (binary_id(rdra-ish-cli::codegen_stores) & (test(=sqlite_stores_pass_as_written) | test(=typescript_sqlite_stores_pass_as_written) | test(=postgres_stores_pass_as_written) | test(=a_store_that_swaps_columns_or_cuts_values_fails) | test(=every_store_rounds_alike)))
   | (binary_id(rdra-ish-cli::codegen_dto) & (test(=rust_reads_the_dtos_of_an_api) | test(=go_reads_the_dtos_of_an_api) | test(=rust_dtos_beside_the_skeletons_are_compiled)))
-  | (binary_id(rdra-ish-cli::codegen_http) & (test(=a_mistake_in_a_handler_fails_the_run) | test(=a_mistake_in_a_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_request_fails_the_run) | test(=a_call_on_every_matching_row_goes_through_a_handler) | test(=a_mistake_in_a_typescript_handler_fails_the_run) | test(=a_mistake_in_a_typescript_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_typescript_request_fails_the_run) | test(=a_use_case_may_have_a_name_of_the_typescript_check) | test(=a_mistake_in_a_go_handler_fails_the_run) | test(=a_mistake_in_a_go_list_fails_the_run) | test(=the_go_check_compiles_beside_any_package) | test(=a_mistake_in_the_lines_of_a_go_request_fails_the_run) | test(=a_run_says_that_send_is_not_written)))
+  | (binary_id(rdra-ish-cli::codegen_http) & (test(=a_mistake_in_a_handler_fails_the_run) | test(=a_mistake_in_a_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_request_fails_the_run) | test(=a_call_on_every_matching_row_goes_through_a_handler) | test(=a_call_on_rows_by_their_role_goes_through_a_handler) | test(=a_mistake_in_a_typescript_handler_fails_the_run) | test(=a_mistake_in_a_typescript_list_fails_the_run) | test(=a_mistake_in_the_lines_of_a_typescript_request_fails_the_run) | test(=a_use_case_may_have_a_name_of_the_typescript_check) | test(=a_mistake_in_a_go_handler_fails_the_run) | test(=a_mistake_in_a_go_list_fails_the_run) | test(=the_go_check_compiles_beside_any_package) | test(=a_mistake_in_the_lines_of_a_go_request_fails_the_run) | test(=a_run_says_that_send_is_not_written)))
   | (binary_id(rdra-ish-cli::codegen_validators) & (test(=rust_takes_a_validator_later) | test(=go_takes_a_validator_later)))
   | (binary_id(rdra-ish-cli::codegen_async_rust) & (test(=the_property_test_runs_on_an_async_service) | test(=an_async_service_passes_the_traces_without_an_adapter)))
   | (binary_id(rdra-ish-cli::codegen_replay) & test(=the_generators_own_traces_replay_to_the_service))
@@ -102,7 +104,7 @@ not (
   | (binary_id(rdra-ish-cli::codegen_pbt_go) & (
         test(=the_go_property_finds_a_fault_check_code_run_passes)
       | test(=the_go_property_covers_keys_over_several_columns)
-      | test(=the_go_property_covers_a_call_on_every_matching_row)
+      | test(=the_go_property_covers_a_call_on_every_matching_row) | test(=the_go_property_covers_rows_by_their_role)
       | test(=a_go_model_port_bug_replays_to_the_core)
       | test(=the_go_model_port_keeps_run_marks_and_loads_related_rows)
       | test(=generated_go_cases_create_rows_in_the_models_order)
@@ -159,7 +161,7 @@ not (
   | (binary_id(rdra-ish-lsp::lifecycle_check) & (
         test(=a_burst_of_edits_ends_on_the_findings_of_the_last_text)
       | test(=a_broken_guard_shows_the_rule_it_breaks_with_its_lens)))
-  | (binary_id(rdra-ish-cli::codegen_pbt) & (test(=check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_model_port_of_additions_and_nullable_inputs_passes_its_traces) | test(=the_property_finds_a_fault_check_code_run_passes) | test(=the_property_covers_keys_over_several_columns) | test(=the_property_covers_a_call_on_every_matching_row)))
+  | (binary_id(rdra-ish-cli::codegen_pbt) & (test(=check_code_run_pbt_attributes_a_fault_the_traces_miss) | test(=the_model_port_of_additions_and_nullable_inputs_passes_its_traces) | test(=the_property_finds_a_fault_check_code_run_passes) | test(=the_property_covers_keys_over_several_columns) | test(=the_property_covers_a_call_on_every_matching_row) | test(=the_property_covers_rows_by_their_role)))
   | (binary_id(rdra-ish-cli::codegen_json_slice) & (
         test(=clinic_slices_are_small_closed_and_preserve_whole_model_states)
       | test(=repeatable_roots_form_a_union_and_events_follow_buc_handoffs)))

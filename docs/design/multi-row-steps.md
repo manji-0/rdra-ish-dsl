@@ -5,7 +5,8 @@
 <!-- constrained-by ../language-reference.md#several-rows-in-one-call-many -->
 
 Status (2027-01-02): every matching child (`.each`) is in `check` and `verify`, with the proof, TLC, and the Lean
-model, and in the generated Rust, TypeScript and Go. Two rows by their role (`.role`) are in `check` and `verify`, not in the generators. The [decisions](#decisions) are the owner's.
+model, and in the generated Rust, TypeScript and Go. Two rows by their role (`.role`) are in
+`check`, `verify` and the generators too. The [decisions](#decisions) are the owner's.
 
 ## Problem
 
@@ -21,8 +22,8 @@ The evaluation behind this work counted 14 requirements that were bent or droppe
 | Shape | Example | Requirements | State |
 |---|---|---|---|
 | Every matching child of a row | Cancel an order and release all its lines | 5 | In `check`, `verify` and `codegen` |
-| Two rows told apart by a role | Transfer, swap | 4 | In `check` and `verify` where a key names each row; a swap is not |
-| A new row beside an old one | A new price ends the old one | 1 | In `check` and `verify`, as a row by its role |
+| Two rows told apart by a role | Transfer, swap | 4 | In `check`, `verify` and `codegen` where a key names each row; a swap is not |
+| A new row beside an old one | A new price ends the old one | 1 | In `check`, `verify` and `codegen`, as a row by its role |
 | Several new rows under a row that exists | Allocate a line over lots | 4 | Out of scope: an extension of `creates(..).many()` |
 
 ## The step
@@ -104,7 +105,6 @@ Both prototypes give the "all at once" counts.
 - **Totals in the proof.** A rule on a sum of lines needs an argument of its own (the sum changes by
   what the matching lines add). Until then those rules stay searched only.
 - **The semantic reference** (`semref/`) leaves the effect out, as it does `.many()`, so claim I1 has no second reading of it.
-- **Two roles in the generators.** Lock both rows in key order, or opposite transfers deadlock.
 
 ## The generated code
 
@@ -157,8 +157,8 @@ Rejected:
 1. Done: a second prototype with one action, the two false violations gone, the same counts.
 2. Done: every matching child, in `check` and `verify`, with the checks of the proof complete.
 3. Done: the same in the three generators, the conformance traces and the property tests.
-4. Done in `check` and `verify`: rows by their role, and with them a new row beside an old one. Left: the generators, and two
-   rows that no key joins.
+4. Done: rows by their role, and with them a new row beside an old one, in `check`, `verify` and the generators.
+5. Left: two rows that no key joins.
 
 ## Decisions
 
@@ -179,3 +179,11 @@ And for two roles, the same day:
    list have no key between their two rows, and come after.
 8. **A new row beside an old one.** A line without `.role` is about the new row: `creates(Change, Price)` beside
    `updates(Change, Price).role(replaces)`. An `updates` without `.role` beside it stays `ConflictingEffects`.
+
+And for the generated code of two roles, the same day:
+
+9. **Names.** The argument and the field of the result are the role (`debit`, `credit`), as the key columns are.
+10. **Ids.** The transaction reads the id of a role's row from the row that names it, and does not take it. It takes the id
+    of the old price, which no row names yet.
+11. **Locks.** The row that names the others first, then those in the order of their ids.
+12. **One row in both roles.** `NotEnabled`, and nothing is written.

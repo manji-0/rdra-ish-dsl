@@ -814,9 +814,24 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         ));
     }
     for (i, a) in m.rows.iter().enumerate() {
-        let name = super::ts::local(&a.name);
-        params.push((name.clone(), format!("d.{}", a.ty)));
         let (_, entity) = entity_of(domain, port, &a.ty);
+        let name = match &a.named_by {
+            Some(by) => {
+                let at = format!("$r{}.{}", by.row, super::ts::property(&by.field.wire));
+                if by.field.nullable {
+                    body.push_str(&format!(
+                        "    if ({at} === null) return {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {} }} }};\n",
+                        string_literal(&m.usecase)
+                    ));
+                }
+                at
+            }
+            None => {
+                let name = super::ts::local(&a.name);
+                params.push((name.clone(), format!("d.{}", a.ty)));
+                name
+            }
+        };
         body.push_str(&format!(
             "    const $r{i} = {}.get($idText({e}, {name}));\n    if ($r{i} === undefined) return $notFound({u}, {e}, {name});\n",
             access("this.t", entity),
@@ -985,6 +1000,12 @@ fn print_actions(
         let mut i = 0usize;
         for a in m.args() {
             match a {
+                // The model and the service read it from the row that holds it.
+                PortArg::Id(a) if a.named_by.is_some() => {
+                    domains.push("[\"_\"]".to_string());
+                    keys.push(false);
+                    i += 1;
+                }
                 PortArg::Id(a) => {
                     domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
@@ -1074,6 +1095,7 @@ fn print_actions(
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
             (m.rows.iter())
+                .take_while(|a| a.named_by.is_none())
                 .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
                 .collect::<Vec<_>>()
                 .join(", "),

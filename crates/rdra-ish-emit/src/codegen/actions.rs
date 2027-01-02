@@ -619,11 +619,6 @@ fn type_of<'a, 'd>(
 
 /// Why the action's guards cannot be printed, if they cannot.
 fn printable_guards(action: &Action) -> Result<(), String> {
-    if (0..action.params.len()).any(|p| action.writes_by_role(p)) {
-        return Err(
-            "writes a row by its role (`.role`), which the generator does not write yet".into(),
-        );
-    }
     for guard in &action.guards {
         match guard.why {
             GuardWhy::TransitionFrom | GuardWhy::Owner | GuardWhy::Link => {}

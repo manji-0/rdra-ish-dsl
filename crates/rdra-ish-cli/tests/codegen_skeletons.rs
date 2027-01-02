@@ -1067,7 +1067,7 @@ fn memory_stores_pass_as_written(lang: &Language, table: &str, more: &[&str]) {
     }
 }
 
-const MORE: [&str; 17] = [
+const MORE: [&str; 18] = [
     "composite_key_many",
     "composite_key_marks",
     "composite_key_raised",
@@ -1080,6 +1080,7 @@ const MORE: [&str; 17] = [
     "many_total",
     "many_sale",
     "each_rows",
+    "role_rows",
     "helper_names",
     "numbered_ids",
     "value_limits",
@@ -1100,6 +1101,56 @@ fn rust_memory_stores_pass_as_written() {
 #[test]
 fn async_rust_memory_stores_pass_as_written() {
     memory_stores_pass_as_written(&RUST, "async = true\n", &[]);
+}
+
+/// The traces tell a call that writes the rows of two roles wrongly: one row with the other's line,
+/// one row alone, and one row in both roles.
+#[test]
+fn the_traces_find_a_row_written_as_another_role() {
+    if !tools(RUST.tools, CODEGEN) {
+        return;
+    }
+    let dir = project(
+        "role-faults",
+        &RUST,
+        "stores = \"memory\"\nconformance_states = 256\n",
+    );
+    let model = fixtures().join("../role_rows.rdra");
+    std::fs::copy(model, dir.join("model/shop.rdra")).unwrap();
+    generate(&dir);
+    let domain = dir.join("src/domain.rs");
+    let text = std::fs::read_to_string(&domain).unwrap();
+    // The probe alone: `check --code` stops at a generated file that was edited.
+    let passes = |text: &str| {
+        std::fs::write(&domain, text).unwrap();
+        let out = Command::new("cargo")
+            .args(["test", "--quiet", "--test", "rdra_contract"])
+            .current_dir(&dir)
+            .env("CARGO_TARGET_DIR", dir.join("target"))
+            .output()
+            .unwrap();
+        let all = text_slashed(&out);
+        assert!(!all.contains("could not compile"), "{all}");
+        (out.status.success(), all)
+    };
+    let (ok, all) = passes(&text);
+    assert!(ok, "{all}");
+    let faults = [
+        (
+            "i64::saturating_sub(debit.balance",
+            "i64::saturating_add(debit.balance",
+        ),
+        (
+            "balance: i64::saturating_add(credit.balance, transfer.amount)",
+            "balance: credit.balance",
+        ),
+        ("if debit.id == credit.id {", "if false {"),
+    ];
+    for (from, to) in faults {
+        assert!(text.contains(from), "{from}");
+        let (ok, all) = passes(&text.replace(from, to));
+        assert!(!ok && all.contains("SettleTransfer"), "{to}: {all}");
+    }
 }
 
 /// A model begins with its entities, and one use case may have no function: there is no service to

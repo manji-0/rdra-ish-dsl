@@ -117,6 +117,7 @@ fn spelled<'m>(
             };
             (a, rest.by_ref().take(n).collect())
         })
+        .filter(|(a, _): &(PortArg<'m>, _)| a.named_by().is_none())
         .collect()
 }
 
@@ -656,7 +657,7 @@ impl Rust<'_> {
 
     /// A line for each value the function of `a` gives.
     pub(super) fn open_values(&self, a: &ActionPlan<'_>, indent: &str) -> String {
-        let given = (a.method.args())
+        let given = (a.method.passed())
             .zip(rust_port::params(a.method))
             .filter(|(arg, _)| !arg.of_call())
             .map(|(_, p)| {

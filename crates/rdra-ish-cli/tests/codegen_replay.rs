@@ -208,6 +208,7 @@ fn the_generators_own_traces_replay_to_the_service() {
         ("many_stock", fixtures().join("many_stock.rdra")),
         ("many_total", fixtures().join("many_total.rdra")),
         ("each_rows", fixtures().join("each_rows.rdra")),
+        ("role_rows", fixtures().join("role_rows.rdra")),
         ("three_steps", fixtures().join("three_steps.rdra")),
         ("composite_key", fixtures().join("composite_key.rdra")),
         (

@@ -294,6 +294,9 @@ fn scope(ts: &TransitionSystem, domain: &DomainModel, why: &mut Vec<String>) {
                 a.name
             ));
         }
+        if (0..a.params.len()).any(|p| a.writes_by_role(p)) {
+            why.push(format!("{}: `updates(..).role(..)` is not covered", a.name));
+        }
         let mut seen = Vec::new();
         for p in &a.params {
             if seen.contains(&p.entity) {

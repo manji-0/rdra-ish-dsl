@@ -911,6 +911,10 @@ pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut Strin
             ));
         }
         for a in m.args() {
+            if a.named_by().is_some() {
+                out.push_str("\t\tconfA.next()\n");
+                continue;
+            }
             let value = match a {
                 PortArg::Id(a) => parse(domain, &FieldType::Id(a.ty.clone()), false),
                 PortArg::Event(a) => {
@@ -1042,7 +1046,7 @@ pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut
 }
 
 pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
-    m.args()
+    m.passed()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
                 format!("{} {}", local(&a.name), a.ty)

@@ -29,7 +29,7 @@ use output::text_slashed;
 mod tools;
 use tools::{found_or_skip, tools, CODEGEN};
 
-const MODELS: [&str; 33] = [
+const MODELS: [&str; 34] = [
     "skeletons/shop",
     "composite_key",
     "composite_key_many",
@@ -63,6 +63,7 @@ const MODELS: [&str; 33] = [
     "many_soft_delete",
     "lookups",
     "each_rows",
+    "role_rows",
 ];
 
 /// Whether to run `model`: all of them, or those that `RDRA_STORE_MODEL=<name>,..` names.
@@ -193,6 +194,7 @@ fn project(model: &str, stores: &str, languages: &[&str]) -> PathBuf {
                     "key_order.ts",
                     "races.go",
                     "each_races.go",
+                    "role_races.go",
                     "retired.ts",
                     "typed_queries.go",
                 ]
@@ -1154,6 +1156,11 @@ fn pass_as_written(stores: &str) {
             let expected = "first ok, second NotEnabled\naccount 2 ok\npost ok\n\
                             balance 2\nbalance 1\n";
             assert_eq!(said, expected);
+        }
+        if model == "role_rows" && stores == "postgres" {
+            let expected = "account 2 ok\nsettle ok\nfirst ok, second ok\nself NotEnabled\n\
+                            balance 1\nbalance 5\n";
+            assert_eq!(side_by_side(&dir, "role_races"), expected);
         }
         if model == "many_soft_delete" && stores == "postgres" {
             let program = fixtures().join("stores/postgres/retired.ts");

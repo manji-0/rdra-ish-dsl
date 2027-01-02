@@ -500,6 +500,10 @@ fn conf_message(payload: &(dyn ::core::any::Any + ::core::marker::Send)) -> {OPT
             args.push(format!("{}::from({}::issue())", caller.name, cap.name));
         }
         for a in m.args() {
+            if a.named_by().is_some() {
+                out.push_str("            let _ = conf_args.next();\n");
+                continue;
+            }
             let value = match a {
                 PortArg::Id(a) => parse(domain, &FieldType::Id(a.ty.clone()), false),
                 PortArg::Event(a) => {
@@ -1108,7 +1112,7 @@ fn print_unimplemented(
 }
 
 pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
-    m.args()
+    m.passed()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
                 format!("{}: {}", ident(&a.name), a.ty)

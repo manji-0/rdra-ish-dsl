@@ -518,7 +518,7 @@ impl Cx<'_> {
 
     /// The parameters of `a` that its caller passes, `name type`.
     pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
-        (a.method.args())
+        (a.method.passed())
             .zip(params(a.method))
             .filter(|(arg, _)| arg.of_call())
             .map(|(_, p)| p)
@@ -527,7 +527,7 @@ impl Cx<'_> {
 
     /// The values the service gives, `name type`.
     pub(super) fn value_params(&self, a: &ActionPlan<'_>) -> Vec<String> {
-        (a.method.args())
+        (a.method.passed())
             .zip(params(a.method))
             .filter(|(arg, _)| !arg.of_call())
             .map(|(_, p)| p)
@@ -588,7 +588,7 @@ impl Cx<'_> {
         for (r, row) in m.rows.iter().enumerate() {
             field(type_ident(&row.name), self.row_type(a, r).to_string());
         }
-        for (arg, p) in m.args().zip(params(m)).skip(m.rows.len()) {
+        for (arg, p) in m.passed().zip(params(m)).skip(m.passed_rows()) {
             if arg.of_call() {
                 field(type_ident(arg.name()), type_of(&p).to_string());
             }
@@ -905,42 +905,121 @@ impl Cx<'_> {
         let list = |l: usize| free(&format!("list{}", l + 1), taken);
         let core = core(self.domain, a);
         let holds = a.holds(&self.service);
-        for r in a.load_order(&self.service) {
-            let decl = &first.rows[r];
-            let e = self.entity(&decl.entity);
-            if holds.rows[r] {
-                let store = format!("{stores}.{}()", member(&decl.entity));
-                let id = local(&m.rows[r].name);
-                b.push_str(&hold_call(e, &store, &id, &store_failed, "\t"));
-                b.push('\n');
-            }
-            let load = loader(e.loaded_as(&decl.ty), a.writes(&self.service, e));
-            b.push_str(&format!(
-                "\t{}, err := {load}(ctx, {stores}, {}, {usecase})\n\tif err != nil {{\n\t\treturn none, {fail}(err)\n\t}}\n",
-                row(r),
-                local(&m.rows[r].name)
-            ));
-        }
         let mut at: Vec<String> = (0..first.rows.len()).map(row).collect();
+        let narrow = |r: usize, row: &mut String, b: &mut String| match a
+            .narrowed(self.domain, r)
+            .as_deref()
+        {
+            None => {}
+            Some([one]) => {
+                let state = free(&format!("state{}", r + 1), taken);
+                b.push_str(&format!(
+                    "\t{state}, ok := {}.({})\n\tif !ok {{\n\t\t{not_enabled}\n\t}}\n",
+                    row, one.name
+                ));
+                *row = state;
+            }
+            Some(some) => {
+                let cases: Vec<&str> = some.iter().map(|v| v.name.as_str()).collect();
+                b.push_str(&format!(
+                    "\tswitch {}.(type) {{\n\tcase {}:\n\tdefault:\n\t\t{not_enabled}\n\t}}\n",
+                    row,
+                    cases.join(", ")
+                ));
+            }
+        };
+        let id_of = |r: usize| match first.rows[r].named_by {
+            Some(_) => free(&format!("id{}", r + 1), taken),
+            None => local(&m.rows[r].name),
+        };
+        for step in a.load_steps(&self.service) {
+            let entity = &first.rows[step[0]].entity;
+            let e = self.entity(entity);
+            let writes = a.writes(&self.service, e);
+            let held = step.iter().any(|r| holds.rows[*r]);
+            // Loads the row at `id` into `into`, `ind` tabs in.
+            let load = |r: usize, into: &str, id: &str, ind: &str| {
+                let hold = match held {
+                    true => {
+                        let store = format!("{stores}.{}()", member(entity));
+                        format!("{}\n", hold_call(e, &store, id, &store_failed, ind))
+                    }
+                    false => String::new(),
+                };
+                let loader = loader(e.loaded_as(&first.rows[r].ty), writes);
+                format!(
+                    "{hold}{ind}{into} {loader}(ctx, {stores}, {id}, {usecase})\n{ind}if err != nil {{\n{ind}\treturn none, {fail}(err)\n{ind}}}\n"
+                )
+            };
+            for r in &step {
+                let Some(by) = &first.rows[*r].named_by else {
+                    continue;
+                };
+                let id = id_of(*r);
+                let of = &first.rows[by.row];
+                let several = (self.domain.sums.iter()).any(|s| s.entity == of.entity)
+                    && a.narrowed(self.domain, by.row)
+                        .is_none_or(|states| states.len() > 1);
+                let key = match several {
+                    true => format!(
+                        "{}({}).{}",
+                        to_row(self.domain, self.entity(&of.entity).loaded_as(&of.ty)),
+                        at[by.row],
+                        by.field.pascal
+                    ),
+                    false => {
+                        let state = (self.domain.sums.iter()).any(|s| s.entity == of.entity);
+                        let field = match state {
+                            true => format!("{}()", by.field.domain_pascal()),
+                            false => by.field.pascal.clone(),
+                        };
+                        format!("{}.{field}", at[by.row])
+                    }
+                };
+                b.push_str(&match by.field.nullable {
+                    true => {
+                        let key_at = free(&format!("key{}", r + 1), taken);
+                        format!("\t{key_at} := {key}\n\tif {key_at} == nil {{\n\t\t{not_enabled}\n\t}}\n\t{id} := *{key_at}\n")
+                    }
+                    false => format!("\t{id} := {key}\n"),
+                });
+            }
+            let ids: Vec<String> = step.iter().map(|r| id_of(*r)).collect();
+            if let (&[x, y], [low, high]) = (step.as_slice(), ids.as_slice()) {
+                let ordered = free(&format!("ordered{}", x + 1), taken);
+                b.push_str(&format!(
+                    "\t// In the order of their ids, so that two calls do not wait for each other.\n\t{ordered} := {low} <= {high}\n\tif !{ordered} {{\n\t\t{low}, {high} = {high}, {low}\n\t}}\n"
+                ));
+                b.push_str(&load(x, &format!("{}, err :=", at[x]), low, "\t"));
+                b.push_str(&load(y, &format!("{}, err :=", at[y]), high, "\t"));
+                b.push_str(&format!(
+                    "\tif !{ordered} {{\n\t\t{0}, {1} = {1}, {0}\n\t}}\n",
+                    at[x], at[y]
+                ));
+            } else {
+                if step.len() > 1 {
+                    let [sorted, id] =
+                        ["sorted", "id"].map(|n| free(&format!("{n}{}of", step[0] + 1), taken));
+                    b.push_str(&format!(
+                        "\t// In the order of their ids, so that two calls do not wait for each other.\n\t{sorted} := []{}{{{}}}\n\tslices.Sort({sorted})\n\tfor _, {id} := range {sorted} {{\n{}\t}}\n",
+                        m.rows[step[0]].ty,
+                        ids.join(", "),
+                        load(step[0], "_, err :=", &id, "\t\t")
+                    ));
+                }
+                for (r, id) in step.iter().zip(&ids) {
+                    b.push_str(&load(*r, &format!("{}, err :=", at[*r]), id, "\t"));
+                }
+            }
+            for r in &step {
+                if a.names_a_row(*r) {
+                    narrow(*r, &mut at[*r], &mut b);
+                }
+            }
+        }
         for (r, row) in at.iter_mut().enumerate() {
-            match a.narrowed(self.domain, r).as_deref() {
-                None => {}
-                Some([one]) => {
-                    let state = free(&format!("state{}", r + 1), taken);
-                    b.push_str(&format!(
-                        "\t{state}, ok := {}.({})\n\tif !ok {{\n\t\t{not_enabled}\n\t}}\n",
-                        row, one.name
-                    ));
-                    *row = state;
-                }
-                Some(some) => {
-                    let cases: Vec<&str> = some.iter().map(|v| v.name.as_str()).collect();
-                    b.push_str(&format!(
-                        "\tswitch {}.(type) {{\n\tcase {}:\n\tdefault:\n\t\t{not_enabled}\n\t}}\n",
-                        row,
-                        cases.join(", ")
-                    ));
-                }
+            if !a.names_a_row(r) {
+                narrow(r, row, &mut b);
             }
         }
         self.print_lists(
@@ -960,7 +1039,7 @@ impl Cx<'_> {
         for (r, decl) in m.rows.iter().enumerate() {
             fields.push(format!("{}: {}", type_ident(&decl.name), at[r]));
         }
-        for arg in m.args().skip(m.rows.len()).filter(PortArg::of_call) {
+        for arg in m.passed().skip(m.passed_rows()).filter(PortArg::of_call) {
             fields.push(format!("{}: {}", type_ident(arg.name()), local(arg.name())));
         }
         for (i, l) in a.lists.iter().enumerate() {

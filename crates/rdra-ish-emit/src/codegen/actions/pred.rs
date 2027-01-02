@@ -103,6 +103,7 @@ pub(in crate::codegen) fn expr(
                 fields,
                 always_null: Vec::new(),
                 any_state: false,
+                named_by: None,
             });
             let elem = q.n_rows + k;
             q.stack.push(elem);

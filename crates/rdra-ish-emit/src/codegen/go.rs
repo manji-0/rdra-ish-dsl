@@ -72,11 +72,9 @@ pub(super) fn print(
         super::ir::Expr::ValueCeiling { value, .. } => value.scalar() != Some(Scalar::Int),
         _ => false,
     };
-    let counts = |c: &super::ir::CondGuard| match &c.expr {
-        super::ir::Expr::Takes { column, .. } => {
-            matches!(column.limit, Limit::Text { format: None, .. })
-        }
-        _ => false,
+    let counts = |c: &super::ir::CondGuard| {
+        let limits = c.expr.column_limits();
+        (limits.iter()).any(|l| matches!(l.limit, Limit::Text { format: None, .. }))
     };
     if (domain.fns.iter()).any(|f| f.all_conditions().any(counts)) {
         imports.insert("unicode/utf8");
@@ -1715,6 +1713,21 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
             } => (format!("{} != nil", acc(*r, field)), message),
         };
         out.push_str(&format!("\tif {cond} {{\n{}\t}}\n", invalid(message, "\t")));
+    }
+    for d in &f.distinct {
+        let (a, b) = d.rows;
+        let same = (d.key.parts.iter())
+            .map(|f| equal(domain, &f.ty, &acc(a, f), &acc(b, f), true))
+            .collect::<Vec<_>>();
+        out.push_str(&format!(
+            "\t// One row cannot be both.\n\tif {} {{\n{}\t}}\n",
+            same.join(" && "),
+            fail(
+                "NotEnabled",
+                format!("&NotEnabled{{UseCase: {}}}", string_literal(&f.usecase)),
+                "\t"
+            )
+        ));
     }
     let tested = |e: &Expr, ind: usize| expr(domain, e, &row, &row_ty, &acc, &compared_input, ind);
     // A call of `helper` with a function of each row, `ind` tabs in.

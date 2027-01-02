@@ -443,6 +443,49 @@ fn a_call_on_every_matching_row_goes_through_a_handler() {
     finds_each(&dir, &faults);
 }
 
+/// The APIs of two calls of role_rows.rdra. A new price names the one it ends in the path.
+const ROLE_APIS: &str = r#"
+api SettleApi "Settle" method POST path "/transfers/{transfer_id}/settle" auth none
+api ChangePriceApi "Change" method POST path "/prices/{old_id}/change" auth none
+dto PriceRequest "Price" { amount: Int }
+request(ChangePriceApi, PriceRequest)
+maps_field(PriceRequest.amount, Price.amount)
+maps_field(SettleApi.transfer_id, Transfer.id)
+maps_field(ChangePriceApi.old_id, Price.replaces_id)
+invokes(SettleTransfer, SettleApi)
+invokes(ChangePrice, ChangePriceApi)
+"#;
+
+/// A call of `updates(..).role(..)` writes the rows that the model does, sent through a handler, and
+/// the request names no row that another one holds the id of.
+#[test]
+fn a_call_on_rows_by_their_role_goes_through_a_handler() {
+    if !tools(&["cargo"], CODEGEN) {
+        return;
+    }
+    // Every state: under a small cap the traces hold no call that the model refuses.
+    let dir = project_of("../role_rows", "roles", "");
+    let model = dir.join("model/role_rows.rdra");
+    let text = std::fs::read_to_string(&model).unwrap();
+    std::fs::write(&model, format!("{text}{ROLE_APIS}")).unwrap();
+    generate(&dir);
+    let send = r#"    let body = request.body.as_deref().unwrap_or_default();
+    let status = ticket::app::answer(db, &request.path, body, &request.now);
+    HttpResponse { status, body: String::new() }
+"#;
+    finish(&dir, "roles.rs", send);
+    let (ok, all) = rdra(&dir, &["check", "model", "--code=run"], "");
+    assert!(ok, "{all}");
+    assert!(all.contains("  http: "), "{all}");
+    assert!(!all.contains("CodeHttpNeverRan"), "{all}");
+    let faults = [
+        ("settle_does_nothing", "SettleApi", "and the model has"),
+        ("refusal_hidden", "SettleApi", "the model refuses the call"),
+        ("new_beside_old", "ChangePriceApi", "and the model has"),
+    ];
+    finds_each(&dir, &faults);
+}
+
 /// Each mistake in a handler, as [`LINE_FAULTS`] has those of the lines.
 const FAULTS: [(&str, &str, &str); 20] = [
     (

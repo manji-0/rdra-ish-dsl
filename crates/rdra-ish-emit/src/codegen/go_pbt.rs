@@ -352,9 +352,27 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     let mut body = String::new();
     let mut args: Vec<String> = Vec::new();
     for (i, a) in m.rows.iter().enumerate() {
-        let name = local(&a.name);
         let (_, entity) = entity_of(domain, port, &a.ty);
         let e = string_literal(entity);
+        let name = match &a.named_by {
+            Some(by) => {
+                let (of, _) = entity_of(domain, port, &m.rows[by.row].ty);
+                let at = format!(
+                    "pbtR{}.({}).{}",
+                    by.row, port.entities[of].ty, by.field.pascal
+                );
+                match by.field.nullable {
+                    true => {
+                        body.push_str(&format!(
+                            "\tif {at} == nil {{\n\t\treturn pbtZero, &NotEnabled{{UseCase: {usecase}}}\n\t}}\n"
+                        ));
+                        format!("*{at}")
+                    }
+                    false => at,
+                }
+            }
+            None => local(&a.name),
+        };
         body.push_str(&format!(
             "\tpbtR{i}, pbtOK := pbtM.t[{e}][{name}]\n\tif !pbtOK {{\n\t\treturn pbtZero, pbtNotFound({usecase}, {e}, {name})\n\t}}\n"
         ));
@@ -530,6 +548,12 @@ fn print_actions(
         let mut i = 0usize;
         for a in m.args() {
             match a {
+                // The model and the service read it from the row that holds it.
+                PortArg::Id(a) if a.named_by.is_some() => {
+                    domains.push(string_list(&["_".to_string()]));
+                    keys.push(false);
+                    i += 1;
+                }
                 PortArg::Id(a) => {
                     domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
@@ -595,6 +619,7 @@ fn print_actions(
             "nil".to_string()
         } else {
             let entities: Vec<String> = (m.rows.iter())
+                .take_while(|a| a.named_by.is_none())
                 .map(|a| entity_of(domain, port, &a.ty).1.to_string())
                 .collect();
             string_list(&entities)

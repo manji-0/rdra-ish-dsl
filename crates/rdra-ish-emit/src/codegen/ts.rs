@@ -1836,6 +1836,23 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
             }
         }
     }
+    for d in &f.distinct {
+        let (a, b) = d.rows;
+        let same = (d.key.parts.iter())
+            .map(|f| equal(cx.domain, &f.ty, &read(a, f), &read(b, f), true))
+            .collect::<Vec<_>>();
+        out.push_str(&format!(
+            "  // One row cannot be both.\n  if ({}) {{\n{}  }}\n",
+            same.join(" && "),
+            fail(
+                "    ",
+                &format!(
+                    "{{ kind: \"NotEnabled\", usecase: {} }}",
+                    string_literal(&f.usecase)
+                )
+            )
+        ));
+    }
     let total = |t: &EachTotal, elem: usize, rows: &str| {
         format!(
             "const {} = {rows}.reduce(($sum, {}) => $sum + {}, 0);\n",

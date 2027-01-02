@@ -74,11 +74,28 @@ impl Service<'_> {
         key.is_some_and(|k| k.wire == field.wire)
     }
 
+    /// Whether some call finds a row of `parent` by a key of the row of `child` it loaded
+    /// ([`super::ir::RowParam::named_by`]).
+    fn names(&self, child: &str, parent: &str) -> bool {
+        self.actions.iter().any(|a| {
+            let rows = &a.fns[0].rows;
+            rows.iter().any(|r| {
+                let by = r.named_by.as_ref();
+                r.entity == parent && by.is_some_and(|by| rows[by.row].entity == child)
+            })
+        })
+    }
+
     /// The place of each entity in the order rows are locked: a parent before its children, since
-    /// a call that holds a parent goes on to its children. Those of a cycle keep their order.
+    /// a call that holds a parent goes on to its children. Where a call finds the parent by the
+    /// child, every call locks the child first. Those of a cycle keep their order.
     fn ranks(&self) -> Vec<usize> {
         let below = |child: &EntityStore<'_>, parent: &EntityStore<'_>| {
+            if self.names(&parent.port.entity, &child.port.entity) {
+                return child.port.entity != parent.port.entity;
+            }
             child.port.entity != parent.port.entity
+                && !self.names(&child.port.entity, &parent.port.entity)
                 && (child.port.columns.iter())
                     .any(|c| matches!(&c.ty, FieldType::Id(ty) if *ty == parent.port.key.ty))
         };
@@ -499,6 +516,40 @@ impl<'d> ActionPlan<'d> {
             service.entities.iter().position(of).map(|e| ranks[e])
         });
         order
+    }
+
+    /// [`Self::load_order`] as the steps of the load. A row that another names comes after that one,
+    /// and the rows of one step, all of one entity, load in the order of their ids.
+    pub fn load_steps(&self, service: &Service<'d>) -> Vec<Vec<usize>> {
+        let rows = &self.fns[0].rows;
+        let mut waiting = self.load_order(service);
+        let mut steps: Vec<Vec<usize>> = Vec::new();
+        while !waiting.is_empty() {
+            let ready = |r: &usize| {
+                let by = rows[*r].named_by.as_ref();
+                by.is_none_or(|by| !waiting.contains(&by.row))
+            };
+            let next = *(waiting.iter().find(|r| ready(r))).expect("a key is of a row before it");
+            let beside: Vec<usize> = (waiting.iter().copied())
+                .filter(|r| ready(r) && rows[*r].entity == rows[next].entity)
+                .collect();
+            let step = match beside.iter().any(|r| rows[*r].named_by.is_some()) {
+                true => beside,
+                false => vec![next],
+            };
+            waiting.retain(|r| !step.contains(r));
+            steps.push(step);
+        }
+        steps
+    }
+
+    /// Whether the id of another row of the call is a column of row `r`.
+    pub fn names_a_row(&self, r: usize) -> bool {
+        (self.fns[0]
+            .rows
+            .iter()
+            .filter_map(|row| row.named_by.as_ref()))
+        .any(|by| by.row == r)
     }
 
     /// Whose rows keep the lists' rows from changing in number until the call commits.

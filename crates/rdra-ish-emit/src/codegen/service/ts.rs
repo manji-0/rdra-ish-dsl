@@ -416,7 +416,7 @@ fn row_type(a: &ActionPlan<'_>, domain: &DomainModel, r: usize) -> String {
 /// The arguments of `execute` for `a`, `(name, type)`: those of the port method, without the
 /// values the service gives.
 pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
-    (a.method.args())
+    (a.method.passed())
         .zip(params(a.method))
         .filter(|(arg, _)| arg.of_call())
         .map(|(_, p)| p)
@@ -425,7 +425,7 @@ pub(super) fn call_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
 
 /// The values the service gives, `(name, type)`.
 pub(super) fn value_args(a: &ActionPlan<'_>) -> Vec<(String, String)> {
-    (a.method.args())
+    (a.method.passed())
         .zip(params(a.method))
         .filter(|(arg, _)| !arg.of_call())
         .map(|(_, p)| p)
@@ -456,7 +456,7 @@ fn print_action(
     for (r, row) in m.rows.iter().enumerate() {
         fields.push((local(&row.name), row_type(a, domain, r)));
     }
-    fields.extend(args.iter().skip(m.rows.len()).cloned());
+    fields.extend(args.iter().skip(m.passed_rows()).cloned());
     for l in &a.lists {
         fields.push((local(&l.name), format!("readonly {}[]", l.ty)));
     }
@@ -757,25 +757,13 @@ fn prepare_body(
             .expect("the port names every entity of its methods")
     };
     let holds = a.holds(service);
-    for i in a.load_order(service) {
-        let (r, name, arg) = (&first.rows[i], &rows[i], &names[i]);
-        let e = entity(&r.entity);
-        if holds.rows[i] {
-            let store = format!("stores.{}", member(&r.entity));
-            b.push_str(&hold_call(&store, &format!("args.{arg}"), &usecase, "  "));
-        }
-        b.push_str(&format!(
-            "  const ${name} = await {}(stores, args.{arg}, {usecase});\n  if (!${name}.ok) {{\n    return ${name};\n  }}\n  const {name} = ${name}.value;\n",
-            loader(e.loaded_as(&r.ty), a.writes(service, e))
-        ));
-    }
-    for (r, states) in a.sources.iter().enumerate() {
-        let Some(states) = states else { continue };
+    let narrow = |r: usize, b: &mut String| {
+        let Some(states) = &a.sources[r] else { return };
         let sum = (domain.sums.iter())
             .find(|s| s.entity == first.rows[r].entity)
             .expect("a row with a state is of a state type");
         if states.len() == sum.variants.len() {
-            continue;
+            return;
         }
         let tests: Vec<String> = (sum.variants.iter())
             .filter(|v| states.contains(&v.name.as_str()))
@@ -785,6 +773,95 @@ fn prepare_body(
             "  if ({}) {{\n    return {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {usecase} }} }};\n  }}\n",
             tests.join(" && ")
         ));
+    };
+    // `$`-names: no row has one, and a row's result is `$` and its name alone.
+    let id_of = |r: usize| match first.rows[r].named_by {
+        Some(_) => format!("$id{}", r + 1),
+        None => format!("args.{}", names[r]),
+    };
+    for step in a.load_steps(service) {
+        let e = entity(&first.rows[step[0]].entity);
+        let writes = a.writes(service, e);
+        let held = step.iter().any(|r| holds.rows[*r]);
+        // Loads the row at `id` as `name`, its result as `$<name>`.
+        let load = |r: usize, name: &str, id: &str, indent: &str| {
+            let hold = match held {
+                true => {
+                    let store = format!("stores.{}", member(&first.rows[r].entity));
+                    hold_call(&store, id, &usecase, indent)
+                }
+                false => String::new(),
+            };
+            format!(
+                "{hold}{indent}const ${name} = await {}(stores, {id}, {usecase});\n{indent}if (!${name}.ok) {{\n{indent}  return ${name};\n{indent}}}\n",
+                loader(e.loaded_as(&first.rows[r].ty), writes)
+            )
+        };
+        for r in &step {
+            let Some(by) = &first.rows[*r].named_by else {
+                continue;
+            };
+            let of = &first.rows[by.row];
+            let several = (domain.sums.iter()).any(|s| s.entity == of.entity)
+                && a.narrowed(domain, by.row)
+                    .is_none_or(|states| states.len() > 1);
+            let key = match entity(&of.entity).domain_type().filter(|_| several) {
+                Some(ty) => format!("{ty}.toRow({}).{}", rows[by.row], property(&by.field.wire)),
+                None => format!("{}.{}", rows[by.row], property(&by.field.name)),
+            };
+            let id = id_of(*r);
+            b.push_str(&format!("  const {id} = {key};\n"));
+            if by.field.nullable {
+                b.push_str(&format!(
+                    "  if ({id} === null) {{\n    return {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {usecase} }} }};\n  }}\n"
+                ));
+            }
+        }
+        let ids: Vec<String> = step.iter().map(|r| id_of(*r)).collect();
+        if let (&[x, y], [low, high]) = (step.as_slice(), ids.as_slice()) {
+            b.push_str(&format!(
+                "  // In the order of their ids, so that two calls do not wait for each other.\n  const $ordered{x} = {low} <= {high};\n"
+            ));
+            b.push_str(&load(
+                x,
+                &format!("low{x}$"),
+                &format!("$ordered{x} ? {low} : {high}"),
+                "  ",
+            ));
+            b.push_str(&load(
+                y,
+                &format!("high{x}$"),
+                &format!("$ordered{x} ? {high} : {low}"),
+                "  ",
+            ));
+            b.push_str(&format!(
+                "  const {} = ($ordered{x} ? $low{x}$ : $high{x}$).value;\n  const {} = ($ordered{x} ? $high{x}$ : $low{x}$).value;\n",
+                rows[x], rows[y]
+            ));
+        } else {
+            if step.len() > 1 {
+                b.push_str(&format!(
+                    "  // In the order of their ids, so that two calls do not wait for each other.\n  for (const $id of [{}].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))) {{\n{}  }}\n",
+                    ids.join(", "),
+                    load(step[0], "locked$", "$id", "    ")
+                ));
+            }
+            for (r, id) in step.iter().zip(&ids) {
+                let name = &rows[*r];
+                b.push_str(&load(*r, name, id, "  "));
+                b.push_str(&format!("  const {name} = ${name}.value;\n"));
+            }
+        }
+        for r in &step {
+            if a.names_a_row(*r) {
+                narrow(*r, &mut b);
+            }
+        }
+    }
+    for r in 0..rows.len() {
+        if !a.names_a_row(r) {
+            narrow(r, &mut b);
+        }
     }
     print_lists(service, a, &holds.lists, &rows, &usecase, &mut b);
 
@@ -793,7 +870,7 @@ fn prepare_body(
         fields.push("by".to_string());
     }
     fields.extend(names.iter().zip(&rows).map(|(n, row)| entry(n, row)));
-    for (name, _) in call_args(a).iter().skip(rows.len()) {
+    for (name, _) in call_args(a).iter().skip(m.passed_rows()) {
         fields.push(format!("{name}: args.{name}"));
     }
     fields.extend(a.lists.iter().map(|l| {

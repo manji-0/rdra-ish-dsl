@@ -535,7 +535,7 @@ impl Cx<'_> {
 
     /// The parameters of `a` that its caller passes: `name: type`, and the names.
     pub(super) fn call_params(&self, a: &ActionPlan<'_>) -> (Vec<String>, Vec<String>) {
-        (a.method.args())
+        (a.method.passed())
             .zip(params(a.method))
             .filter(|(arg, _)| arg.of_call())
             .map(|(arg, p)| (p, ident(arg.name())))
@@ -588,7 +588,7 @@ impl Cx<'_> {
         for (r, row) in m.rows.iter().enumerate() {
             fields.push(format!("{}: {}", ident(&row.name), self.row_type(a, r)));
         }
-        fields.extend(ids.iter().skip(m.rows.len()).cloned());
+        fields.extend(ids.iter().skip(m.passed_rows()).cloned());
         for l in &a.lists {
             fields.push(format!("{}: {VEC}<{}>", ident(&l.name), l.ty));
         }
@@ -610,7 +610,9 @@ impl Cx<'_> {
             ));
             out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
             out.push_str(&format!("pub struct {values_ty} {{\n"));
-            let given = (m.args()).zip(params(m)).filter(|(arg, _)| !arg.of_call());
+            let given = (m.passed())
+                .zip(params(m))
+                .filter(|(arg, _)| !arg.of_call());
             for ((_, p), line) in given.zip(super::value_docs(a)) {
                 let (n, ty) = p.split_once(": ").unwrap_or((&p, ""));
                 let ty = if (a.numbered.iter()).any(|x| ident(x.input) == n) {
@@ -958,38 +960,20 @@ impl Cx<'_> {
         let mut b = String::new();
         let rows: Vec<String> = m.rows.iter().map(|r| ident(&r.name)).collect();
         let holds = a.holds(&self.service);
-        for r in a.load_order(&self.service) {
-            let held = holds.rows[r];
-            let (r, name) = (&first.rows[r], &rows[r]);
-            let e = self.entity(&r.entity);
-            if held {
-                b.push_str(&format!(
-                    "    {tx}.{}(&{name})AWAIT.map_err({failed})?;\n",
-                    hold(e)
-                ));
-            }
-            let ty = e.loaded_as(&r.ty);
-            b.push_str(&format!(
-                "    let {name} = {}::<_, {error}>({tx}, &{name}, {usecase})AWAIT?;\n",
-                loader(ty, a.writes(&self.service, e))
-            ));
-        }
         // The row as the core takes it, from the narrowed type the context holds.
-        let mut single: Vec<Option<String>> = Vec::new();
-        for (r, name) in rows.iter().enumerate() {
-            let sum = self
-                .entity(&first.rows[r].entity)
-                .loaded_as(&first.rows[r].ty);
-            let states = a.narrowed(self.domain, r);
-            single.push(None);
-            match states.as_deref() {
+        let mut single: Vec<Option<String>> = vec![None; rows.len()];
+        let narrow = |r: usize, single: &mut Option<String>, b: &mut String| {
+            let name = &rows[r];
+            let row = &first.rows[r];
+            let sum = self.entity(&row.entity).loaded_as(&row.ty);
+            match a.narrowed(self.domain, r).as_deref() {
                 None => {}
                 Some([one]) => {
                     let case = format!("{sum}::{}", variant_ident(&one.value.ident));
                     b.push_str(&format!(
                         "    let {case}({name}) = {name} else {{\n        return {RESULT}::Err({not_enabled});\n    }};\n"
                     ));
-                    single[r] = Some(case);
+                    *single = Some(case);
                 }
                 Some(some) => {
                     let cases: Vec<String> = some
@@ -1002,6 +986,107 @@ impl Cx<'_> {
                     ));
                 }
             }
+        };
+        let id_of = |r: usize| match first.rows[r].named_by {
+            Some(_) => {
+                let taken: Vec<String> = (rows.iter().cloned())
+                    .chain(self.call_params(a).1)
+                    .chain([tx.to_string(), cx.to_string(), "by".to_string()])
+                    .collect();
+                free(&format!("{}_id", rows[r].trim_start_matches("r#")), &taken)
+            }
+            None => rows[r].clone(),
+        };
+        for step in a.load_steps(&self.service) {
+            let row = &first.rows[step[0]];
+            let e = self.entity(&row.entity);
+            let writes = a.writes(&self.service, e);
+            let held = step.iter().any(|r| holds.rows[*r]);
+            // Loads the row at the id `id`, which is a reference, into `into`.
+            let load = |r: usize, into: &str, id: &str| {
+                let hold = match held {
+                    true => format!("    {tx}.{}({id})AWAIT.map_err({failed})?;\n", hold(e)),
+                    false => String::new(),
+                };
+                let loader = loader(e.loaded_as(&first.rows[r].ty), writes);
+                let into = match into {
+                    "" => String::new(),
+                    name => format!("let {name} = "),
+                };
+                format!("{hold}    {into}{loader}::<_, {error}>({tx}, {id}, {usecase})AWAIT?;\n")
+            };
+            for r in &step {
+                let Some(by) = &first.rows[*r].named_by else {
+                    continue;
+                };
+                let id = id_of(*r);
+                let several = single[by.row].is_none()
+                    && (self.domain.sums.iter()).any(|s| s.entity == first.rows[by.row].entity);
+                let at = match several {
+                    true => {
+                        let port = &self.entity(&first.rows[by.row].entity).port.ty;
+                        let row = &rows[by.row];
+                        format!("{port}::from({row}.clone()).{}", ident(&by.field.wire))
+                    }
+                    false => format!(
+                        "{}.{}{}",
+                        rows[by.row],
+                        ident(&by.field.name),
+                        clone_of(self.domain, &by.field.ty)
+                    ),
+                };
+                b.push_str(&match by.field.nullable {
+                    true => format!(
+                        "    let {OPTION}::Some({id}) = {at} else {{\n        return {RESULT}::Err({not_enabled});\n    }};\n"
+                    ),
+                    false => format!("    let {id} = {at};\n"),
+                });
+            }
+            let ids: Vec<String> = step.iter().map(|r| id_of(*r)).collect();
+            let apart = |name: &str| free(name, &[&rows[..], &ids[..]].concat());
+            match (step.as_slice(), ids.as_slice()) {
+                (&[x, y], [a, b_id]) => {
+                    let [low, high, in_order] = ["low", "high", "in_order"].map(apart);
+                    b.push_str(&format!(
+                        "    // In the order of their ids, so that two calls do not wait for each other.\n    let {in_order} = {a} <= {b_id};\n    let ({low}, {high}) = if {in_order} {{ (&{a}, &{b_id}) }} else {{ (&{b_id}, &{a}) }};\n"
+                    ));
+                    // One loader serves both: a row by its role and the call's own are of one type.
+                    b.push_str(&load(x, &low, &low));
+                    b.push_str(&load(y, &high, &high));
+                    b.push_str(&format!(
+                        "    let ({}, {}) = if {in_order} {{ ({low}, {high}) }} else {{ ({high}, {low}) }};\n",
+                        rows[x], rows[y]
+                    ));
+                }
+                ([_], [id]) => b.push_str(&load(step[0], &rows[step[0]], &format!("&{id}"))),
+                _ => {
+                    let [locked, id] = ["ids", "id"].map(apart);
+                    let copies: Vec<String> = (ids.iter())
+                        .map(|id| {
+                            let ty = FieldType::Id(m.rows[step[0]].ty.clone());
+                            format!("{id}{}", clone_of(self.domain, &ty))
+                        })
+                        .collect();
+                    b.push_str(&format!(
+                        "    // In the order of their ids, so that two calls do not wait for each other.\n    let mut {locked} = [{}];\n    {locked}.sort_unstable();\n    for {id} in &{locked} {{\n    {}    }}\n",
+                        copies.join(", "),
+                        load(step[0], "", &id).trim_start_matches('\n').replace("\n    ", "\n        ")
+                    ));
+                    for (r, id) in step.iter().zip(&ids) {
+                        b.push_str(&load(*r, &rows[*r], &format!("&{id}")));
+                    }
+                }
+            }
+            for r in &step {
+                if a.names_a_row(*r) {
+                    narrow(*r, &mut single[*r], &mut b);
+                }
+            }
+        }
+        for (r, single) in single.iter_mut().enumerate() {
+            if !a.names_a_row(r) {
+                narrow(r, single, &mut b);
+            }
         }
         self.print_lists(a, &holds.lists, tx, &rows, &single, &failed, &mut b);
 
@@ -1009,7 +1094,8 @@ impl Cx<'_> {
         let place = |name: &str| format!("{cx}.{name}");
         let mut fields: Vec<String> = Vec::new();
         fields.extend(a.contract.caller.iter().map(|_| "by".to_string()));
-        fields.extend(self.call_params(a).1);
+        fields.extend(rows.iter().cloned());
+        fields.extend(self.call_params(a).1.into_iter().skip(m.passed_rows()));
         fields.extend(a.lists.iter().map(|l| ident(&l.name)));
         let literal = if fields.is_empty() {
             format!("{context} {{}}")
@@ -1334,7 +1420,7 @@ impl Cx<'_> {
                 let action = snake(&m.name);
                 let cx = free("cx", &taken);
                 let given = if a.open() {
-                    let given: Vec<String> = (m.args())
+                    let given: Vec<String> = (m.passed())
                         .filter(|arg| !arg.of_call())
                         .map(|arg| match a.numbered_by(arg.name()) {
                             Some(_) => format!("{0}: {OPTION}::Some({0})", ident(arg.name())),

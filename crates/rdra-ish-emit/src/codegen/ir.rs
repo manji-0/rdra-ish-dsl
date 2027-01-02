@@ -490,6 +490,9 @@ pub struct FnDecl {
     /// Checks of the caller's arguments: a failure is a programming error, not a business
     /// outcome, and the function throws or panics.
     pub checks: Vec<ArgCheck>,
+    /// The rows written by two roles, which one row cannot take both of: `NotEnabled` where the
+    /// two are one.
+    pub distinct: Vec<Distinct>,
     /// The use case's condition guards: a failure returns `Rejected`.
     pub conditions: Vec<CondGuard>,
     /// The conditions a state of a row breaks: the same for every function of the action.
@@ -838,6 +841,16 @@ pub struct RowParam {
     /// Whether `ty` is the entity's state type and the row may be in any of its states:
     /// `fields` are the ones every state holds, read through their accessors.
     pub any_state: bool,
+    /// For a row the use case writes by its role (`updates(UC, E).role(role)`): where its id is,
+    /// unless the call itself sets the key that names it. No caller gives an id another row holds.
+    pub named_by: Option<NamedBy>,
+}
+
+/// The column of another row of the function that holds a row's id.
+#[derive(Clone, Debug)]
+pub struct NamedBy {
+    pub row: usize,
+    pub field: Field,
 }
 
 #[derive(Clone, Debug)]
@@ -897,6 +910,13 @@ pub enum ArgCheck {
         field: Field,
         message: String,
     },
+}
+
+/// Two rows of one entity that the function does not run on when they are the same.
+#[derive(Clone, Debug)]
+pub struct Distinct {
+    pub rows: (usize, usize),
+    pub key: RowKey,
 }
 
 #[derive(Clone, Debug)]
@@ -1396,7 +1416,7 @@ impl Expr {
     }
 
     /// Each limit of a column the condition holds a value in.
-    fn column_limits(&self) -> Vec<&ColumnLimit> {
+    pub(in crate::codegen) fn column_limits(&self) -> Vec<&ColumnLimit> {
         match self {
             Expr::Takes { column, .. } | Expr::SumTaken { column, .. } => vec![column],
             Expr::And(items) => items.iter().flat_map(Expr::column_limits).collect(),
@@ -2878,6 +2898,8 @@ pub struct PortInput {
 pub struct Arg {
     pub name: String,
     pub ty: String,
+    /// [`RowParam::named_by`]: the call then takes no such argument ([`PortMethod::passed`]).
+    pub named_by: Option<NamedBy>,
 }
 
 /// One argument of a port method.
@@ -2898,6 +2920,14 @@ impl PortArg<'_> {
         match self {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => &a.name,
             PortArg::Input(i) => &i.name,
+        }
+    }
+
+    /// The row whose column holds this id.
+    pub fn named_by(&self) -> Option<&NamedBy> {
+        match self {
+            PortArg::Id(a) => a.named_by.as_ref(),
+            _ => None,
         }
     }
 
@@ -2924,6 +2954,17 @@ impl PortMethod {
             .chain(self.event.iter().map(PortArg::Event))
             .chain(self.inputs.iter().map(PortArg::Input))
             .chain(self.choices.iter().map(PortArg::Choice))
+    }
+
+    /// Those that a caller passes: an id that another row of the call holds is in a trace, to be
+    /// read, and in no signature.
+    pub fn passed(&self) -> impl Iterator<Item = PortArg<'_>> {
+        self.args().filter(|a| a.named_by().is_none())
+    }
+
+    /// How many of them are ids of rows: the first ones.
+    pub fn passed_rows(&self) -> usize {
+        self.rows.iter().filter(|r| r.named_by.is_none()).count()
     }
 }
 

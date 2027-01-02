@@ -768,6 +768,35 @@ The service writes the call itself, with the reason under "Use cases with no fun
 caller gives each line a value (`sets(CancelOrder, OrderLine.reason == present)`), or where the handler of an event the
 call raises runs on each line.
 
+#### A call on rows by their role
+
+A use case with [`updates(..).role(..)`](./language-reference.md#rows-by-their-role-role) is one function too. Each row
+is an argument and a field of the result, named after its role. For the [transfer](./language-reference.md#rows-by-their-role-role):
+
+```rust
+pub fn settle(transfer: TransferRequested, debit: Account, credit: Account) -> Result<SettleResult, SettleError>;
+
+pub struct SettleResult {
+    pub transfer: TransferPosted,
+    pub debit: Account,
+    pub credit: Account,
+    pub transfer_expected: ExpectedSource,
+    pub debit_expected: ExpectedSource,
+    pub credit_expected: ExpectedSource,
+}
+```
+
+- **Which rows.** `execute_settle(db, transfer)` takes the id of the transfer alone and reads the accounts at its
+  `debit_id` and `credit_id`. The function itself answers `InvalidArgument` for an account that the transfer does not name.
+  It takes the id of a row only where no row it loads holds it: `execute_change_price(db, replaces)` takes that of the old price.
+- **The same row twice.** A transfer from an account to itself is `NotEnabled`, and nothing is written. So is a row
+  whose key to the role is null.
+- **Locks.** It locks the transfer first, then both accounts in the order of their ids, so that two opposite transfers do not
+  deadlock.
+- **Values.** A value the caller gives to both rows is two inputs, each named after its role (`debit_note`, `credit_note`).
+
+Where an account has a key over several columns, the service writes the call itself. Lock the accounts in the order of their keys there too.
+
 #### What a call costs
 
 Where the generated code cannot ask the database for less, the comment of `execute<UseCase>` says so in a
@@ -1060,16 +1089,13 @@ each time. Make `new` cheap: share one database and let `seed` clear it.
 - The Verus crate covers no `Int` or nullable column, `now`, proposition, run mark, split use
   case, event, choice, entity no use case creates, optional key, deleted parent, nested
   quantifier, condition on a successor or created row, two rows of one entity in one action,
-  ordering comparison, entity whose key is not one `Int` column, list argument, `.each`, or input
+  ordering comparison, entity whose key is not one `Int` column, list argument, `.each`, `.role`, or input
   other than a row's id. Verus may also reject a model in scope: a rule that holds but
   is not inductive with the key lemmas alone fails its preservation lemma.
 - Two shapes of [`updates(..).each(..)`](#a-call-on-every-matching-row) get no function: the trait or interface the
   service implements has one member for the whole call (`run_cancel_order`). Lock the rows that match in the order of
   their keys, check each, and write them all in one transaction. No trace of `--conformance` and no case of `--pbt`
   calls such a use case (the coverage lists it as left out), so test it in the service.
-- A use case with [`updates(..).role(..)`](./language-reference.md#rows-by-their-role-role) gets no function yet, and the
-  same holds of its member (`run_settle`), the traces and `--pbt`. Lock the rows of the roles in the order of their keys, so that
-  two opposite transfers do not wait for each other, and write them in one transaction.
 - The contracts and the conformance port need every entity to have a primary key. It is not
   one `Bool` column, a key over several columns does not hold the state column, and no use
   case writes a column of one. For another model the code has no contracts, its header says

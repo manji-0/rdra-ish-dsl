@@ -656,11 +656,30 @@ fn print_method(
         let name = ident(&a.name);
         let (k, entity) = entity_of(domain, port, &a.ty);
         let field = port.entities.get(k).map_or("", |e| e.field.as_str());
+        if a.named_by.is_none() {
+            body.push_str(&format!(
+                "        let pbt_id{i} = {};\n",
+                id_text(domain, &a.ty, "", &name)
+            ));
+        }
         body.push_str(&format!(
-            "        let pbt_id{i} = {};\n        let pbt_r{i} = self.t_{field}.get(&pbt_id{i}).cloned().ok_or(NotFound {{ usecase: {u}, entity: {}, id: pbt_id{i} }})?;\n",
-            id_text(domain, &a.ty, "", &name),
+            "        let pbt_r{i} = self.t_{field}.get(&pbt_id{i}).cloned().ok_or(NotFound {{ usecase: {u}, entity: {}, id: pbt_id{i} }})?;\n",
             string_literal(entity)
         ));
+        // The ids it holds of the rows that follow, before the core takes it.
+        for (j, named) in m.rows.iter().enumerate() {
+            let Some(by) = named.named_by.as_ref().filter(|by| by.row == i) else {
+                continue;
+            };
+            let at = format!("pbt_r{i}.{}", ident(&by.field.wire));
+            body.push_str(&match by.field.nullable {
+                true => format!(
+                    "        let ::core::option::Option::Some(pbt_id{j}) = &{at} else {{\n            return ::core::result::Result::Err(NotEnabled::new({u}).into());\n        }};\n        let pbt_id{j} = {};\n",
+                    id_text(domain, &named.ty, "", &format!("pbt_id{j}"))
+                ),
+                false => format!("        let pbt_id{j} = {};\n", id_text(domain, &named.ty, "", &at)),
+            });
+        }
         let ty = dispatched
             .and_then(|x| x.rows.get(i).map(|r| r.1.clone()))
             .or_else(|| {
@@ -827,6 +846,12 @@ fn print_actions(
         let mut i = 0usize;
         for a in m.args() {
             match a {
+                // The model and the service read it from the row that holds it.
+                PortArg::Id(a) if a.named_by.is_some() => {
+                    domains.push("::std::vec![\"_\".to_string()]".to_string());
+                    keys.push(false);
+                    i += 1;
+                }
                 PortArg::Id(a) => {
                     domains.push(id_domain(domain, port, &a.ty, true));
                     keys.push(true);
@@ -891,6 +916,7 @@ fn print_actions(
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
             creates.join(", "),
             (m.rows.iter())
+                .take_while(|a| a.named_by.is_none())
                 .map(|a| string_literal(entity_of(domain, port, &a.ty).1))
                 .collect::<Vec<_>>()
                 .join(", "),

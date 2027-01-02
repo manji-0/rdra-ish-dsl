@@ -330,6 +330,8 @@ impl<'a> Trace<'a> {
         let mut out = Vec::new();
         for a in m.args() {
             match a {
+                // A generated case has no id there.
+                PortArg::Id(a) if a.named_by.is_some() => out.push(None),
                 PortArg::Id(a) => out.push(self.entity_of_id(&a.ty)),
                 PortArg::Event(a) => {
                     let event = self.domain.events.iter().find(|e| e.name == a.ty)?;
@@ -1248,7 +1250,11 @@ impl<'a> Trace<'a> {
         let action = &ts.actions()[act.index()];
         let at = |p: usize| (action.params[p].entity, usize::from(params[p]));
         let mut out = Vec::new();
-        for (k, _) in m.rows.iter().enumerate() {
+        for (k, row) in m.rows.iter().enumerate() {
+            if row.named_by.is_some() {
+                out.push(Pin::Free);
+                continue;
+            }
             out.push(match f.rows.get(k).and_then(|r| r.param) {
                 Some(p) => {
                     let (e, s) = at(p);
@@ -1420,6 +1426,19 @@ impl<'a> Trace<'a> {
         for (r, row) in first.rows.iter().enumerate() {
             let p = row.param?;
             let e = action.params[p].entity;
+            if let Some(by) = &row.named_by {
+                // The load finds it by the key of a row before it, where that row is there.
+                let of = first.rows[by.row].param?;
+                let Some(at) = params[of] else { continue };
+                let child = action.params[of].entity;
+                let var = super::owner_var(self.model, ts, child, &by.field.wire)?;
+                let parent = (ts.var(var).domain).slot(here.get(ts, var, usize::from(at)));
+                let Some(slot) = parent else {
+                    return Some(vec!["NotEnabled"]);
+                };
+                params[p] = Some(slot);
+                continue;
+            }
             match slot_of(e, &args[r]).filter(|s| here.is_present(ts, e, *s)) {
                 Some(s) => params[p] = u8::try_from(s).ok(),
                 None => missing = true,
