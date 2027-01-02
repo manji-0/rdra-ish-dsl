@@ -1010,20 +1010,22 @@ fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = SyntaxError> + C
 /// 比較式: `operand cmp_op operand`（例: `stock < selling`, `expired_at < now`）, or
 /// `operand in (v, ...)` / `operand not in (v, ...)`.
 fn comparison() -> impl Parser<Token, Expr, Error = SyntaxError> + Clone {
-    compares(tally().or(operand())).map(Expr::Cmp)
+    // Boxed: the parser is built for each text and copied for each place a comparison can be.
+    compares(tally().or(operand()).boxed())
+        .map(Expr::Cmp)
+        .boxed()
 }
 
 /// `sum(Entity.column, comparison, ..)` or `count(Entity, comparison, ..)`. Neither word is a
 /// keyword: the `(` after it tells it from a column or an entity named so.
 fn tally() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
     let word = |w: &'static str| select! { Token::Ident(s) if s == w => () };
-    let conditions = || {
-        just(Token::Comma)
-            .ignore_then(compares(operand()))
-            .repeated()
-            .then_ignore(just(Token::Comma).or_not())
-            .then_ignore(just(Token::RParen))
-    };
+    let conditions = just(Token::Comma)
+        .ignore_then(compares(operand().boxed()))
+        .repeated()
+        .then_ignore(just(Token::Comma).or_not())
+        .then_ignore(just(Token::RParen))
+        .boxed();
     let entity = ident().map_with_span(|name, span| QRef {
         kind_qualifier: None,
         parts: vec![name],
@@ -1033,12 +1035,12 @@ fn tally() -> impl Parser<Token, Operand, Error = SyntaxError> + Clone {
         .ignore_then(just(Token::LParen))
         .ignore_then(entity.clone())
         .then(just(Token::Dot).ignore_then(column_name()).map(Some))
-        .then(conditions());
+        .then(conditions.clone());
     let count = word("count")
         .ignore_then(just(Token::LParen))
         .ignore_then(entity)
         .map(|entity| (entity, None))
-        .then(conditions());
+        .then(conditions);
     sum.or(count)
         .map_with_span(|((entity, column), conditions), span| {
             Operand::Tally(Box::new(TallyCall {
